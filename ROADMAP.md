@@ -1,0 +1,397 @@
+# XAI-ED Roadmap: From Research Prototype to World-Class
+
+**Baseline:** commit `1ebeffc` · **Audit date:** 16 Dec 2026 · **Horizon:** about 7 months, 7 phases
+
+This roadmap comes from a full read of the codebase plus a run of the pipeline: the 46 tests, then
+`scripts/run_all.py` for LogReg and Random Forest. The numbers in the audit below were measured
+on that run, not estimated. The appendix lists how each one was reproduced.
+
+---
+
+## 1. Where the project stands
+
+### What is already strong
+
+- **Clean modular core.** `src/` keeps data generation, training, evaluation, explanation,
+  counterfactuals, translation and fairness in separate, readable modules.
+- **Explanations for two audiences.** The same attribution drives a student message and an
+  instructor report. Few XAI projects do this.
+- **Breadth.** Four model families, SHAP and LIME, counterfactuals, three fairness axes, a REST API,
+  a 9-tab dashboard and four notebooks.
+- **Equity built into the data.** SES and first-generation effects are part of the generator, so
+  fairness analysis has a real gap to find.
+- **A test suite exists and passes** (46/46).
+
+### Audit findings
+
+Severity: 🔴 gives users a wrong answer · 🟠 weakens a scientific claim · 🟡 hurts engineering quality or adoption.
+
+| # | Finding | Evidence | Sev. |
+|---|---------|----------|------|
+| 1 | **The dashboard shows SHAP and LIME explanations for the wrong student.** `run_all.py` explains a *random sample* of the test set and saves rows in sample order. The dashboard and Instructor Report read those rows by test-set position. | [run_all.py:80](scripts/run_all.py#L80), [dashboard.py:218](dashboard.py#L218), used at L457, L504 and L1001. Verified: 10 of 10 checked students showed another student's top features. Only 25 of 600 test students have any stored explanation. | 🔴 |
+| 2 | **`POST /explain/shap` with `student_index` returns HTTP 500.** A `dict` is passed where the translator expects a list. Even when fixed, this path explains a CSV row while predicting from the request's features. | [app.py:294](app.py#L294), [translator.py:101](src/translator.py#L101). Verified: 500 with `student_index`, 200 without. | 🔴 |
+| 3 | **The class the system exists to find (at-risk) is not the one being measured.** Precision, recall and F1 are reported for "mastery", and the threshold is fixed at 0.5. At that threshold RF **misses 44% of at-risk students** (at-risk recall 0.56). | [evaluate.py:21](src/evaluate.py#L21). At-risk PR-AUC is about 0.59 for both models. | 🔴 |
+| 4 | **"Mastery probability" is not a probability.** `class_weight="balanced"` pulls the mean prediction to 0.59 (LogReg) or 0.66 (RF) against a true base rate of 0.765. Risk tiers and intervention urgency are cut on these values. | [train_model.py:37](src/train_model.py#L37), [translator.py:56](src/translator.py#L56) | 🟠 |
+| 5 | **McNemar calls LogReg and RF "significantly different" (p = 0.0013) when their AUCs are 0.802 and 0.803.** The test compares two different operating points, not two models. The six pairwise tests are also not corrected for multiplicity. | [evaluate.py:91](src/evaluate.py#L91), [run_all.py:162](scripts/run_all.py#L162) | 🟠 |
+| 6 | **Fairness pass/fail flags carry no uncertainty.** Gender's equal-opportunity gap is 0.030, but its 95% bootstrap interval (0.008 to 0.113) crosses the 0.10 threshold. SES fails the 80% rule (disparate impact 0.65, EO gap 0.18), and there is no mitigation path. | [fairness.py:135](src/fairness.py#L135) | 🟠 |
+| 7 | **The burden of change falls on low-SES students, and some advice is not the student's to act on.** 62% of RF-flagged students are low-SES, and they need 6.8 counterfactual steps against 4.8 for high-SES students. 21% of counterfactuals tell the student to "reduce stress". Device reliability shows up in student-facing text as a factor "holding you back". | [counterfactual.py:14](src/counterfactual.py#L14), [translator.py:28](src/translator.py#L28) | 🟠 |
+| 8 | **SHAP values cannot be compared across models.** RF attributions are in probability units, XGB/LGBM in log-odds, and LogReg uses approximate KernelExplainer where an exact LinearExplainer exists. RF also scales its inputs, against its own docstring, so its beeswarm shows standardized values. | [explain.py:97](src/explain.py#L97), [train_model.py:42](src/train_model.py#L42) vs [L28](src/train_model.py#L28) | 🟠 |
+| 9 | **The simulator cannot separate model families.** The label is a linear-logistic function of the features, so tree ensembles have nothing extra to learn. The README says the mastery rate is about 82%; it is 76.5%. | [data_gen.py:126](src/data_gen.py#L126) | 🟠 |
+| 10 | **Reproducibility and infrastructure gaps.** No CI. No pinned versions. No `pyproject.toml`. Python ≥ 3.10 is required but undeclared. XGBoost and LightGBM need `libomp` on macOS, which is undocumented and broke the run. Notebooks are committed without outputs. An empty `outputs/metrics.json` is tracked. No LICENSE. The split logic is copied into three places. `dashboard.py` is 1,046 lines. `app.py`, `explain.py`, `lime_explain.py`, `translator.py` and `train_model.py` have no tests at all. | repo-wide | 🟡 |
+
+**After Phase 0 (16 Dec 2026):** findings 1, 2, 3, 4 and 8 are fixed. Finding 7 is fixed for
+wording and advice (students are no longer told to reduce stress or blamed for device access);
+the recourse-cost gap by SES remains Phase 4 work. Finding 9: the README claim is corrected; the
+linear simulator is Phase 2 work. Finding 5: with every model's threshold set for the same
+at-risk recall, LogReg vs RF is no longer significant (p = 0.73), but the six tests are still
+uncorrected for multiplicity. Finding 10: Python ≥ 3.10 and `libomp` are documented, the empty
+`metrics.json` is gone, the split lives in one file, and the API, explainers, translator and
+calibration now have tests; CI, pinning, packaging, a LICENSE and splitting `dashboard.py` remain
+for Phase 1. Finding 6 is unchanged.
+
+### What is already within reach
+
+The data generator is known, so **explanations and recourse can be scored against ground truth**,
+which most XAI work cannot do. A quick check already gives a Spearman correlation of 0.90 between
+RF's global SHAP ranking and the true feature importance; the repo just doesn't measure it yet.
+Combine that with a real dataset, fairness-aware recourse and a human-subjects study, and the
+project has a credible path to LAK, EDM, AIED or FAccT.
+
+---
+
+## 2. North star
+
+> **XAI-ED is the reference open-source system for trustworthy early-warning in education. Every
+> prediction is calibrated, every explanation is measured for faithfulness, every recommendation is
+> actionable and fair to the student, and every claim is reproducible from one command.**
+
+Each phase is judged by the KPIs below. "Today" is the value measured during this audit.
+
+| KPI | Today | Target | Phase |
+|-----|-------|--------|-------|
+| Displayed explanations that belong to the displayed student | 0/10 sampled (25/600 have any) | 100% of test students | 0 |
+| Documented API paths that return 500 | 1 | 0 | 0 |
+| CI on every PR | none | lint + types + tests + notebooks | 1 |
+| Line coverage | untested modules: API, explainers, translator, trainer | ≥ 85% overall | 1 |
+| Fresh clone → all results | manual, platform-dependent | `make all`, identical on CI | 1 |
+| Reported metrics with confidence intervals | 0 | all | 2 |
+| Calibration (ECE) | uncalibrated (mean p 0.59–0.66 vs 0.765) | ≤ 0.03 | 0, 2 |
+| At-risk recall at the chosen operating point | 0.56 (RF @ 0.5) | set by an explicit cost/capacity policy, reported with CI | 2 |
+| Real-world datasets | 0 | ≥ 1 (OULAD) | 2 |
+| Explanation faithfulness vs ground truth | not tracked (0.90 global, RF, ad hoc) | tracked per model, local and global | 3 |
+| SES disparate impact | 0.65 | ≥ 0.80, or a documented, chosen trade-off | 4 |
+| Recourse-cost gap, low vs high SES | 6.8 vs 4.8 steps (unmeasured in repo) | measured with a cost model, reported, reduced | 4 |
+| Model Card and Datasheet | none | published | 4 |
+| Advisor usability sessions | 0 | ≥ 5 | 5 |
+| Pre-registered user study | none | 1 completed | 6 |
+
+---
+
+## 3. Phases at a glance
+
+Assumes one developer-researcher working part time. After Phase 1, Phases 2–4 can overlap or be
+split across contributors.
+
+| Phase | Theme | Weeks | Gate to exit |
+|-------|-------|-------|--------------|
+| **0** | Stop showing wrong answers | 1–2 | Explanations match the student shown; no 500s; calibrated probabilities |
+| **1** | Engineering foundation | 3–5 | CI green; `make all` reproduces results; ≥ 85% coverage |
+| **2** | Modeling rigor and real data | 6–11 | CIs on every metric; OULAD benchmark; decision-focused thresholds |
+| **3** | XAI you can measure | 9–14 | Explanation-quality report per model, including ground-truth faithfulness |
+| **4** | Fairness, recourse and responsible AI | 12–17 | Fairness report with CIs and mitigations; recourse-cost gap measured; Model Card |
+| **5** | Human-centered product | 16–23 | Role-based apps, hardened API v1, advisor usability test |
+| **6** | Validation, publication and community | 20–30+ | User study run; paper submitted; v1.0 released |
+
+```mermaid
+gantt
+    title XAI-ED roadmap (assumes kickoff Monday 4 Jan 2027)
+    dateFormat YYYY-MM-DD
+    axisFormat %b %d
+    section Foundation
+    P0 Stop showing wrong answers      :p0, 2027-01-04, 14d
+    P1 Engineering foundation          :p1, after p0, 21d
+    section Science
+    P2 Modeling rigor and real data    :p2, after p1, 42d
+    P3 XAI you can measure             :p3, 2027-03-01, 42d
+    P4 Fairness, recourse, responsible AI :p4, 2027-03-22, 42d
+    section Impact
+    P5 Human-centered product          :p5, 2027-04-19, 56d
+    P6 Validation and publication      :p6, 2027-05-17, 84d
+```
+
+---
+
+## Phase 0 — Stop showing wrong answers (weeks 1–2)
+
+**Goal:** everything a student or instructor sees today is correct. This phase comes first because
+an explainability tool that explains the wrong person is worse than no tool at all.
+
+**Status: complete (16 Dec 2026).** Evidence for the exit criteria:
+- *Explanations match live SHAP:* `tests/test_explain.py` checks, for every model, that stored
+  SHAP equals live SHAP for 25 random students looked up by ID from a store whose rows are
+  shuffled on disk; `scripts/test_project.py` does the same on the full run (max error 0); the
+  dashboard test checks that every SHAP view for several students and models comes from the
+  stored row.
+- *Every documented API call returns 2xx:* `tests/test_api.py` (13 calls, including the old
+  `student_index` request that used to return 500).
+- *Calibrated probabilities:* on the 600-student test set, mean predicted P(mastery) is
+  0.759–0.765 against 0.765 observed, and ECE is 0.027–0.033 for all four models;
+  `tests/test_calibration.py` checks calibration on held-out students.
+- At-risk recall on the test set is 0.77–0.79 for every model (RF was 0.56), at precision
+  0.39–0.43. The test suite grew from 46 to 184 tests.
+
+**Explanations and identity**
+- [x] Add a stable `student_id` column in `data_gen.py` and key every artifact by it, never by row position.
+- [x] Compute **full** SHAP vectors (all 10 features, not top-5 strings) for **every** test student and store them as Parquet. TreeExplainer takes milliseconds per row.
+- [x] Point the dashboard and API at the ID-keyed store, or compute live with caching. Remove positional indexing at `dashboard.py` L457, L504 and L1001.
+- [x] Regression test: stored SHAP equals live SHAP for a random sample of students.
+- [x] Fix or delete the precomputed branch of `POST /explain/shap` ([app.py:278–305](app.py#L278)). Live TreeExplainer is fast enough to drop it.
+
+**One source of truth for the split**
+- [x] `run_all.py` writes `outputs/splits.json` (train/test IDs). The API, dashboard and notebooks read it instead of re-deriving the split in three places.
+
+**Honest probabilities and metrics**
+- [x] Make the positive class explicit: **at-risk = 1**. Report at-risk recall, precision and PR-AUC.
+  *Done differently:* the stored label stays `mastery = 1`, which the dataset, API and notebooks
+  depend on; every at-risk metric (`at_risk_recall`, `at_risk_precision`, `at_risk_pr_auc`,
+  `flag_rate`) treats at-risk as the positive class.
+- [x] Calibrate outputs with `CalibratedClassifierCV` (isotonic or sigmoid) and handle imbalance through the threshold, not `class_weight`. Re-derive risk tiers from calibrated probabilities.
+  *Done differently:* Platt scaling on 5-fold out-of-fold scores in `CalibratedModel` (the idea
+  behind `CalibratedClassifierCV(method="sigmoid", ensemble=False)`), so calibrated log-odds
+  stay an affine function of one base model and SHAP stays exact. The threshold is chosen on
+  the same out-of-fold predictions to flag 80% of at-risk students. Tiers: High risk / Elevated
+  risk / On track, always consistent with the flag.
+- [x] Unify the SHAP output space across models (log-odds everywhere, or probability with an interventional background), and say which in the UI. Use `LinearExplainer` for LogReg.
+- [x] Fix the RF preprocessing/docstring mismatch ([train_model.py:42](src/train_model.py#L42)).
+
+**Language that does no harm**
+- [x] Remove `stress_index` from student "actions" and never present `device_reliability` as the student's fault. Route both to the instructor/institution view as structural factors.
+- [x] Rewrite student copy in asset-based, growth-oriented language ("what could help most this week"), not "factors holding you back".
+
+**Housekeeping**
+- [x] Document `brew install libomp` and Python ≥ 3.10 in the README. Delete the empty `outputs/metrics.json`. Move screenshots to `docs/images/` with names that have no spaces. Correct the 82% mastery-rate claim.
+
+**Exit criteria:** 100% of displayed explanations match live SHAP for the displayed student; every documented API call returns 2xx in tests; probabilities pass a calibration check.
+
+---
+
+## Phase 1 — Engineering foundation (weeks 3–5)
+
+**Goal:** anyone can clone the repo, run one command and get the same numbers, and every change is checked automatically.
+
+**Packaging and configuration**
+- [ ] `pyproject.toml` with a `src/xai_ed/` package layout, Python 3.11+, and a `uv.lock` (or pinned `requirements.lock`).
+- [ ] One typed config (pydantic-settings or Hydra) for seeds, paths, hyperparameters, thresholds and fairness tolerances. Remove the duplicate `ModelName` definitions ([config.py:36](src/config.py#L36), [train_model.py:13](src/train_model.py#L13)) and the hard-coded model lists in `app.py`, `dashboard.py` and `run_all.py`.
+- [ ] A **service layer** (`xai_ed/service.py`) shared by the API and the dashboard for loading models, data, splits and explanations. This removes the duplicated loaders at [app.py:47](app.py#L47) and [dashboard.py:113](dashboard.py#L113).
+
+**Reproducibility**
+- [ ] A pipeline (DVC stages or a Makefile): `data → train → explain → evaluate → fairness → report`, with caching.
+- [ ] A model manifest saved next to each model: git SHA, data hash, library versions, metrics, config. Consider `skops` instead of raw pickle so loading a model can't run arbitrary code.
+- [ ] Execute the notebooks in CI (`nbmake` on a small *n*), and publish rendered versions so GitHub readers see output.
+
+**Quality gates**
+- [ ] `ruff` (lint + format), `mypy` (strict on `xai_ed/core`) and `pre-commit`.
+- [ ] GitHub Actions: lint, types and tests on {ubuntu, macos} × {3.11, 3.12}; coverage gate ≥ 85%; nightly full pipeline; Docker build.
+- [ ] New tests: translator golden-file tests; Hypothesis property tests for counterfactual bounds and monotonicity. Fold `scripts/test_project.py` into pytest. (API contract tests, SHAP additivity and an end-to-end pipeline test on *n* = 600 landed in Phase 0.)
+
+**Developer experience**
+- [ ] Structured logging (`structlog` or `logging`) instead of `print`.
+- [ ] `Dockerfile` and `docker-compose.yml` for the API and dashboard, plus `.env.example`.
+- [ ] Split `dashboard.py` into a Streamlit multipage app (`pages/`, `components/`).
+
+**Exit criteria:** CI green on every PR; `make all` on a fresh clone reproduces `metrics.json` exactly; coverage ≥ 85%; `docker compose up` serves the API and dashboard.
+
+---
+
+## Phase 2 — Modeling rigor and real data (weeks 6–11)
+
+**Goal:** every number survives peer review, and results hold beyond one synthetic dataset.
+
+### 2a. Simulator 2.0: a structural causal model
+- [ ] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
+- [ ] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds), missing data that is not missing at random, label noise, and weekly trajectories.
+- [ ] Return the **true** p(mastery) and the true per-feature effects, so Phase 3 can score against them.
+- [ ] Named scenarios: baseline, distribution shift (new cohort), and a policy change (e.g. a device-loan programme).
+- [ ] Define *prediction time*. `avg_quiz_score` sits very close to the outcome, so decide which features are legitimately observable at week *k*.
+
+### 2b. Real data
+- [ ] **OULAD** (Open University Learning Analytics Dataset: about 32k students, demographics including IMD deprivation band, disability and age, daily VLE clickstream) as the primary real benchmark, framed as early warning at weeks 2, 4 and 8.
+- [ ] UCI Student Performance as a small secondary benchmark.
+- [ ] Dataset adapters with schema validation (`pandera`), so new institutions plug in through one interface.
+
+### 2c. Evaluation that holds up
+- [ ] Nested cross-validation with Optuna tuning, repeated stratified CV, and a held-out audit set used only for the final fairness report.
+- [ ] Bootstrap 95% CIs on every metric. DeLong's test for AUC differences. McNemar only at matched operating points, with Holm correction.
+- [ ] Calibration: ECE, reliability diagrams, Brier decomposition.
+- [ ] **Decision-focused evaluation:** pick the threshold from an explicit cost of a missed at-risk student versus an unnecessary outreach; report precision@k under advisor capacity (e.g. top 10% of a cohort); decision-curve analysis (net benefit).
+- [ ] **Glass-box baselines:** Explainable Boosting Machine (InterpretML), a sparse GAM and a point-based scoring system. If one matches the black boxes, say so; for high-stakes decisions that is the result that matters (Rudin, 2019).
+- [ ] **Uncertainty:** conformal prediction (MAPIE) with coverage guarantees, plus an "uncertain: refer to a human" band.
+
+**Exit criteria:** every reported metric has a CI; a leaderboard covers synthetic and OULAD data; the operating point is chosen by a stated policy; the glass-box vs black-box comparison is published.
+
+---
+
+## Phase 3 — XAI you can measure (weeks 9–14)
+
+**Goal:** turn "we show SHAP and LIME" into "we can show these explanations are faithful, stable and useful". This phase is the project's clearest research contribution.
+
+**Ground-truth evaluation harness**
+- [ ] Global and local faithfulness: rank correlation and top-k precision between attributions and the simulator's true contributions, per model and per student.
+- [ ] Counterfactual **validity under the true model**: does the recommended change actually raise the *true* p(mastery), not just the model's?
+
+**Standard metrics where there is no ground truth (OULAD)**
+- [ ] Faithfulness: deletion/insertion curves, ROAR (remove-and-retrain), sensitivity-n.
+- [ ] Stability: attribution variance across seeds, bootstrap-retrained models and small input perturbations (local Lipschitz estimate).
+- [ ] Agreement: replace the top-5 overlap ([dashboard.py:536](dashboard.py#L536)) with Kendall τ, top-k Jaccard and sign agreement, framed around the "disagreement problem" (Krishna et al., 2022).
+- [ ] Consider OpenXAI or Quantus for standard implementations.
+
+**Better explanation methods**
+- [ ] SHAP with interventional vs conditional backgrounds. SES makes features correlated, and the two answer different questions.
+- [ ] Grouped attributions (behavior / prior knowledge / context), SHAP interaction values, PDP/ICE/ALE plots.
+- [ ] Anchors (rule explanations), a global surrogate tree with a fidelity score, and example-based explanations ("students like you who succeeded did …").
+- [ ] Uncertainty on attributions (bootstrap CIs), shown in the UI.
+
+**Exit criteria:** an explanation-quality report is generated per model per dataset; the dashboard shows how confident each explanation is; the ground-truth benchmark is reusable as a standalone module.
+
+---
+
+## Phase 4 — Fairness, recourse and responsible AI (weeks 12–17)
+
+**Goal:** measure fairness properly, offer ways to improve it, and make sure the advice the system gives does not put extra burden on disadvantaged students.
+
+**Fairness measurement**
+- [ ] Move to Fairlearn's `MetricFrame`. Frame harms explicitly: **missed support** (at-risk students not flagged) and **stigma** (on-track students flagged). Equalized odds on both, plus calibration within groups.
+- [ ] Bootstrap CIs on every gap, a minimum group size, and **intersectional** groups (SES × first-gen × gender).
+- [ ] Make tolerances configurable instead of hard-coded 0.10 / 0.80 ([fairness.py:135](src/fairness.py#L135)), and show "inconclusive" when the CI straddles the threshold.
+- [ ] Proxy audit: how well do the academic features predict SES or first-gen status? Do attributions differ systematically by group?
+
+**Mitigation**
+- [ ] Pre-processing (reweighing), in-processing (`ExponentiatedGradient` with equalized odds) and post-processing (`ThresholdOptimizer`).
+- [ ] Plot the fairness–accuracy Pareto front so an institution chooses its trade-off explicitly and on the record.
+
+**Recourse 2.0**
+- [ ] Replace greedy hill-climbing with **diverse** (DiCE) and **minimum-cost** (optimization-based) counterfactuals.
+- [ ] A per-feature effort/cost model, enforced immutable and non-actionable features, plausibility checks (stays in-distribution), and **causal recourse** that respects the Phase 2 DAG (Karimi et al., 2021).
+- [ ] Robustness: does the recourse still work after the model is retrained?
+- [ ] **Recourse-cost gap** by group as a first-class fairness metric (today: 6.8 vs 4.8 steps, low vs high SES).
+- [ ] Split recommendations into **student-actionable** levers (practice, attendance) and **institution-actionable** ones (device loans, flexible scheduling, tutoring), so structural problems get structural answers.
+
+**Governance**
+- [ ] A **Model Card** and a **Datasheet** with intended use and explicit out-of-scope uses (no punitive use, no admissions or tracking decisions).
+- [ ] A regulatory note: FERPA/GDPR data handling, and an EU AI Act checklist. Systems that evaluate learning outcomes in education are listed as high-risk in Annex III, which brings risk management, logging, human oversight and transparency duties.
+- [ ] Human oversight: advisor overrides with logged reasons, and a contest route for students ("this doesn't reflect my situation").
+- [ ] Privacy experiments: differentially private training or DP synthetic data (`diffprivlib`), and k-anonymity on exports.
+
+**Exit criteria:** a fairness report with CIs, intersectional groups and at least two mitigations compared; the recourse-cost gap is measured and reduced; Model Card and Datasheet are published.
+
+---
+
+## Phase 5 — Human-centered product (weeks 16–23)
+
+**Goal:** go from a research dashboard to something advisors and students could actually use in a pilot.
+
+**Role-based experiences**
+- [ ] **Student:** encouraging, specific, two or three actions at most, no raw risk score by default, and a way to say "this is wrong".
+- [ ] **Advisor:** a caseload queue ranked by risk and actionability that respects capacity, a per-student brief, and override with reason.
+- [ ] **Equity officer:** fairness and recourse monitoring over time.
+- [ ] **Researcher:** today's tabs, kept as an expert mode.
+- [ ] Accessibility: WCAG 2.1 AA, colour-blind-safe palettes, a light theme (today's charts hard-code a dark layout), mobile layouts.
+
+**Natural-language explanations**
+- [ ] LLM-generated narratives (e.g. Claude) grounded **strictly** in the SHAP and recourse JSON.
+- [ ] Automatic faithfulness checks (every named factor and direction must match the attribution), reading-level control, multilingual output, and a template fallback.
+- [ ] Evaluate with both automatic checks and human raters.
+
+**API v1**
+- [ ] Versioned routes (`/v1`), typed response models, auth (API keys or OAuth2), rate limiting, request IDs.
+- [ ] Make CPU-bound endpoints plain `def` (run in FastAPI's threadpool). Today they are `async def` and block the event loop ([app.py:227](app.py#L227) onward).
+- [ ] A batch scoring endpoint, background jobs for slow explainers, `/healthz` and `/readyz`, Prometheus metrics.
+- [ ] Stop using test data as LIME's training distribution ([app.py:361](app.py#L361)).
+
+**Integration and operations**
+- [ ] An LTI 1.3 tool for Canvas and Moodle; xAPI/Caliper event ingestion; validated CSV import.
+- [ ] Monitoring for data, calibration, fairness and explanation drift (Evidently or custom), with a retraining policy and model versioning.
+- [ ] PDF reports per student and per cohort.
+
+**Exit criteria:** a pilot-ready deployment (Docker, auth, audit log); usability sessions with at least 5 advisors, with findings logged and acted on.
+
+---
+
+## Phase 6 — Validation, publication and community (weeks 20–30+)
+
+**Goal:** show it works with people, and make it easy for others to build on.
+
+**Human-subjects study**
+- [ ] Pre-register on OSF and get IRB/ethics approval.
+- [ ] Between-subjects conditions: no explanation, SHAP, counterfactual, LLM narrative.
+- [ ] Measures: decision accuracy, **appropriate reliance** (over- and under-reliance), trust calibration, time on task, and the System Causability Scale. Run with advisors and students.
+
+**Papers**
+1. A ground-truth benchmark for explanations and recourse in educational early warning (EDM or LAK).
+2. Recourse fairness: who carries the burden of change? (FAccT or AIES).
+3. How explanations affect advisor decisions (CHI, L@S or AIED).
+
+**Open-source maturity**
+- [ ] LICENSE (MIT or Apache-2.0), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, issue and PR templates.
+- [ ] Semver releases, a PyPI package (`xai-ed`), Conventional Commits. Today's history is mostly "New" and "Modified".
+- [ ] A docs site (MkDocs Material) with tutorials, API reference and architecture decision records.
+- [ ] `CITATION.cff`, a Zenodo DOI per release, and `make paper` to regenerate every figure and table.
+- [ ] A hosted demo (Hugging Face Spaces or Streamlit Community Cloud) on synthetic data.
+
+**Exit criteria:** user study completed; at least one paper submitted; v1.0.0 released with DOI; public benchmark and leaderboard online.
+
+---
+
+## 4. Risks and mitigations
+
+| Risk | Mitigation |
+|------|------------|
+| Results hold only on synthetic data | OULAD in Phase 2; report synthetic and real results side by side |
+| Scope creep across seven phases | Each phase has a hard exit gate; Phase 0–1 items block everything else |
+| An LLM narrative misstates the model | Grounded generation, automatic factor/direction checks, template fallback |
+| Use for punitive tracking | Model Card out-of-scope uses, no punitive endpoints, human oversight and contestability |
+| Slow explainers in the request path | Exact TreeExplainer/LinearExplainer, caching, background jobs for LIME |
+| Privacy when piloting with real institutions | Start with public anonymized data; data-use agreements and IRB before any pilot; DP experiments |
+| Fairness "fixes" that hide harm | Always show the Pareto front and CIs; mitigation is a documented institutional choice |
+
+---
+
+## 5. Start here: the first 10 tickets
+
+1. ✅ Add `student_id`; key every stored explanation by it (fixes finding 1).
+2. ✅ Store full SHAP vectors for all test students as Parquet; add the stored-vs-live regression test.
+3. ✅ Fix or remove the precomputed branch of `/explain/shap`; add API contract tests (finding 2).
+4. ✅ Write `outputs/splits.json` once and read it everywhere.
+5. ✅ Flip the positive class to at-risk; add at-risk recall, precision and PR-AUC (finding 3). Done as at-risk metrics; the label is unchanged.
+6. ✅ Calibrate the models and re-derive risk tiers (finding 4).
+7. ✅ Take stress and device reliability out of student-facing actions; rewrite the student copy (finding 7).
+8. Add `pyproject.toml`, a lockfile, ruff, and a GitHub Actions workflow that runs the test suite.
+9. ✅ Document `libomp` and the Python version; remove the empty `outputs/metrics.json`.
+10. Add bootstrap CIs to the fairness gaps and show "inconclusive" when a CI crosses its threshold (finding 6).
+
+---
+
+## Appendix: how the audit numbers were produced
+
+Measured on 16 Dec 2026, Python 3.12, scikit-learn 1.10, SHAP 0.54, NumPy 2.5, on the committed
+`data/student_data.csv`:
+
+- `pytest tests/`: 46 passed.
+- `python scripts/run_all.py --models logreg,rf`: XGBoost and LightGBM could not load without `libomp` on macOS.
+- Test set: LogReg AUC 0.802, RF AUC 0.803; McNemar p = 0.0013.
+- Explanation mismatch: for test students 0–9, the stored RF top-5 SHAP features were compared with live TreeExplainer output for (a) the student the dashboard shows and (b) the student at the same position in `X_test.sample(300, random_state=42)`. They matched (b) and never (a).
+- Fairness: `compute_fairness_metrics` on the RF test set, plus 300 bootstrap resamples for the equal-opportunity gap CI.
+- Recourse: `generate_counterfactual` on all 142 students RF predicts at-risk, grouped by SES tercile.
+- Ground truth: the true importance of each feature is the mean absolute centred term of the generator's logit (exact SHAP of the true model), compared with RF mean |SHAP| by Spearman correlation.
+- API: `fastapi.testclient.TestClient` against `app.py` with the trained models.
+
+### References
+
+- Rudin, C. (2019). Stop explaining black box machine learning models for high stakes decisions and use interpretable models instead. *Nature Machine Intelligence*.
+- Krishna, S. et al. (2022). The disagreement problem in explainable machine learning: A practitioner's perspective.
+- Karimi, A.-H., Schölkopf, B., Valera, I. (2021). Algorithmic recourse: from counterfactual explanations to interventions. *FAccT*.
+- Mothilal, R. K., Sharma, A., Tan, C. (2020). Explaining machine learning classifiers through diverse counterfactual explanations (DiCE). *FAT\**.
+- Ustun, B., Spangher, A., Liu, Y. (2019). Actionable recourse in linear classification. *FAT\**.
+- Baker, R. S., Hawn, A. (2022). Algorithmic bias in education. *International Journal of Artificial Intelligence in Education*.
+- Kuzilek, J., Hlosta, M., Zdrahal, Z. (2017). Open University Learning Analytics dataset. *Scientific Data*.
+- Holzinger, A., Carrington, A., Müller, H. (2020). Measuring the quality of explanations: the System Causability Scale. *KI – Künstliche Intelligenz*.

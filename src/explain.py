@@ -1,14 +1,40 @@
+"""
+explain.py — SHAP explanations in one output space for every model.
+
+Output space: **calibrated log-odds of mastery**. For a ``CalibratedModel`` the
+calibrated log-odds are ``platt_a_ * base_score + platt_b_``, an affine function of the
+base model's raw score, so exact SHAP values of the base score (TreeExplainer for the
+tree models, LinearExplainer for logistic regression) scaled by ``platt_a_`` are exact
+SHAP values of the calibrated model. For every student:
+
+    base_value + sum(shap_values) == model.decision_function(x)
+
+Explanations are stored for **every** test student, keyed by ``student_id``, in
+``outputs/explanations/{model}_shap_values.parquet``. Consumers look rows up by ID
+(``lookup_student_shap``) and fall back to a live computation when a row is missing or
+was computed with a different model.
+"""
+
 from __future__ import annotations
 
-import csv
 import json
+import warnings
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")   # non-interactive backend — required for scripts / CI
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import shap
+
+from .config import ID_COLUMN
+from .train_model import base_score, score_space
+
+TREE_MODELS = {"RandomForestClassifier", "XGBClassifier", "LGBMClassifier"}
+CALIBRATED_OUTPUT_SPACE = "calibrated log-odds of mastery"
+STORE_META_COLUMNS = [ID_COLUMN, "base_value", "model_output", "p_mastery", "output_space"]
 
 
 def _ensure_dir(path: Path) -> None:
@@ -28,7 +54,6 @@ def _fix_xgb_base_score(clf) -> None:
         config  = json.loads(booster.save_config())
         bs = config["learner"]["learner_model_param"]["base_score"]
         if isinstance(bs, str) and bs.startswith("["):
-            # '[5E-1]' -> strip brackets -> '5E-1' -> float -> '0.5'
             val = float(bs.strip("[]"))
             config["learner"]["learner_model_param"]["base_score"] = str(val)
             booster.load_config(json.dumps(config))
@@ -44,119 +69,202 @@ def _extract_class1_shap(shap_output) -> np.ndarray:
     - Old SHAP API: list of arrays [class0, class1], each (n_samples, n_features)
     - New SHAP API: single 3-D array (n_samples, n_features, n_classes)
     - SHAP Explanation object (shap >= 0.40)
-    - 2-D array passed directly (KernelExplainer output)
+    - 2-D array passed directly
     """
-    # SHAP Explanation object (shap >= 0.40 with TreeExplainer)
     if hasattr(shap_output, "values"):
         vals = np.array(shap_output.values)
         if vals.ndim == 3:
             return vals[:, :, 1]
         return vals
 
-    # Old-style list: [class0_array, class1_array]
     if isinstance(shap_output, list):
         return np.array(shap_output[1])
 
     arr = np.array(shap_output)
     if arr.ndim == 3:
-        return arr[:, :, 1]   # (n_samples, n_features, n_classes) -> class 1
-    return arr                 # already (n_samples, n_features)
+        return arr[:, :, 1]
+    return arr
+
+
+def _class1_expected_value(expected_value) -> float:
+    ev = np.ravel(np.asarray(expected_value, dtype=float))
+    return float(ev[1] if ev.size == 2 else ev[0])
+
+
+@dataclass
+class ShapResult:
+    values: np.ndarray        # (n_samples, n_features)
+    base_value: float
+    output_space: str
+    feature_names: list[str]
+
+
+class ShapExplainer:
+    """
+    Build once per model, then call ``explain`` for any number of students.
+
+    Works with a ``CalibratedModel`` (output: calibrated log-odds of mastery) and,
+    for tests and legacy code, with a plain fitted Pipeline (output: the base
+    model's own raw score space, uncalibrated).
+    """
+
+    def __init__(self, model, background: pd.DataFrame | None = None):
+        if hasattr(model, "base_") and hasattr(model, "platt_a_"):
+            self.base = model.base_
+            self.a, self.b = float(model.platt_a_), float(model.platt_b_)
+            self.output_space = CALIBRATED_OUTPUT_SPACE
+            if background is None:
+                background = model.background_
+        else:
+            self.base = model
+            self.a, self.b = 1.0, 0.0
+            self.output_space = f"{score_space(model)} of mastery (uncalibrated)"
+
+        self.preprocess = self.base.named_steps["preprocess"]
+        clf = self.base.named_steps["clf"]
+        name = clf.__class__.__name__
+
+        if name in TREE_MODELS:
+            if name == "XGBClassifier":
+                _fix_xgb_base_score(clf)
+            # Path-dependent TreeExplainer: exact, fast, explains the raw score.
+            self.explainer = shap.TreeExplainer(clf)
+            self.method = "TreeExplainer"
+        elif name == "LogisticRegression":
+            if background is None:
+                raise ValueError("LinearExplainer needs background data for a plain pipeline.")
+            bg = np.ascontiguousarray(self.preprocess.transform(background), dtype=np.float64)
+            # Interventional (independent-feature) SHAP of the linear log-odds.
+            masker = shap.maskers.Independent(bg, max_samples=len(bg))
+            self.explainer = shap.LinearExplainer(clf, masker)
+            self.method = "LinearExplainer"
+        else:
+            raise ValueError(f"No exact SHAP explainer configured for {name}.")
+
+    def model_output(self, X) -> np.ndarray:
+        """The quantity the SHAP values add up to (calibrated log-odds for CalibratedModel)."""
+        return self.a * base_score(self.base, X) + self.b
+
+    def explain(self, X) -> ShapResult:
+        feature_names = list(X.columns) if hasattr(X, "columns") else None
+        Xt = np.ascontiguousarray(self.preprocess.transform(X), dtype=np.float64)
+        with warnings.catch_warnings():
+            # SHAP notes that LightGBM's binary output became a list; _extract_class1_shap handles both.
+            warnings.filterwarnings("ignore", message="LightGBM binary classifier with TreeExplainer")
+            raw = self.explainer.shap_values(Xt)
+        sv = np.array(_extract_class1_shap(raw), dtype=float)
+        if sv.ndim == 1:
+            sv = sv.reshape(1, -1)
+        ev = _class1_expected_value(self.explainer.expected_value)
+        return ShapResult(
+            values=self.a * sv,
+            base_value=self.a * ev + self.b,
+            output_space=self.output_space,
+            feature_names=feature_names or [f"f{j}" for j in range(sv.shape[1])],
+        )
+
+
+def compute_shap_values(model, X, background: pd.DataFrame | None = None) -> ShapResult:
+    """One-shot helper: SHAP values for the rows of X."""
+    return ShapExplainer(model, background=background).explain(X)
+
+
+# ── Stored explanations (keyed by student_id) ────────────────────────────────
+
+def shap_store_path(explanations_dir: str | Path, model_name: str) -> Path:
+    return Path(explanations_dir) / f"{model_name}_shap_values.parquet"
+
+
+def build_shap_store(
+    model, X: pd.DataFrame, feature_names: list[str], explainer: ShapExplainer | None = None
+) -> pd.DataFrame:
+    """Full SHAP vectors for every row of X (indexed by student_id)."""
+    explainer = explainer or ShapExplainer(model)
+    res = explainer.explain(X[feature_names])
+    store = pd.DataFrame(res.values, columns=feature_names)
+    store.insert(0, ID_COLUMN, [str(i) for i in X.index])
+    store["base_value"] = res.base_value
+    store["model_output"] = explainer.model_output(X[feature_names])
+    store["p_mastery"] = model.predict_proba(X[feature_names])[:, 1]
+    store["output_space"] = res.output_space
+    return store
+
+
+def load_shap_store(path: str | Path) -> pd.DataFrame | None:
+    path = Path(path)
+    if not path.exists():
+        return None
+    store = pd.read_parquet(path)
+    store[ID_COLUMN] = store[ID_COLUMN].astype(str)
+    return store.set_index(ID_COLUMN)
+
+
+def lookup_student_shap(
+    store: pd.DataFrame | None,
+    explainer: ShapExplainer,
+    student_id: str,
+    x_row: pd.DataFrame,
+    feature_names: list[str],
+    tol: float = 1e-6,
+) -> tuple[np.ndarray, float, str]:
+    """
+    SHAP vector for one student, looked up by ID.
+
+    Returns (values, base_value, source) where source is "stored" or "live". A stored
+    row is used only if it was produced by the same model (its stored model output
+    matches the live one); otherwise the explanation is recomputed.
+    """
+    x_row = x_row[feature_names]
+    if store is not None and str(student_id) in store.index:
+        row = store.loc[str(student_id)]
+        live_output = float(explainer.model_output(x_row)[0])
+        if abs(float(row["model_output"]) - live_output) <= tol:
+            return (
+                row[feature_names].to_numpy(dtype=float),
+                float(row["base_value"]),
+                "stored",
+            )
+    res = explainer.explain(x_row)
+    return res.values[0], res.base_value, "live"
 
 
 def explain_with_shap(
     trained_pipeline,
-    X_background,
-    X_explain,
+    X_explain: pd.DataFrame,
     feature_names: list[str],
     out_dir: str | Path,
     model_name: str,
-    max_local: int = 25,
 ) -> dict:
     """
     Produces:
+    - Full SHAP vectors for every row of X_explain, keyed by student_id (Parquet)
     - SHAP beeswarm summary plot (global, PNG)
-    - Local explanations for up to max_local rows (CSV)
-
-    Robust to all SHAP output formats including 3-D arrays from newer
-    TreeExplainer on RandomForestClassifier.
     """
     out_dir = Path(out_dir)
     _ensure_dir(out_dir)
 
-    preprocess = trained_pipeline.named_steps["preprocess"]
-    clf = trained_pipeline.named_steps["clf"]
+    explainer = ShapExplainer(trained_pipeline)
+    store = build_shap_store(trained_pipeline, X_explain, feature_names, explainer)
+    store_path = shap_store_path(out_dir, model_name)
+    store.to_parquet(store_path, index=False)
 
-    Xb = preprocess.transform(X_background)
-    Xe = preprocess.transform(X_explain)
-
-    feature_names_arr = np.array(feature_names)
-    is_tree = clf.__class__.__name__ in {
-        "RandomForestClassifier", "XGBClassifier", "LGBMClassifier"
-    }
-
-    if is_tree:
-        if clf.__class__.__name__ == "XGBClassifier":
-            _fix_xgb_base_score(clf)
-        explainer = shap.TreeExplainer(clf)
-        # Convert to plain float64 numpy array — avoids feature-name mismatches
-        # with XGBoost/LightGBM when the preprocessor added column-name metadata.
-        Xe_arr = np.ascontiguousarray(Xe, dtype=np.float64)
-        shap_raw = explainer.shap_values(Xe_arr)
-        sv = _extract_class1_shap(shap_raw)
-    else:
-        # KernelExplainer — sample a small background to keep it tractable
-        f = lambda z: clf.predict_proba(z)[:, 1]
-        explainer = shap.KernelExplainer(f, Xb[:200])
-        n_explain = min(len(Xe), 300)
-        shap_raw = explainer.shap_values(Xe[:n_explain], nsamples=200)
-        Xe = Xe[:n_explain]
-        sv = _extract_class1_shap(shap_raw)
-
-    # Guarantee 2-D: (n_samples, n_features)
-    sv = np.array(sv, dtype=float)
-    if sv.ndim == 1:
-        sv = sv.reshape(1, -1)
-    if sv.shape[1] != len(feature_names):
-        sv = sv[:, : len(feature_names)]
-
-    # ── Global summary plot ──────────────────────────────────────────────────
     summary_path = out_dir / f"{model_name}_shap_summary.png"
     plt.figure()
-    shap.summary_plot(sv, np.array(Xe, dtype=float), feature_names=feature_names_arr, show=False)
+    shap.summary_plot(
+        store[feature_names].to_numpy(),
+        X_explain[feature_names].to_numpy(dtype=float),
+        feature_names=np.array(feature_names),
+        show=False,
+    )
+    plt.xlabel(f"SHAP value (impact on {explainer.output_space})")
     plt.tight_layout()
     plt.savefig(summary_path, dpi=200)
     plt.close()
 
-    # ── Local explanations CSV ───────────────────────────────────────────────
-    local_csv = out_dir / f"{model_name}_local_explanations.csv"
-    k = min(max_local, sv.shape[0])
-    rows = []
-
-    for i in range(k):
-        contrib = np.array(sv[i]).ravel()          # guaranteed 1-D
-        idx = np.argsort(np.abs(contrib))[::-1]
-        top = idx[:5]
-        rows.append(
-            {
-                "row_index": int(i),
-                "top_features": "; ".join(
-                    [str(feature_names_arr[int(j)]) for j in top]
-                ),
-                "top_contributions": "; ".join(
-                    [f"{float(contrib[int(j)]):.4f}" for j in top]
-                ),
-            }
-        )
-
-    with local_csv.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(
-            f, fieldnames=["row_index", "top_features", "top_contributions"]
-        )
-        writer.writeheader()
-        writer.writerows(rows)
-
     return {
         "summary_plot": str(summary_path),
-        "local_explanations_csv": str(local_csv),
-        "n_explained": k,
+        "shap_values_parquet": str(store_path),
+        "n_explained": int(len(store)),
+        "explainer": explainer.method,
+        "output_space": explainer.output_space,
     }

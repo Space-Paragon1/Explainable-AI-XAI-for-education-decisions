@@ -37,7 +37,9 @@ def test_evaluate_binary_keys(X_y, trained_logreg):
     metrics = evaluate_binary(trained_logreg, X, y)
     expected_keys = {"accuracy", "precision", "recall", "f1",
                      "roc_auc", "brier_score", "mcc", "mastery_rate_test"}
-    assert expected_keys == set(metrics.keys())
+    assert expected_keys <= set(metrics.keys())
+    at_risk_keys = {"at_risk_recall", "at_risk_precision", "at_risk_pr_auc", "ece", "threshold"}
+    assert at_risk_keys <= set(metrics.keys())
 
 
 def test_evaluate_binary_ranges(X_y, trained_logreg):

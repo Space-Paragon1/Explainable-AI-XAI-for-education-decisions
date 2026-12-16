@@ -69,7 +69,7 @@ def test_already_on_track_base_prob_positive(trained_logreg, on_track_row):
 
 def test_result_keys(trained_logreg, at_risk_row):
     result = generate_counterfactual(trained_logreg, at_risk_row.copy())
-    assert {"base_prob", "status", "edits", "new_prob", "delta_prob", "steps_taken"} \
+    assert {"base_prob", "status", "edits", "new_prob", "delta_prob", "steps_taken", "threshold"} \
            == set(result.keys())
 
 
@@ -126,7 +126,9 @@ def test_config_default_step_sizes():
     assert cfg.step_sizes["practice_completion_rate"] > 0
     assert cfg.step_sizes["study_time_min"] > 0
     assert cfg.step_sizes["hint_usage_rate"] < 0   # decrease
-    assert cfg.step_sizes["stress_index"] < 0      # decrease
+    # Circumstances are never suggested to students as edits
+    assert "stress_index" not in cfg.step_sizes
+    assert "device_reliability" not in cfg.step_sizes
 
 
 def test_config_bounds_valid():

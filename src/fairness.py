@@ -22,6 +22,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .decision import mastery_proba, predict_on_track
+
 
 # Columns that should be treated as continuous and binned into terciles
 CONTINUOUS_DEMOGRAPHIC_COLS = {"ses_index"}
@@ -92,8 +94,8 @@ def compute_fairness_metrics(
         disparate_impact_ratio, equal_opportunity_gap, demographic_parity_gap,
         fairness_flags, is_binned
     """
-    proba  = model.predict_proba(X_test)[:, 1]
-    y_pred = (proba >= 0.5).astype(int)
+    proba  = mastery_proba(model, X_test)
+    y_pred = predict_on_track(model, X_test, proba=proba)   # the model's own threshold
     y_true = np.array(y_test)
 
     # ── Handle continuous columns ────────────────────────────────────────────

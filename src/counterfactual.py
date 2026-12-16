@@ -6,11 +6,17 @@ from typing import Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
+from .decision import decision_threshold
+
 
 @dataclass(frozen=True)
 class CounterfactualConfig:
     max_steps: int = 40
-    # Step sizes per feature (one greedy step per iteration)
+    # Step sizes per feature (one greedy step per iteration).
+    # Only behaviours a student can choose to change are listed. Stress and device
+    # reliability are circumstances, not choices: they are reported to instructors
+    # as structural factors (see translator.summarize_for_instructor), never
+    # suggested to students as edits.
     step_sizes: Dict[str, float] = field(default_factory=lambda: {
         "practice_completion_rate": 0.05,
         "study_time_min":           20.0,
@@ -18,7 +24,6 @@ class CounterfactualConfig:
         "quiz_attempts":            1.0,
         "prereq_mastery":           0.04,
         "hint_usage_rate":          -0.04,   # negative: we *decrease* hint dependence
-        "stress_index":             -0.03,   # negative: we *decrease* stress
     })
     # Hard bounds per feature
     bounds: Dict[str, Tuple[float, float]] = field(default_factory=lambda: {
@@ -28,7 +33,6 @@ class CounterfactualConfig:
         "quiz_attempts":            (0.0, 25.0),
         "prereq_mastery":           (0.0, 1.0),
         "hint_usage_rate":          (0.0, 1.0),
-        "stress_index":             (0.0, 1.0),
     })
 
 
@@ -45,8 +49,9 @@ def generate_counterfactual(
     Generate a minimal counterfactual explanation using greedy hill-climbing.
 
     Iteratively applies the single best incremental change across all
-    controllable features until the prediction flips to on-track (p >= 0.5)
-    or the maximum number of steps is reached.
+    controllable features until the prediction flips to on-track (calibrated
+    P(mastery) >= the model's decision threshold) or the maximum number of
+    steps is reached.
 
     Controllable features (and their directions):
         practice_completion_rate  ↑  (do more practice)
@@ -55,18 +60,18 @@ def generate_counterfactual(
         quiz_attempts             ↑  (take more quizzes)
         prereq_mastery            ↑  (review prerequisites)
         hint_usage_rate           ↓  (rely less on hints)
-        stress_index              ↓  (reduce stress)
 
     Returns
     -------
-    dict with keys: base_prob, status, edits, new_prob, delta_prob, steps_taken
+    dict with keys: base_prob, status, edits, new_prob, delta_prob, steps_taken, threshold
     """
     cfg = cfg or CounterfactualConfig()
+    threshold = decision_threshold(model_pipeline)
 
     x = x_row.copy()
     base_prob = float(model_pipeline.predict_proba(pd.DataFrame([x]))[:, 1][0])
 
-    if base_prob >= 0.5:
+    if base_prob >= threshold:
         return {
             "base_prob": round(base_prob, 4),
             "status": "already_on_track",
@@ -74,6 +79,7 @@ def generate_counterfactual(
             "new_prob": round(base_prob, 4),
             "delta_prob": 0.0,
             "steps_taken": 0,
+            "threshold": round(threshold, 4),
         }
 
     edits: Dict[str, float] = {}
@@ -83,7 +89,7 @@ def generate_counterfactual(
     for _ in range(cfg.max_steps):
         candidates: List[Tuple[str, float, float]] = []
 
-        for f in CONTROLLABLE:
+        for f in cfg.step_sizes:
             if f not in x.index:
                 continue
             step = cfg.step_sizes[f]
@@ -113,7 +119,7 @@ def generate_counterfactual(
         current_prob = best_p
         steps_taken += 1
 
-        if current_prob >= 0.5:
+        if current_prob >= threshold:
             return {
                 "base_prob":   round(base_prob, 4),
                 "status":      "flipped",
@@ -121,6 +127,7 @@ def generate_counterfactual(
                 "new_prob":    round(current_prob, 4),
                 "delta_prob":  round(current_prob - base_prob, 4),
                 "steps_taken": steps_taken,
+                "threshold":   round(threshold, 4),
             }
 
     return {
@@ -130,4 +137,5 @@ def generate_counterfactual(
         "new_prob":    round(current_prob, 4),
         "delta_prob":  round(current_prob - base_prob, 4),
         "steps_taken": steps_taken,
+        "threshold":   round(threshold, 4),
     }

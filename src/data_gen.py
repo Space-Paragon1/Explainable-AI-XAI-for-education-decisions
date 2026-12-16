@@ -9,6 +9,11 @@ def sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-x))
 
 
+def make_student_ids(n: int) -> list[str]:
+    """Stable, human-readable student identifiers: S00000, S00001, ..."""
+    return [f"S{i:05d}" for i in range(n)]
+
+
 def generate_student_dataset(n: int = 3000, seed: int = 42) -> pd.DataFrame:
     """
     Generate a privacy-safe synthetic dataset that mimics common learning analytics signals.
@@ -122,7 +127,7 @@ def generate_student_dataset(n: int = 3000, seed: int = 42) -> pd.DataFrame:
     # ── Mastery label ─────────────────────────────────────────────────────────
     # Positive contributors: practice, quiz score, prereq mastery, attendance, study time
     # Negative contributors: days inactive, high stress, excessive hint dependence
-    # Bias term -6.0 calibrated to produce ~82% overall mastery rate.
+    # Bias term -6.0 gives a ~76% overall mastery rate (76.5% for n=3000, seed=42).
     linear = (
         0.006 * study_time_min
         + 2.0  * practice_completion_rate
@@ -142,6 +147,10 @@ def generate_student_dataset(n: int = 3000, seed: int = 42) -> pd.DataFrame:
 
     df = pd.DataFrame(
         {
+            # Stable identifier: every stored artifact is keyed by it, never by row position.
+            # Built from the row number only, so it consumes no random draws and the
+            # generated values stay identical to datasets made before the column existed.
+            "student_id": make_student_ids(n),
             # Academic features (used in model)
             "study_time_min":            study_time_min.round(1),
             "practice_completion_rate":  practice_completion_rate.round(3),

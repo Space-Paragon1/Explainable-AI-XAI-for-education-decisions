@@ -37,6 +37,8 @@ desktop.ini
 outputs/models/
 outputs/explanations/
 outputs/metrics/
+outputs/figures/
+outputs/splits.json
 
 # Keep the outputs/ directory structure tracked
 !outputs/.gitkeep

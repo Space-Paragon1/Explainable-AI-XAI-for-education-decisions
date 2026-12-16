@@ -30,13 +30,20 @@ import streamlit as st
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.config import DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, Paths
-from src.counterfactual import generate_counterfactual
-from src.data_loader import load_dataset
+from src.config import ALL_MODELS, DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, Paths
+from src.counterfactual import CounterfactualConfig, generate_counterfactual
+from src.data_loader import load_split_frames
+from src.decision import decision_threshold
 from src.evaluate import evaluate_binary, get_calibration_data
+from src.explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
 from src.fairness import compute_fairness_metrics
-from src.train_model import TrainedModel, load_model
-from src.translator import summarize_for_instructor, summarize_shap_to_text
+from src.lime_explain import (
+    lime_store_path, lime_weights_for_row, load_lime_store, make_lime_explainer,
+)
+from src.train_model import TrainedModel
+from src.translator import (
+    RISK_TIER_ORDER, risk_tier, summarize_for_instructor, summarize_shap_to_text,
+)
 
 PATHS = Paths()
 
@@ -80,7 +87,7 @@ FRIENDLY = {
     "device_reliability":        "Device Reliability",
 }
 
-MODEL_NAMES  = ["logreg", "rf", "xgb", "lgbm"]
+MODEL_NAMES  = ALL_MODELS
 MODEL_LABELS = {
     "logreg": "Logistic Regression",
     "rf":     "Random Forest",
@@ -128,15 +135,8 @@ def load_all_models() -> dict[str, TrainedModel]:
 
 @st.cache_data
 def load_data():
-    csv_path = PATHS.data_dir / "student_data.csv"
-    df_full  = pd.read_csv(csv_path)
-
-    from sklearn.model_selection import train_test_split
-    _, test_idx = train_test_split(
-        range(len(df_full)), test_size=0.2, random_state=42,
-        stratify=df_full[TARGET_COLUMN],
-    )
-    df_test  = df_full.iloc[test_idx].reset_index(drop=True)
+    """Train/test frames from outputs/splits.json, indexed by student_id."""
+    df_train, df_test = load_split_frames(PATHS.dataset_path, PATHS.splits_path)
     X_test   = df_test[FEATURE_COLUMNS]
     y_test   = df_test[TARGET_COLUMN]
     demo_test = (
@@ -144,7 +144,7 @@ def load_data():
         if all(c in df_test.columns for c in DEMOGRAPHIC_COLUMNS)
         else None
     )
-    return df_test, X_test, y_test, demo_test
+    return df_train, df_test, X_test, y_test, demo_test
 
 
 @st.cache_data
@@ -156,19 +156,31 @@ def load_metrics():
 
 
 @st.cache_data
-def get_shap_csv(model_name: str):
-    csv_path = PATHS.explanations_dir / f"{model_name}_local_explanations.csv"
-    if csv_path.exists():
-        return pd.read_csv(csv_path)
-    return None
+def get_shap_store(model_name: str):
+    """Full SHAP vectors for every test student, indexed by student_id."""
+    return load_shap_store(shap_store_path(PATHS.explanations_dir, model_name))
 
 
 @st.cache_data
-def get_lime_csv(model_name: str):
-    csv_path = PATHS.explanations_dir / f"{model_name}_lime_local_explanations.csv"
-    if csv_path.exists():
-        return pd.read_csv(csv_path)
-    return None
+def get_lime_store(model_name: str):
+    """LIME weights for a sample of test students, indexed by student_id."""
+    return load_lime_store(lime_store_path(PATHS.explanations_dir, model_name))
+
+
+@st.cache_resource
+def get_shap_explainer(model_name: str) -> ShapExplainer:
+    df_train = load_data()[0]
+    model = load_all_models()[model_name].pipeline
+    background = None if hasattr(model, "background_") else df_train[FEATURE_COLUMNS].sample(
+        n=min(200, len(df_train)), random_state=42
+    )
+    return ShapExplainer(model, background=background)
+
+
+@st.cache_resource
+def get_lime_explainer():
+    df_train = load_data()[0]
+    return make_lime_explainer(df_train[FEATURE_COLUMNS].to_numpy(dtype=float), FEATURE_COLUMNS)
 
 
 # ── Chart helpers ─────────────────────────────────────────────────────────────
@@ -185,7 +197,7 @@ def shap_bar_chart(feature_names, shap_vals, title="Local SHAP Contributions"):
     )
     fig.update_layout(
         title=title,
-        xaxis_title="SHAP Value (impact on mastery probability)",
+        xaxis_title="SHAP value (calibrated log-odds of mastery; + = toward on track)",
         height=380,
         margin=dict(l=180, r=30, t=40, b=30),
         yaxis=dict(autorange="reversed"),
@@ -206,7 +218,7 @@ def lime_bar_chart(feature_names, lime_vals, title="Local LIME Contributions"):
     )
     fig.update_layout(
         title=title,
-        xaxis_title="LIME Weight (impact on mastery probability)",
+        xaxis_title="LIME weight (calibrated P(mastery))",
         height=380,
         margin=dict(l=180, r=30, t=40, b=30),
         yaxis=dict(autorange="reversed"),
@@ -215,32 +227,33 @@ def lime_bar_chart(feature_names, lime_vals, title="Local LIME Contributions"):
     return fig
 
 
-def _parse_shap_row(shap_df, student_idx):
-    """Parse a SHAP CSV row into (feats, contribs, full_shap_list)."""
-    if shap_df is None or student_idx >= len(shap_df):
-        return None, None, None
-    row    = shap_df.iloc[student_idx]
-    feats  = row["top_features"].split("; ")
-    contribs = [float(c) for c in row["top_contributions"].split("; ")]
-    full_shap = [0.0] * len(FEATURE_COLUMNS)
-    for feat, contrib in zip(feats, contribs):
-        if feat in FEATURE_COLUMNS:
-            full_shap[FEATURE_COLUMNS.index(feat)] = contrib
-    return feats, contribs, full_shap
+def student_shap(model_name: str, student_id: str, x_row: pd.DataFrame):
+    """
+    Full SHAP vector for one student, looked up by student_id in the stored
+    explanations, or computed live if it is missing or from a different model.
+    Returns (values aligned with FEATURE_COLUMNS, base_value, source).
+    """
+    return lookup_student_shap(
+        get_shap_store(model_name), get_shap_explainer(model_name),
+        student_id, x_row, FEATURE_COLUMNS,
+    )
 
 
-def _parse_lime_row(lime_df, student_idx):
-    """Parse a LIME CSV row into (feats, weights, full_lime_list)."""
-    if lime_df is None or student_idx >= len(lime_df):
-        return None, None, None
-    row    = lime_df.iloc[student_idx]
-    feats  = row["top_features"].split("; ")
-    weights = [float(w) for w in row["top_lime_weights"].split("; ")]
-    full_lime = [0.0] * len(FEATURE_COLUMNS)
-    for feat, w in zip(feats, weights):
-        if feat in FEATURE_COLUMNS:
-            full_lime[FEATURE_COLUMNS.index(feat)] = w
-    return feats, weights, full_lime
+def student_lime(model_name: str, student_id: str, p_mastery: float):
+    """Stored LIME weights for one student (by student_id), or None."""
+    store = get_lime_store(model_name)
+    if store is None or student_id not in store.index:
+        return None
+    row = store.loc[student_id]
+    if "p_mastery" in row and abs(float(row["p_mastery"]) - p_mastery) > 1e-6:
+        return None   # computed with a different model
+    return row[FEATURE_COLUMNS].to_numpy(dtype=float)
+
+
+def top_k(values, k=5):
+    """[(feature, value)] sorted by |value|, largest first."""
+    pairs = sorted(zip(FEATURE_COLUMNS, values), key=lambda kv: abs(kv[1]), reverse=True)
+    return pairs[:k]
 
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -268,23 +281,28 @@ with st.sidebar:
     trained        = all_models[selected_model_name]
     model_pipeline = trained.pipeline
 
-    df_test, X_test, y_test, demo_test = load_data()
+    df_train, df_test, X_test, y_test, demo_test = load_data()
     n_students = len(df_test)
+    test_ids   = sorted(X_test.index)
 
-    student_idx = st.slider(
-        "Student ID (test set)",
-        min_value=0, max_value=n_students - 1, value=0, step=1,
+    student_id = st.selectbox(
+        "Student ID (test set)", options=test_ids, index=0,
+        help="Type to search. Every explanation on this page is looked up by this ID.",
     )
 
+    threshold = decision_threshold(model_pipeline)
     st.markdown("---")
     st.markdown(f"**Test set size:** {n_students} students")
     st.markdown(f"**Model:** {MODEL_LABELS.get(selected_model_name, selected_model_name)}")
+    st.markdown(f"**Flag threshold:** P(mastery) < {threshold:.3f}")
 
 # ── Current student ───────────────────────────────────────────────────────────
-student_row  = X_test.iloc[student_idx]
-student_true = int(y_test.iloc[student_idx])
-student_prob = float(model_pipeline.predict_proba(pd.DataFrame([student_row]))[:, 1][0])
-student_pred = int(student_prob >= 0.5)
+student_df   = X_test.loc[[student_id]]
+student_row  = student_df.iloc[0]
+student_true = int(y_test.loc[student_id])
+student_prob = float(model_pipeline.predict_proba(student_df)[:, 1][0])
+student_pred = int(student_prob >= threshold)          # 1 = on track, 0 = flagged
+student_tier = risk_tier(student_prob, threshold)
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
 tabs = st.tabs([
@@ -314,7 +332,7 @@ with tabs[0]:
 
     col_a, col_b, col_c, col_d = st.columns(4)
     with col_a:
-        st.metric("Students in Dataset", "3,000")
+        st.metric("Students in Dataset", f"{len(df_train) + len(df_test):,}")
     with col_b:
         st.metric("XAI Methods", "SHAP + LIME + Counterfactual")
     with col_c:
@@ -333,17 +351,17 @@ with tabs[0]:
                student-friendly actionable text *and* a technical instructor report with
                risk tiers, intervention urgency, and counterfactual summaries.
 
-            2. **Multi-Method XAI** — SHAP (TreeExplainer / KernelExplainer) and LIME
-               are both computed, enabling cross-method agreement analysis to measure
-               explanation stability.
+            2. **Multi-Method XAI** — exact SHAP (TreeExplainer / LinearExplainer) in one
+               output space, calibrated log-odds, for every model, plus LIME for
+               cross-method agreement analysis.
 
             3. **Equity-Aware Evaluation** — Demographic features (gender, SES, first-gen)
                are generated with realistic equity gaps and evaluated with Disparate Impact
                Ratio, Equal Opportunity Gap, and Demographic Parity Gap.
 
-            4. **Counterfactual Guidance** — Greedy hill-climbing over 7 controllable
-               student behaviors produces actionable "what must change" recommendations,
-               going beyond prediction to prescription.
+            4. **Counterfactual Guidance** — Greedy hill-climbing over student-controllable
+               behaviours suggests small, concrete next steps. Circumstances such as stress
+               and device access are routed to instructors as structural factors.
             """
         )
 
@@ -427,16 +445,21 @@ with tabs[0]:
 # TAB 1 — Student Overview
 # ════════════════════════════════════════════════════════════════════════════
 with tabs[1]:
-    st.subheader(f"Student #{student_idx} — Overview")
+    st.subheader(f"Student {student_id} — Overview")
 
     col_badge, col_prob, col_true = st.columns(3)
     with col_badge:
         if student_pred == 1:
             st.markdown('<span class="risk-badge-on">ON TRACK</span>', unsafe_allow_html=True)
         else:
-            st.markdown('<span class="risk-badge-off">AT RISK</span>', unsafe_allow_html=True)
+            st.markdown('<span class="risk-badge-off">FLAGGED FOR SUPPORT</span>', unsafe_allow_html=True)
+        st.caption(f"Risk tier: **{student_tier}**")
     with col_prob:
-        st.metric("Mastery Probability", f"{student_prob:.3f}")
+        st.metric(
+            "P(mastery), calibrated", f"{student_prob:.3f}",
+            help=f"Flagged for support when below {threshold:.3f}, a threshold chosen on "
+                 "training data to catch most students who end up needing help.",
+        )
     with col_true:
         st.metric("True Label", "On Track" if student_true == 1 else "At Risk")
 
@@ -452,21 +475,14 @@ with tabs[1]:
         st.dataframe(feat_df, use_container_width=True, hide_index=True)
 
     with col_text:
-        st.markdown("**Student-Friendly Explanation**")
-        shap_df = get_shap_csv(selected_model_name)
-        feats_s, contribs_s, full_shap = _parse_shap_row(shap_df, student_idx)
-
-        if full_shap is not None:
-            explanation = summarize_shap_to_text(
-                FEATURE_COLUMNS, student_row.to_dict(), full_shap, student_prob,
-            )
-            st.info(explanation)
-        else:
-            st.info(
-                f"Prediction: {'**on track**' if student_pred else '**at risk**'} "
-                f"(mastery probability ≈ {student_prob:.2f}). "
-                "Load SHAP explanations to see detailed feature contributions."
-            )
+        st.markdown("**What the student sees**")
+        shap_vals, _, shap_source = student_shap(selected_model_name, student_id, student_df)
+        explanation = summarize_shap_to_text(
+            FEATURE_COLUMNS, student_row.to_dict(), shap_vals, student_prob,
+            threshold=threshold,
+        )
+        st.info(explanation)
+        st.caption(f"Built from SHAP values for student {student_id} ({shap_source}).")
 
 # ════════════════════════════════════════════════════════════════════════════
 # TAB 2 — SHAP Explanations
@@ -496,52 +512,56 @@ with tabs[2]:
 
     # ── Local explanations side by side ─────────────────────────────────────
     st.markdown("---")
-    st.markdown(f"#### Local Explanations — Student #{student_idx}")
+    st.markdown(f"#### Local Explanations — Student {student_id}")
     lcol1, lcol2 = st.columns(2)
 
-    shap_df = get_shap_csv(selected_model_name)
-    lime_df = get_lime_csv(selected_model_name)
-    feats_s, contribs_s, full_shap = _parse_shap_row(shap_df, student_idx)
-    feats_l, weights_l, full_lime  = _parse_lime_row(lime_df, student_idx)
+    shap_vals, shap_base, shap_source = student_shap(selected_model_name, student_id, student_df)
+    lime_vals = student_lime(selected_model_name, student_id, student_prob)
 
     with lcol1:
-        if feats_s is not None:
-            friendly_feats = [FRIENDLY.get(f, f) for f in feats_s]
-            fig = shap_bar_chart(
-                friendly_feats, contribs_s,
-                title=f"SHAP — Student #{student_idx}",
-            )
-            st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.warning("No local SHAP data for this student. Run `scripts/run_all.py`.")
+        shap_pairs = top_k(shap_vals, k=len(FEATURE_COLUMNS))
+        fig = shap_bar_chart(
+            [FRIENDLY.get(f, f) for f, _ in shap_pairs], [v for _, v in shap_pairs],
+            title=f"SHAP — Student {student_id}",
+        )
+        st.plotly_chart(fig, use_container_width=True)
+        st.caption(
+            f"All {len(FEATURE_COLUMNS)} features, {shap_source}. Base value {shap_base:+.3f} "
+            f"+ sum of SHAP values = this student's calibrated log-odds of mastery."
+        )
 
     with lcol2:
-        if feats_l is not None:
-            friendly_feats_l = [FRIENDLY.get(f, f) for f in feats_l]
+        if lime_vals is None and st.button("Compute LIME for this student", key="lime_live"):
+            weights = lime_weights_for_row(
+                get_lime_explainer(), model_pipeline, student_row.to_numpy(), FEATURE_COLUMNS,
+            )
+            lime_vals = np.array([weights.get(f, 0.0) for f in FEATURE_COLUMNS])
+        if lime_vals is not None:
+            lime_pairs = top_k(lime_vals, k=len(FEATURE_COLUMNS))
             fig = lime_bar_chart(
-                friendly_feats_l, weights_l,
-                title=f"LIME — Student #{student_idx}",
+                [FRIENDLY.get(f, f) for f, _ in lime_pairs], [v for _, v in lime_pairs],
+                title=f"LIME — Student {student_id}",
             )
             st.plotly_chart(fig, use_container_width=True)
         else:
-            st.info("No LIME data for this student. Run `scripts/run_all.py`.")
+            st.info(
+                "LIME is precomputed for a sample of test students and this one is not in it. "
+                "Use the button above to compute it now (a few seconds)."
+            )
 
     # ── Feature agreement table ──────────────────────────────────────────────
-    if feats_s is not None and feats_l is not None:
+    if lime_vals is not None:
         st.markdown("---")
         st.markdown("#### SHAP vs LIME — Top Feature Agreement")
-        shap_set = set(feats_s[:5])
-        lime_set = set(feats_l[:5])
-        overlap  = shap_set & lime_set
-        agree_pct = len(overlap) / 5 * 100
-        st.metric("Top-5 Feature Overlap", f"{len(overlap)}/5 ({agree_pct:.0f}%)")
+        feats_s = [f for f, _ in top_k(shap_vals)]
+        feats_l = [f for f, _ in top_k(lime_vals)]
+        lime_set = set(feats_l)
+        overlap  = set(feats_s) & lime_set
+        st.metric("Top-5 Feature Overlap", f"{len(overlap)}/5 ({len(overlap) / 5:.0%})")
         agree_df = pd.DataFrame({
-            "SHAP Top 5": [FRIENDLY.get(f, f) for f in feats_s[:5]],
-            "LIME Top 5": [FRIENDLY.get(f, f) for f in feats_l[:5]],
-            "Agrees?": [
-                "✅" if feats_s[i] in lime_set else "❌"
-                for i in range(min(5, len(feats_s)))
-            ],
+            "SHAP Top 5": [FRIENDLY.get(f, f) for f in feats_s],
+            "LIME Top 5": [FRIENDLY.get(f, f) for f in feats_l],
+            "Agrees?": ["✅" if f in lime_set else "❌" for f in feats_s],
         })
         st.dataframe(agree_df, use_container_width=True, hide_index=True)
 
@@ -551,8 +571,10 @@ with tabs[2]:
 with tabs[3]:
     st.subheader("Counterfactual Explanation")
     st.markdown(
-        "Shows the **minimal changes** across 7 actionable behaviors "
-        "needed to flip an *at-risk* prediction to *on-track*."
+        f"Shows small changes across {len(CounterfactualConfig().step_sizes)} behaviours a "
+        f"student can choose to change that would move a flagged prediction to on track "
+        f"(P(mastery) ≥ {threshold:.3f}). Stress and device access are circumstances, so "
+        "they are never suggested here; see the Instructor Report."
     )
 
     with st.spinner("Computing counterfactual..."):
@@ -568,9 +590,12 @@ with tabs[3]:
         if status == "already_on_track":
             st.success("Already **ON TRACK**. No changes needed.")
         elif status == "flipped":
-            st.success(f"Prediction flipped! New probability: **{new_prob:.3f}**")
+            st.success(f"Moves to on track. New probability: **{new_prob:.3f}**")
         else:
-            st.warning(f"Could not fully flip. Best achieved: **{new_prob:.3f}**")
+            st.warning(
+                f"Student-controllable changes alone do not reach on track "
+                f"(best: **{new_prob:.3f}**). Structural support is likely needed."
+            )
     with col_before:
         st.metric("Original Probability", f"{base_prob:.3f}")
     with col_after:
@@ -579,7 +604,7 @@ with tabs[3]:
         st.metric("Steps Taken", cf.get("steps_taken", "—"))
 
     if edits:
-        st.markdown("**Required Changes:**")
+        st.markdown("**Suggested changes:**")
         edit_rows = []
         for feat, new_val in edits.items():
             old_val = float(student_row.get(feat, 0))
@@ -618,7 +643,7 @@ with tabs[4]:
 
     sim_df   = pd.DataFrame([sim_values])
     sim_prob  = float(model_pipeline.predict_proba(sim_df)[:, 1][0])
-    sim_pred  = int(sim_prob >= 0.5)
+    sim_pred  = int(sim_prob >= threshold)
 
     st.markdown("---")
     res_col1, res_col2 = st.columns(2)
@@ -627,9 +652,9 @@ with tabs[4]:
         if sim_pred == 1:
             st.markdown('<span class="risk-badge-on">ON TRACK</span>', unsafe_allow_html=True)
         else:
-            st.markdown('<span class="risk-badge-off">AT RISK</span>', unsafe_allow_html=True)
+            st.markdown('<span class="risk-badge-off">FLAGGED FOR SUPPORT</span>', unsafe_allow_html=True)
         st.metric(
-            "Simulated Mastery Probability", f"{sim_prob:.3f}",
+            "Simulated P(mastery), calibrated", f"{sim_prob:.3f}",
             delta=f"{sim_prob - student_prob:+.3f}",
         )
 
@@ -674,20 +699,21 @@ with tabs[5]:
 
         # Pull CV data from saved metrics if available
         cv_auc_str = ""
-        if mname in saved_metrics and "cross_validation" in saved_metrics[mname]:
+        if "roc_auc" in saved_metrics.get(mname, {}).get("cross_validation", {}):
             cv = saved_metrics[mname]["cross_validation"]
             cv_auc_str = f"{cv['roc_auc']['mean']:.3f}±{cv['roc_auc']['std']:.3f}"
 
         rows.append({
-            "Model":        MODEL_LABELS.get(mname, mname),
-            "Accuracy":     f"{metrics['accuracy']:.3f}",
-            "Precision":    f"{metrics['precision']:.3f}",
-            "Recall":       f"{metrics['recall']:.3f}",
-            "F1":           f"{metrics['f1']:.3f}",
-            "ROC-AUC":      f"{metrics['roc_auc']:.3f}",
-            "CV ROC-AUC":   cv_auc_str or "—",
-            "Brier Score":  f"{metrics['brier_score']:.3f}",
-            "MCC":          f"{metrics['mcc']:.3f}",
+            "Model":             MODEL_LABELS.get(mname, mname),
+            "At-risk recall":    f"{metrics['at_risk_recall']:.3f}",
+            "At-risk precision": f"{metrics['at_risk_precision']:.3f}",
+            "At-risk PR-AUC":    f"{metrics['at_risk_pr_auc']:.3f}",
+            "ROC-AUC":           f"{metrics['roc_auc']:.3f}",
+            "CV ROC-AUC":        cv_auc_str or "—",
+            "ECE":               f"{metrics['ece']:.3f}",
+            "Brier Score":       f"{metrics['brier_score']:.3f}",
+            "Threshold":         f"{metrics['threshold']:.3f}",
+            "Flag rate":         f"{metrics['flag_rate']:.1%}",
         })
 
         from sklearn.metrics import roc_curve
@@ -707,6 +733,12 @@ with tabs[5]:
         ))
 
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.caption(
+        "At-risk metrics treat *needing support* as the positive class. Each model flags a "
+        "student when calibrated P(mastery) is below its threshold, chosen on out-of-fold "
+        "training predictions to catch about 80% of at-risk students. ECE = expected "
+        "calibration error (lower is better)."
+    )
 
     # McNemar results if available
     if "mcnemar_tests" in saved_metrics:
@@ -739,7 +771,7 @@ with tabs[5]:
         cal_fig.add_shape(type="line", x0=0, y0=0, x1=1, y1=1,
                           line=dict(dash="dash", color="gray"))
         cal_fig.update_layout(
-            title="Calibration Curves (Reliability Diagram)",
+            title="Calibration Curves (calibrated P(mastery))",
             xaxis_title="Mean Predicted Probability",
             yaxis_title="Fraction of Positives",
             height=380, **DARK_LAYOUT,
@@ -873,7 +905,7 @@ with tabs[7]:
     saved_metrics = load_metrics()
     cv_rows = []
     for mname in MODEL_NAMES:
-        if mname in saved_metrics and "cross_validation" in saved_metrics[mname]:
+        if "roc_auc" in saved_metrics.get(mname, {}).get("cross_validation", {}):
             cv = saved_metrics[mname]["cross_validation"]
             cv_rows.append({
                 "Model":        MODEL_LABELS.get(mname, mname),
@@ -896,16 +928,20 @@ with tabs[7]:
     # ── SHAP vs LIME agreement across all students ────────────────────────────
     st.markdown("---")
     st.markdown("#### SHAP vs LIME Top-5 Agreement (across test set)")
-    shap_df_r = get_shap_csv(selected_model_name)
-    lime_df_r = get_lime_csv(selected_model_name)
+    shap_store_r = get_shap_store(selected_model_name)
+    lime_store_r = get_lime_store(selected_model_name)
 
-    if shap_df_r is not None and lime_df_r is not None:
+    if shap_store_r is not None and lime_store_r is not None and (
+        set(shap_store_r.index) & set(lime_store_r.index)
+    ):
+        # Join on student_id: only students explained by both methods are compared.
+        common_ids = sorted(set(shap_store_r.index) & set(lime_store_r.index))
         agree_counts = []
-        n_compared = min(len(shap_df_r), len(lime_df_r))
-        for i in range(n_compared):
-            s_feats = set(shap_df_r.iloc[i]["top_features"].split("; ")[:5])
-            l_feats = set(lime_df_r.iloc[i]["top_features"].split("; ")[:5])
+        for sid in common_ids:
+            s_feats = {f for f, _ in top_k(shap_store_r.loc[sid, FEATURE_COLUMNS].to_numpy(float))}
+            l_feats = {f for f, _ in top_k(lime_store_r.loc[sid, FEATURE_COLUMNS].to_numpy(float))}
             agree_counts.append(len(s_feats & l_feats))
+        st.caption(f"{len(common_ids)} students explained by both SHAP and LIME.")
 
         agree_arr = np.array(agree_counts)
         a1, a2, a3 = st.columns(3)
@@ -939,7 +975,6 @@ with tabs[7]:
     st.markdown("---")
     st.markdown("#### Counterfactual Flip Rate by Risk Tier")
 
-    from src.translator import _risk_tier
     n_sample_cf = st.slider(
         "Students to sample for CF analysis (higher = slower)",
         min_value=20, max_value=200, value=50, step=10,
@@ -953,7 +988,7 @@ with tabs[7]:
         for ii, idx_i in enumerate(sample_idx):
             row_i   = X_test.iloc[int(idx_i)]
             prob_i  = float(model_pipeline.predict_proba(pd.DataFrame([row_i]))[:, 1][0])
-            tier_i  = _risk_tier(prob_i)
+            tier_i  = risk_tier(prob_i, threshold)
             cf_i    = generate_counterfactual(model_pipeline, row_i.copy())
             cf_results.append({
                 "tier":    tier_i,
@@ -966,9 +1001,9 @@ with tabs[7]:
         at_risk = cf_df[cf_df["status"] != "already_on_track"]
         if len(at_risk) > 0:
             flip_rate = (at_risk["status"] == "flipped").mean()
-            st.metric("Overall Flip Rate (among at-risk students)", f"{flip_rate:.1%}")
+            st.metric("Overall Flip Rate (among flagged students)", f"{flip_rate:.1%}")
 
-            tier_order = ["High Risk", "At Risk", "Borderline"]
+            tier_order = [t for t in RISK_TIER_ORDER if t != "On track"]
             tier_rows  = []
             for tier in tier_order:
                 t_sub = at_risk[at_risk["tier"] == tier]
@@ -995,52 +1030,46 @@ with tabs[7]:
 # TAB 8 — Instructor Report
 # ════════════════════════════════════════════════════════════════════════════
 with tabs[8]:
-    st.subheader(f"Instructor Report — Student #{student_idx}")
+    st.subheader(f"Instructor Report — Student {student_id}")
 
-    shap_df = get_shap_csv(selected_model_name)
-    feats_r, contribs_r, full_shap_r = _parse_shap_row(shap_df, student_idx)
+    shap_vals_r, shap_base_r, shap_source_r = student_shap(
+        selected_model_name, student_id, student_df
+    )
+    with st.spinner("Generating counterfactual for instructor report..."):
+        cf = generate_counterfactual(model_pipeline, student_row.copy())
 
-    if full_shap_r is not None:
-        with st.spinner("Generating counterfactual for instructor report..."):
-            cf = generate_counterfactual(model_pipeline, student_row.copy())
+    explainer_r = get_shap_explainer(selected_model_name)
+    report = summarize_for_instructor(
+        FEATURE_COLUMNS,
+        student_row.to_dict(),
+        shap_vals_r,
+        student_prob,
+        model_name=selected_model_name,
+        counterfactual=cf,
+        threshold=threshold,
+        output_space=explainer_r.output_space,
+    )
+    st.code(report, language=None)
+    st.caption(f"SHAP values for student {student_id} ({shap_source_r}).")
 
-        report = summarize_for_instructor(
-            FEATURE_COLUMNS,
-            student_row.to_dict(),
-            full_shap_r,
-            student_prob,
-            model_name=selected_model_name,
-            counterfactual=cf,
-        )
-        st.code(report, language=None)
-
-        report_json = {
-            "student_index":        student_idx,
-            "model":                selected_model_name,
-            "mastery_probability":  student_prob,
-            "predicted":            "on-track" if student_pred else "at-risk",
-            "true_label":           "on-track" if student_true else "at-risk",
-            "feature_values":       student_row.to_dict(),
-            "shap_top_features":    feats_r,
-            "shap_top_contributions": contribs_r,
-            "counterfactual":       cf,
-            "instructor_report":    report,
-        }
-        st.download_button(
-            label="📥 Download JSON Report",
-            data=json.dumps(report_json, indent=2),
-            file_name=f"student_{student_idx}_report.json",
-            mime="application/json",
-        )
-    else:
-        # Fallback: show basic info even without SHAP
-        from src.translator import _risk_tier
-        tier = _risk_tier(student_prob)
-
-        st.info(
-            "SHAP explanations not found for this model/student. "
-            "Run `scripts/run_all.py` to generate them."
-        )
-        st.markdown(f"**Risk Tier:** {tier}")
-        st.markdown(f"**Mastery Probability:** {student_prob:.3f}")
-        st.markdown(f"**Model:** {MODEL_LABELS.get(selected_model_name, selected_model_name)}")
+    report_json = {
+        "student_id":           student_id,
+        "model":                selected_model_name,
+        "mastery_probability":  student_prob,
+        "decision_threshold":   threshold,
+        "risk_tier":            student_tier,
+        "predicted":            "on-track" if student_pred else "at-risk",
+        "true_label":           "on-track" if student_true else "at-risk",
+        "feature_values":       {k: float(v) for k, v in student_row.to_dict().items()},
+        "shap_output_space":    explainer_r.output_space,
+        "shap_base_value":      float(shap_base_r),
+        "shap_values":          {f: float(v) for f, v in zip(FEATURE_COLUMNS, shap_vals_r)},
+        "counterfactual":       cf,
+        "instructor_report":    report,
+    }
+    st.download_button(
+        label="📥 Download JSON Report",
+        data=json.dumps(report_json, indent=2),
+        file_name=f"student_{student_id}_report.json",
+        mime="application/json",
+    )
