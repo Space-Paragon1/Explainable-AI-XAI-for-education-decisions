@@ -136,6 +136,10 @@ def test_metrics_report_at_risk_fields(client, pipeline_run):
     assert set(body["vs_truth"]) == set(pipeline_run.models)
     for v in body["vs_truth"].values():
         assert 0.0 <= v["metrics"]["mean_abs_error"] <= v["metrics"]["rmse"]
+    # The fixture trains a scorecard next to two other models
+    assert body["glass_boxes"]["scorecard"]["kind"] == "PointsScorecard"
+    assert body["glass_boxes"]["scorecard"]["points"]
+    assert body["glass_vs_black"]["black_box"] == "rf"
 
 
 def test_compare_runs_delong_and_matched_mcnemar(client, pipeline_run):

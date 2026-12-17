@@ -101,14 +101,22 @@ TARGET_COLUMN = "mastery"  # 1 = mastered / on-track, 0 = at-risk
 # kept for evaluation (never a feature). Real datasets do not have it.
 TRUE_P_COLUMN = "true_p_mastery"
 
-ModelName = Literal["logreg", "rf", "xgb", "lgbm"]
-ALL_MODELS: list[ModelName] = ["logreg", "rf", "xgb", "lgbm"]
+ModelName = Literal["logreg", "rf", "xgb", "lgbm", "ebm", "gam", "scorecard"]
+ALL_MODELS: list[ModelName] = ["logreg", "rf", "xgb", "lgbm", "ebm", "gam", "scorecard"]
 MODEL_LABELS: dict[str, str] = {
     "logreg": "Logistic Regression",
     "rf": "Random Forest",
     "xgb": "XGBoost",
     "lgbm": "LightGBM",
+    "ebm": "Explainable Boosting",
+    "gam": "Sparse GAM",
+    "scorecard": "Points Scorecard",
 }
+
+# Models a person can read in full: a weight per feature, a curve per feature (plus a few
+# pairwise surfaces for the EBM), or a table of points. The rest are black boxes, read
+# only through post-hoc explanations (see xai_ed.glassbox).
+GLASS_BOX_MODELS: list[ModelName] = ["logreg", "ebm", "gam", "scorecard"]
 
 # Share of truly at-risk students the decision threshold should catch.
 # The threshold is chosen on out-of-fold training predictions, never on the test set.

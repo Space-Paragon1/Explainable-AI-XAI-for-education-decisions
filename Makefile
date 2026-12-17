@@ -65,11 +65,11 @@ $(STAMPS)/data: $(PKG)/data_gen.py $(PKG)/simulator.py $(DATA_CONFIG)
 	$(XAI) data --sync
 	@touch $@
 
-$(STAMPS)/train: $(STAMPS)/data $(CONFIG) $(CORE_SRC) $(PKG)/train_model.py $(PKG)/manifest.py
+$(STAMPS)/train: $(STAMPS)/data $(CONFIG) $(CORE_SRC) $(PKG)/train_model.py $(PKG)/glassbox.py $(PKG)/manifest.py
 	$(XAI) train
 	@touch $@
 
-$(STAMPS)/explain: $(STAMPS)/train $(PKG)/explain.py $(PKG)/lime_explain.py
+$(STAMPS)/explain: $(STAMPS)/train $(PKG)/explain.py $(PKG)/glassbox.py $(PKG)/lime_explain.py
 	$(XAI) explain
 	@touch $@
 

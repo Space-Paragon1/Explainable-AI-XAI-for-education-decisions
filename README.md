@@ -23,9 +23,9 @@ counterfactual recommendations and group-level fairness auditing.
    structural factors and a counterfactual summary. Students never see numbers, and are
    never told that stress or device access is something they did wrong; those appear only
    in the instructor view, as circumstances with suggested institutional support.
-2. **Exact, consistent explanations** — SHAP uses TreeExplainer (RF, XGBoost, LightGBM)
-   and LinearExplainer (Logistic Regression), all in one output space: calibrated log-odds
-   of mastery. For every student, `base_value + sum(SHAP)` equals the model's output.
+2. **Exact, consistent explanations** — SHAP uses TreeExplainer (RF, XGBoost, LightGBM),
+   LinearExplainer (Logistic Regression) and a closed form for the additive glass boxes,
+   all in one output space: calibrated log-odds of mastery. For every student, `base_value + sum(SHAP)` equals the model's output.
    Explanations for every test student are stored by `student_id`, and every stored
    explanation is checked against a live one before it is shown.
 3. **Calibrated probabilities and an explicit decision rule** — Each model is calibrated
@@ -51,6 +51,10 @@ counterfactual recommendations and group-level fairness auditing.
    of at-risk students, minimise a stated cost, or fit advisor capacity); the reports show
    the cost ratio each threshold implies, precision and recall when advisors can reach only
    the top 5, 10 or 20%, and decision curves.
+8. **Glass boxes against black boxes** — an Explainable Boosting Machine, a sparse GAM and a
+   points scorecard someone can add up on paper are trained, calibrated and audited exactly
+   like the black boxes. The best glass box and the best black box, each chosen on training
+   data, are tested head to head (Rudin, 2019: if a readable model does as well, use it).
 
 The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
 
@@ -279,12 +283,13 @@ XAI-ED/
 │   ├── logs.py              Structured logging (text or JSON lines)
 │   ├── data_gen.py          Synthetic dataset generator (stable IDs, equity gaps)
 │   ├── data_loader.py       CSV loading, student IDs, the stored train/test split
-│   ├── train_model.py       4 base pipelines + CalibratedModel (Platt + threshold)
+│   ├── train_model.py       7 base pipelines + CalibratedModel (Platt + threshold)
+│   ├── glassbox.py          Sparse GAM, points scorecard, exact SHAP for additive models
 │   ├── decision.py          One decision rule: threshold, P(mastery), flag
 │   ├── evaluate.py          Metrics (vectorized), Brier decomposition, CV, model comparison
 │   ├── inference.py         Bootstrap intervals, DeLong, matched McNemar, Holm
 │   ├── policy.py            Decision policies, cost, capacity metrics, decision curves
-│   ├── explain.py           Exact SHAP (Tree/Linear), per-student Parquet store
+│   ├── explain.py           Exact SHAP (Tree/Linear/additive), per-student Parquet store
 │   ├── lime_explain.py      LIME explanations and their Parquet store
 │   ├── counterfactual.py    Greedy hill-climbing over 6 controllable behaviours
 │   ├── translator.py        Student view + instructor view text, risk tiers
@@ -308,7 +313,7 @@ XAI-ED/
 │   ├── splits.json          Train/test student IDs, seed, dataset SHA-256
 │   ├── models/              {model}.joblib + {model}.manifest.json
 │   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), fairness.json
-│   ├── explanations/        SHAP/LIME Parquet stores, index.json, summary PNGs
+│   ├── explanations/        SHAP/LIME Parquet stores, index.json, summary and shape PNGs
 │   ├── figures/             Figures saved by the notebooks
 │   └── report.md            Summary of the run
 ├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility)
@@ -327,15 +332,29 @@ XAI-ED/
 
 ### Models
 
-| Model | Type | Imbalance handling | SHAP explainer | Base score explained |
-|-------|------|--------------------|----------------|----------------------|
-| Logistic Regression | Linear | Decision threshold | LinearExplainer | log-odds |
-| Random Forest | Ensemble (300 trees) | Decision threshold | TreeExplainer | probability |
-| XGBoost | Gradient boosting | Decision threshold | TreeExplainer | log-odds |
-| LightGBM | Gradient boosting | Decision threshold | TreeExplainer | log-odds |
+| Model | Kind | Type | SHAP explainer | Base score explained |
+|-------|------|------|----------------|----------------------|
+| Logistic Regression | Glass box | Linear | LinearExplainer | log-odds |
+| Explainable Boosting (EBM) | Glass box | Boosted shape functions + 3 pairwise terms (InterpretML) | Closed form | log-odds |
+| Sparse GAM | Glass box | Cubic-spline shape functions, group lasso + smoothness penalty | Closed form | log-odds |
+| Points Scorecard | Glass box | Whole-number risk points on binned features, at most 6 features | Closed form | log-odds |
+| Random Forest | Black box | Ensemble (300 trees) | TreeExplainer | probability |
+| XGBoost | Black box | Gradient boosting | TreeExplainer | log-odds |
+| LightGBM | Black box | Gradient boosting | TreeExplainer | log-odds |
 
-All SHAP values are reported in calibrated log-odds of mastery (the base score's SHAP
-values scaled by the Platt slope), so they are comparable across models.
+No model uses class weights; imbalance is handled by the decision threshold. All SHAP values
+are reported in calibrated log-odds of mastery (the base score's SHAP values scaled by the
+Platt slope), so they are comparable across models.
+
+The glass boxes are additive in the log-odds: an intercept plus terms of one or two
+features. For such a model the interventional SHAP value has a closed form (a one-feature
+term contributes its value minus its background mean; a pairwise term is split by the
+two-player Shapley value), so `src/xai_ed/glassbox.py` computes it exactly; the tests check
+it against brute-force Shapley values over all 1,024 feature coalitions. The sparse GAM
+chooses its penalty by 5-fold cross-validation with the one-standard-error rule. The
+scorecard cuts each feature at round numbers, keeps the features a group lasso selects, and
+scales and rounds the coefficients to 0–5 points; its total maps to P(mastery) through the
+same Platt calibration as every other model.
 
 ### Explainability
 
@@ -365,7 +384,8 @@ values scaled by the Platt slope), so they are comparable across models.
 | 5-fold CV (mean ± std) | Threshold chosen inside each training fold |
 | DeLong's test | Difference in ROC-AUC between two models on the same students, with its interval |
 | McNemar's test | Exact test of who is flagged, with both models flagging the same share of students |
-| Holm correction | Across the six model pairs, separately for each test |
+| Holm correction | Across all model pairs (21 for seven models), separately for each test |
+| Glass box vs black box | The best of each kind, chosen on out-of-fold training ROC-AUC, compared once by DeLong's test |
 | Calibration curves | Reliability diagrams |
 
 ### Results
@@ -380,39 +400,55 @@ slightly (see [Provenance and reproducibility](#provenance-and-reproducibility))
 | Random Forest | 0.863 | 0.741 | 0.377 | 0.559 | 0.442 | 0.781 | 0.031 | 0.782 | 0.804 ± 0.062 | 0.810 ± 0.028 |
 | XGBoost | 0.854 | 0.807 | 0.343 | 0.565 | 0.530 | 0.785 | 0.030 | 0.774 | 0.808 ± 0.045 | 0.794 ± 0.026 |
 | LightGBM | 0.848 | 0.837 | 0.352 | 0.574 | 0.535 | 0.792 | 0.031 | 0.775 | 0.821 ± 0.047 | 0.790 ± 0.031 |
+| Explainable Boosting | 0.821 | 0.719 | 0.394 | 0.586 | 0.410 | 0.786 | 0.025 | 0.779 | 0.813 ± 0.043 | 0.821 ± 0.029 |
+| Sparse GAM | 0.835 | 0.770 | 0.378 | 0.570 | 0.458 | 0.780 | 0.034 | 0.776 | 0.808 ± 0.055 | 0.818 ± 0.021 |
+| Points Scorecard | 0.848 | 0.778 | 0.333 | 0.468 | 0.525 | 0.749 | 0.051 | 0.774 | 0.798 ± 0.062 | 0.798 ± 0.018 |
 | *True P(mastery)* | 0.832 | 0.763 | 0.402 | | 0.427 | 0.798 | 0.026 | | | |
 
-Reading the table: the models catch 74–84% of at-risk test students, and about 1 in 3
-flagged students is truly at risk, so 44–54% of students are flagged. That is the cost of
+Reading the table: the models catch 72–84% of at-risk test students, and about 1 in 3
+flagged students is truly at risk, so 41–54% of students are flagged. That is the cost of
 an 80% recall target on a dataset where about 1 in 4 students is at risk;
 `--target-recall` moves the trade-off. Mean predicted P(mastery) matches the real rate
-(0.775), and calibration error is about 0.03. The last row is the simulator's own true
+(0.775), and calibration error is about 0.03 (0.05 for the scorecard). The last row is the simulator's own true
 probability for each student, evaluated the same way: the best any model could do.
 
 **How sure are these numbers?** With 600 test students the 95% intervals are wide: ROC-AUC
-0.785 [0.739, 0.828] for Logistic Regression and at-risk recall 0.756 [0.683, 0.827]. The
-four models cannot be told apart: DeLong's test finds no ROC-AUC difference between any
-pair (the largest is 0.011, Random Forest vs LightGBM, interval −0.033 to 0.011), and with
-every model flagging the same 22.5% of students, McNemar's test finds no difference in who
-is flagged (every Holm p = 1). Bootstrap intervals for ECE sit mostly above the estimate,
+0.785 [0.739, 0.828] for Logistic Regression and at-risk recall 0.756 [0.683, 0.827]. Six
+of the seven models cannot be told apart: DeLong's test finds no ROC-AUC difference between
+any two of them (the largest is 0.012, LightGBM vs the sparse GAM), and with every model
+flagging the same 22.5% of students, McNemar's test finds no difference in who is flagged
+(every Holm p = 1). The exception is the points scorecard, whose ROC-AUC is 0.031–0.037
+below the EBM, the sparse GAM and Logistic Regression (Holm p ≤ 0.047): the price of whole
+points and four bins per feature. Bootstrap intervals for ECE sit mostly above the estimate,
 because binned ECE is biased upward on resamples that repeat students; read them as a
 rough range.
 
 **Why can't they be told apart?** Because they are all close to the ceiling. The true
 probabilities themselves reach only ROC-AUC 0.798 [0.752, 0.841] on these students: the
 outcome depends on things no feature records, and 3% of labels are noise. Every model is
-within 0.017 of that ceiling, and no gap is significant (DeLong p ≥ 0.07). The nonlinear
-effects do show up in the probabilities: Logistic Regression and Random Forest are on
-average 0.056 from each student's true P(mastery), XGBoost and LightGBM 0.074–0.075. With
-2,400 training students, the boosted models' extra flexibility costs more in variance than
-it gains in fit.
+within 0.018 of that ceiling except the scorecard (0.049 below). The nonlinear effects do
+show up in the probabilities: the EBM is on average 0.035 from each student's true
+P(mastery), Logistic Regression, Random Forest and the sparse GAM 0.052–0.056, and XGBoost
+and LightGBM 0.074–0.075. With 2,400 training students, the boosted trees' extra flexibility
+costs more in variance than it gains in fit, while the EBM's one-feature-at-a-time shape
+functions match how the simulator works.
+
+**Glass box or black box?** Chosen on out-of-fold training ROC-AUC, the best glass box is
+the EBM (0.820) and the best black box the Random Forest (0.809). On the test set the EBM is
+ahead by 0.006 [−0.013, 0.024], DeLong p = 0.56: on this data a model that can be read in
+full gives up no measurable accuracy, and its probabilities are the closest to the truth.
+The sparse GAM keeps 8 of 10 features and gives device reliability and quiz attempts flat
+shape functions, which is right for device reliability (its effect runs only through
+behaviour). The scorecard needs 5 features and 9 point values and flags a student at 4
+points or more; it is the only model a teacher could apply with a pencil, and it costs
+about 0.04 ROC-AUC.
 
 **What does a threshold mean?** The 80% recall target implies that one missed at-risk student
 is worth 4 to 6 unneeded outreaches (implied cost ratio 4.4–6.3). Stating a ratio of 5
-instead (`--policy cost`) gives thresholds of 0.80–0.85 and flags 37–47% of students. If
+instead (`--policy cost`) gives thresholds of 0.78–0.85 and flags 33–47% of students. If
 advisors can reach only the highest-risk 10% of students (60 of 600), two in three or more
-of them are at risk (precision 0.67–0.73), but they are only 30–33% of all at-risk
-students.
+of them are at risk (precision 0.67–0.73; the scorecard 0.58), but they are only 30–33% of
+all at-risk students.
 `outputs/report.md` has the full tables, and the Model Comparison page lets you try other
 costs and capacities.
 
@@ -433,8 +469,8 @@ Computed per group, with "positive" meaning *predicted on track*:
 
 The tolerances are settings (`XAI_ED_FAIRNESS__DISPARATE_IMPACT_MIN` and so on), and
 `outputs/metrics/fairness.json` records the ones used next to each result. In the current
-run every model fails on SES (disparate impact 0.61–0.73), and three of the four fail on
-first-generation status, because the gaps built into the data (more stress, less study
+run every model fails on SES (disparate impact 0.61–0.73), and six of the seven fail on
+first-generation status (all but LightGBM), glass boxes included, because the gaps built into the data (more stress, less study
 time and weaker preparation for low-SES and first-generation students) carry through to
 the predictions. XGBoost also fails on gender (disparate impact 0.78), although gender
 affects nothing in the simulator: with about 200 students per group, a point rule fails by
@@ -454,7 +490,7 @@ data and stored explanations through the same verified service as the API.
 | SHAP Explanations | Global SHAP and LIME, full 10-feature local SHAP, LIME for the selected student, agreement |
 | Counterfactual | Smallest set of behaviour changes that reaches the threshold |
 | What-If Simulator | 10 sliders with live prediction |
-| Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
+| Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), the best glass box against the best black box and the points scorecard, every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
 | Fairness Analysis | Gender / first-gen / SES group metrics with pass/fail indicators |
 | Research Metrics | CV stability, Brier decomposition, SHAP–LIME agreement (joined on `student_id`), counterfactual flip rates by tier |
 | Instructor Report | Technical report with structural factors, downloadable JSON with the full SHAP vector |
@@ -533,7 +569,9 @@ McNemar test with each model flagging `flag_rate` of the students (default: the 
 at-risk rate): `n01` students model A gets wrong and B gets right, `n10` the reverse,
 `p_value` and `significant`. A single comparison is not Holm-adjusted; `metrics.json` has
 the adjusted p-values for all pairs. API version 3.0.0 changed this response: version 2
-returned one McNemar test with each model at its own threshold.
+returned one McNemar test with each model at its own threshold. Since 3.1.0,
+`GET /models/metrics` also returns `glass_boxes` (what each glass box contains, such as the
+scorecard's points) and `glass_vs_black` (the head-to-head test).
 
 ---
 
@@ -655,28 +693,29 @@ diffs show code changes only.
 
 ## Test Suite
 
-331 tests across 17 modules, about 90 seconds with coverage (93%). CI fails below 85%.
-XGBoost and LightGBM cases are left out automatically when those libraries cannot load.
+370 tests across 18 modules, about two minutes with coverage (93%). CI fails below 85%.
+XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
 |------|------:|----------|
 | `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
 | `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
 | `test_foundation.py` | 29 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, the CLI |
-| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison is served; model comparison matches `metrics.json`; 404/422 handling |
+| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison and the glass boxes are served; model comparison matches `metrics.json`; 404/422 handling |
 | `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
-| `test_explain.py` | 18 | Exact SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
+| `test_explain.py` | 30 | Each model gets its exact explainer; SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
 | `test_counterfactual.py` | 15 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
 | `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
 | `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
-| `test_artifacts.py` | 16 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, each model against the true probabilities, portable metrics files |
+| `test_artifacts.py` | 17 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, portable metrics files |
 | `test_fairness.py` | 11 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
 | `test_data_loader.py` | 11 | Stable IDs, split round-trip, stratification, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
+| `test_glassbox.py` | 25 | Closed-form SHAP equals brute-force Shapley values (all 1,024 coalitions) for the GAM, the scorecard and the EBM with its pairwise terms; terms add up; refits are identical; the GAM drops a noise feature and recovers a U shape and a line; its penalty comes from cross-validation; the scorecard's points are whole numbers from 0 to 5, its cut points round, its features capped; settings and a missing InterpretML; the report's verdicts |
 | `test_simulator.py` | 20 | The graph is acyclic and each equation sees only its parents; gender and device reliability have no direct effect; labels follow the true probability; true effects equal brute-force Shapley values and add up; the device loan changes only low-SES students and their descendants and never lowers anyone's chances; the new cohort shifts students, not mechanisms |
 | `test_data_gen.py` | 41 | Shape, ranges, target balance, SES and first-gen gaps and reproducibility in every scenario; the legacy scenario reproduces the first simulator byte for byte |
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
-| `test_dashboard.py` | 4 | Headless render of every page for each model and several students, with SHAP shown from the stored rows |
+| `test_dashboard.py` | 5 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison and scorecard on the Model Comparison page |
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
 dataset in a temporary folder. `make verify` runs `test_artifacts.py` against your own run
@@ -703,7 +742,7 @@ stripping, mypy), so most problems are caught before a commit.
 
 | Layer | Library |
 |-------|---------|
-| ML models | scikit-learn, XGBoost ≥ 2.0, LightGBM ≥ 4.0 |
+| ML models | scikit-learn, XGBoost ≥ 2.0, LightGBM ≥ 4.0, InterpretML (EBM) ≥ 0.7 |
 | XAI | SHAP ≥ 0.51, LIME ≥ 0.2 |
 | Dashboard | Streamlit (multipage), Plotly |
 | API | FastAPI, Pydantic v2, uvicorn |

@@ -7,7 +7,8 @@ check a real run (e.g. after ``make all``), point pytest at its outputs director
     pytest tests/test_artifacts.py --artifacts outputs
 
 which also turns on the quality bars a 600-student run cannot be held to
-(ROC-AUC > 0.70, ECE < 0.05, mean P(mastery) within 0.05 of the base rate).
+(ROC-AUC > 0.70, ECE < 0.05 or < 0.075 for the points scorecard, mean P(mastery)
+within 0.05 of the base rate).
 """
 
 import json
@@ -20,6 +21,7 @@ import pytest
 from xai_ed.config import (
     DEMOGRAPHIC_COLUMNS,
     FEATURE_COLUMNS,
+    GLASS_BOX_MODELS,
     ID_COLUMN,
     TARGET_COLUMN,
     TRUE_P_COLUMN,
@@ -27,8 +29,10 @@ from xai_ed.config import (
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.data_loader import file_sha256, load_frame, load_split, load_split_frames
 from xai_ed.decision import decision_threshold
+from xai_ed.evaluate import roc_auc
 from xai_ed.explain import ShapExplainer, load_shap_store, shap_store_path
 from xai_ed.fairness import compute_fairness_metrics
+from xai_ed.glassbox import is_additive
 from xai_ed.lime_explain import lime_store_path, load_lime_store
 from xai_ed.manifest import read_manifest, verify_model_file
 from xai_ed.service import XaiService
@@ -195,7 +199,10 @@ def test_metrics_json(run):
         )
         if run.full:
             assert m["roc_auc"] > 0.70, (name, m["roc_auc"])
-            assert m["ece"] < 0.05, (name, m["ece"])
+            # A points score can only output one probability per total (13 here), so its
+            # binned calibration error is held to a looser bar
+            ece_bar = 0.075 if name == "scorecard" else 0.05
+            assert m["ece"] < ece_bar, (name, m["ece"])
         else:
             assert m["roc_auc"] > 0.60, (name, m["roc_auc"])
 
@@ -263,3 +270,48 @@ def test_report_lists_every_model(run):
     report = (run.settings.outputs_dir / "report.md").read_text()
     for name in run.models:
         assert f"| {name} |" in report
+
+
+def test_glass_boxes_are_published_and_compared(run):
+    """Every glass box is described, drawn and pitted against the best black box."""
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    index = json.loads((run.settings.explanations_dir / "index.json").read_text())
+    report = (run.settings.outputs_dir / "report.md").read_text()
+    additive = [n for n, m in run.models.items() if is_additive(m.base_.named_steps["clf"])]
+    for name in additive:
+        assert name in GLASS_BOX_MODELS
+        assert metrics[name]["glass_box"]["kind"]
+        plot = run.settings.outputs_dir / index[name]["shape_functions_plot"]
+        assert plot.exists() and plot.stat().st_size > 0
+
+    glass = [n for n in run.models if n in GLASS_BOX_MODELS]
+    black = [n for n in run.models if n not in GLASS_BOX_MODELS]
+    if not (glass and black):
+        assert "glass_vs_black" not in metrics
+        return
+    hh = metrics["glass_vs_black"]
+
+    def oof(n):
+        m = run.models[n]
+        return roc_auc(m.oof_y_, m.oof_p_mastery_)
+
+    # each side's champion is picked on training data, then tested once on the test set
+    assert hh["glass_box"] == max(glass, key=oof)
+    assert hh["black_box"] == max(black, key=oof)
+    p = {
+        n: run.models[n].predict_proba(run.X_test)[:, 1] for n in (hh["glass_box"], hh["black_box"])
+    }
+    y = run.y_test.to_numpy()
+    assert hh["difference"] == pytest.approx(
+        roc_auc(y, p[hh["glass_box"]]) - roc_auc(y, p[hh["black_box"]]), abs=1e-9
+    )
+    assert hh["difference_lower"] <= hh["difference"] <= hh["difference_upper"]
+    assert "## Glass box or black box?" in report
+
+    if "scorecard" in run.models:
+        card = metrics["scorecard"]["glass_box"]
+        assert "### scorecard: the points scorecard" in report
+        model = run.models["scorecard"]
+        total = model.base_.named_steps["clf"].total_points(run.X_test.to_numpy(dtype=float))
+        flagged = model.predict(run.X_test) == 0
+        np.testing.assert_array_equal(flagged, total >= card["flag_at_points"])

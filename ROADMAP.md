@@ -65,6 +65,12 @@ test students the true probabilities themselves reach only ROC-AUC 0.798, and ev
 within 0.017 of that ceiling (no gap significant). The nonlinearity shows in the probabilities
 instead: LogReg and RF are on average 0.056 from the truth, XGBoost and LightGBM 0.074.
 
+**After the third Phase 2 milestone (17 Dec 2026):** three glass boxes (an EBM, a sparse GAM
+and a points scorecard) are trained and audited like the black boxes. The best glass box, the
+EBM, matches the best black box (ROC-AUC difference +0.006 [−0.013, 0.024]) and is the closest
+of all seven models to the true probabilities (mean error 0.035). A scorecard with 5 features
+and whole points costs about 0.04 ROC-AUC.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -293,6 +299,26 @@ The second milestone, Simulator 2.0 (most of 2a), is done (17 Dec 2026):
   student is unchanged, so the two datasets give each student's causal effect). The first
   simulator is kept as `legacy` and reproduces the old dataset byte for byte.
 
+The third milestone, glass-box baselines (part of 2c), is done (17 Dec 2026):
+- Three glass boxes join the black boxes in every stage (training, calibration, thresholds,
+  SHAP, LIME, counterfactuals, fairness, the API and the dashboard): the Explainable Boosting
+  Machine (InterpretML, 3 pairwise terms), a sparse GAM (cubic splines, group lasso chosen by
+  cross-validation with the one-standard-error rule, second-difference smoothing) and a points
+  scorecard (round cut points, at most 6 features, 0–5 points per bin). With logistic
+  regression that makes four glass boxes and three black boxes.
+- Their SHAP values come from a closed form for additive models, checked against brute-force
+  Shapley values over all feature coalitions, so they are as exact as TreeExplainer's.
+- The evaluate stage picks the best glass box and the best black box on out-of-fold training
+  ROC-AUC and tests them once with DeLong's test; the report, the API, notebook 02 and the
+  dashboard show the result, the scorecard's points and the shape functions.
+- Finding: the EBM matches the Random Forest (+0.006 [−0.013, 0.024], p = 0.56) and is the
+  closest model to the true probabilities (mean error 0.035, against 0.052–0.075 for the
+  others). The sparse GAM keeps 8 of 10 features and gives device reliability a flat curve,
+  which is right: its effect runs only through behaviour. The scorecard (5 features, flag at 4
+  points) is 0.031–0.037 ROC-AUC below the EBM, GAM and logistic regression (Holm p ≤ 0.047).
+- Still open from the EBM: its three pairwise terms are not the simulator's one interaction
+  (practice × prerequisite mastery). Phase 3's faithfulness benchmark should measure this.
+
 ### 2a. Simulator 2.0: a structural causal model
 - [x] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
 - [x] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds) and label noise.
@@ -316,7 +342,9 @@ The second milestone, Simulator 2.0 (most of 2a), is done (17 Dec 2026):
   Three policies (`recall`, `cost`, `capacity`), each fitted on out-of-fold training
   predictions; precision and recall at 5%, 10% and 20% capacity; decision curves in the
   report, notebook 02 and the dashboard, which also has a what-if panel for costs and capacity.
-- [ ] **Glass-box baselines:** Explainable Boosting Machine (InterpretML), a sparse GAM and a point-based scoring system. If one matches the black boxes, say so; for high-stakes decisions that is the result that matters (Rudin, 2019).
+- [x] **Glass-box baselines:** Explainable Boosting Machine (InterpretML), a sparse GAM and a point-based scoring system. If one matches the black boxes, say so; for high-stakes decisions that is the result that matters (Rudin, 2019).
+  One matches: the EBM, against the best black box, on a test of champions chosen on training
+  data. Reported in `report.md`, notebook 02, the API (`glass_vs_black`) and the dashboard.
 - [ ] **Uncertainty:** conformal prediction (MAPIE) with coverage guarantees, plus an "uncertain: refer to a human" band.
 
 **Exit criteria:** every reported metric has a CI; a leaderboard covers synthetic and OULAD data; the operating point is chosen by a stated policy; the glass-box vs black-box comparison is published.

@@ -4,8 +4,9 @@ explain.py — SHAP explanations in one output space for every model.
 Output space: **calibrated log-odds of mastery**. For a ``CalibratedModel`` the
 calibrated log-odds are ``platt_a_ * base_score + platt_b_``, an affine function of the
 base model's raw score, so exact SHAP values of the base score (TreeExplainer for the
-tree models, LinearExplainer for logistic regression) scaled by ``platt_a_`` are exact
-SHAP values of the calibrated model. For every student:
+tree models, LinearExplainer for logistic regression, the closed form of
+``xai_ed.glassbox.additive_shap`` for the EBM, sparse GAM and scorecard) scaled by
+``platt_a_`` are exact SHAP values of the calibrated model. For every student:
 
     base_value + sum(shap_values) == model.decision_function(x)
 
@@ -22,6 +23,7 @@ import json
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -29,6 +31,7 @@ import pandas as pd
 import shap
 
 from .config import ID_COLUMN
+from .glassbox import additive_shap, is_additive
 from .train_model import base_score, score_space
 
 TREE_MODELS = {"RandomForestClassifier", "XGBClassifier", "LGBMClassifier"}
@@ -122,8 +125,19 @@ class ShapExplainer:
         self.preprocess = self.base.named_steps["preprocess"]
         clf = self.base.named_steps["clf"]
         name = clf.__class__.__name__
+        self.clf = clf
+        self.background_t: np.ndarray | None = None
+        self.explainer: Any = None
 
-        if name in TREE_MODELS:
+        if is_additive(clf):
+            if background is None:
+                raise ValueError("Additive SHAP needs background data for a plain pipeline.")
+            # Interventional SHAP of the glass box's log-odds, exact in closed form
+            self.background_t = np.ascontiguousarray(
+                self.preprocess.transform(background), dtype=np.float64
+            )
+            self.method = "AdditiveExplainer"
+        elif name in TREE_MODELS:
             if name == "XGBClassifier":
                 _fix_xgb_base_score(clf)
             # Path-dependent TreeExplainer: exact, fast, explains the raw score.
@@ -147,6 +161,14 @@ class ShapExplainer:
     def explain(self, X) -> ShapResult:
         feature_names = list(X.columns) if hasattr(X, "columns") else None
         Xt = np.ascontiguousarray(self.preprocess.transform(X), dtype=np.float64)
+        if self.background_t is not None:
+            phi, ev = additive_shap(self.clf, Xt, self.background_t)
+            return ShapResult(
+                values=self.a * phi,
+                base_value=self.a * ev + self.b,
+                output_space=self.output_space,
+                feature_names=feature_names or [f"f{j}" for j in range(phi.shape[1])],
+            )
         with warnings.catch_warnings():
             # SHAP notes that LightGBM's binary output became a list; _extract_class1_shap handles both.
             warnings.filterwarnings(

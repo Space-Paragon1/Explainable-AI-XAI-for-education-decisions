@@ -48,6 +48,17 @@ SCORE_SPACE = {
     "RandomForestClassifier": "probability",
     "XGBClassifier": "log-odds",
     "LGBMClassifier": "log-odds",
+    "ExplainableBoostingClassifier": "log-odds",
+    "SparseGAM": "log-odds",
+    "PointsScorecard": "log-odds",
+}
+
+# Classifiers whose decision_function is their log-odds of mastery
+DECISION_FUNCTION_LOG_ODDS = {
+    "LogisticRegression",
+    "ExplainableBoostingClassifier",
+    "SparseGAM",
+    "PointsScorecard",
 }
 
 
@@ -72,6 +83,17 @@ def _import_booster(module: str, cls: str) -> Any:
         ) from exc
 
 
+def _import_ebm() -> Any:
+    try:
+        from interpret.glassbox import ExplainableBoostingClassifier
+    except ImportError as exc:
+        raise RuntimeError(
+            "The EBM needs InterpretML: `pip install interpret-core`. "
+            'Or train without it, e.g. XAI_ED_MODELS=\'["logreg","gam","scorecard"]\'.'
+        ) from exc
+    return ExplainableBoostingClassifier
+
+
 def build_model(
     model_name: ModelName,
     y_train=None,
@@ -81,9 +103,11 @@ def build_model(
     """
     Build the (uncalibrated) base Pipeline for a model name.
 
-    LogReg uses a StandardScaler; the tree models use a passthrough preprocessor
-    because they are invariant to feature scaling. No model uses class weights:
-    imbalance is handled by the decision threshold of ``CalibratedModel``.
+    LogReg uses a StandardScaler. The tree models are invariant to feature scaling, and
+    the glass boxes (EBM, sparse GAM, scorecard; see ``xai_ed.glassbox``) must see the
+    features in their own units to be readable, so they get a passthrough preprocessor.
+    No model uses class weights: imbalance is handled by the decision threshold of
+    ``CalibratedModel``.
 
     ``params`` are the classifier's hyperparameters; by default they come from
     ``Settings().hyperparameters`` (see ``xai_ed/settings.py``). ``y_train`` is
@@ -121,9 +145,19 @@ def build_model(
     elif model_name == "xgb":
         XGBClassifier = _import_booster("xgboost", "XGBClassifier")
         clf = XGBClassifier(eval_metric="logloss", verbosity=0, random_state=random_state, **params)
-    else:  # lgbm
+    elif model_name == "lgbm":
         LGBMClassifier = _import_booster("lightgbm", "LGBMClassifier")
         clf = LGBMClassifier(verbose=-1, random_state=random_state, **params)
+    elif model_name == "ebm":
+        clf = _import_ebm()(random_state=random_state, **params)
+    elif model_name == "gam":
+        from .glassbox import SparseGAM
+
+        clf = SparseGAM(random_state=random_state, **params)
+    else:  # scorecard: deterministic, no random state
+        from .glassbox import PointsScorecard
+
+        clf = PointsScorecard(**params)
 
     return Pipeline(steps=[("preprocess", preprocessor), ("clf", clf)])
 
@@ -139,11 +173,11 @@ def score_space(pipeline: Pipeline) -> str:
 def base_score(pipeline: Pipeline, X) -> np.ndarray:
     """
     The base model's raw score for class 1 (mastery), in ``score_space(pipeline)``:
-    log-odds for LogReg / XGBoost / LightGBM, probability for Random Forest.
+    log-odds for every model except Random Forest, whose score is a probability.
     """
     clf = pipeline.named_steps["clf"]
     name = clf.__class__.__name__
-    if name == "LogisticRegression":
+    if name in DECISION_FUNCTION_LOG_ODDS:
         return np.asarray(pipeline.decision_function(X), dtype=float)
     if name in ("XGBClassifier", "LGBMClassifier"):
         Xt = np.ascontiguousarray(pipeline.named_steps["preprocess"].transform(X), dtype=float)

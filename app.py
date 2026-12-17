@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.0.0"
+API_VERSION = "3.1.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -206,6 +206,12 @@ async def get_metrics() -> dict[str, Any]:
         "vs_truth": {
             name: saved[name]["vs_truth"] for name in models if "vs_truth" in saved.get(name, {})
         },
+        # What each glass box contains (e.g. the scorecard's points), and the best glass
+        # box tested against the best black box
+        "glass_boxes": {
+            name: saved[name]["glass_box"] for name in models if "glass_box" in saved.get(name, {})
+        },
+        "glass_vs_black": saved.get("glass_vs_black", {}),
     }
 
 
@@ -232,8 +238,9 @@ async def predict(req: PredictRequest) -> dict[str, Any]:
 @app.post("/explain/shap", summary="SHAP explanation for a student")
 async def explain_shap(req: ExplainSHAPRequest) -> dict[str, Any]:
     """
-    Exact SHAP values for the submitted features, computed live (TreeExplainer or
-    LinearExplainer take milliseconds). Values are in calibrated log-odds of mastery:
+    Exact SHAP values for the submitted features, computed live (TreeExplainer,
+    LinearExplainer or the glass boxes' closed form take milliseconds). Values are in
+    calibrated log-odds of mastery:
     ``base_value + sum(shap_values)`` equals the model's log-odds for this student.
     """
     service = svc()

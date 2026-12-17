@@ -139,6 +139,46 @@ if saved.get("auc_tests") or saved.get("mcnemar_tests"):
         "Holm-adjusted across all pairs; below 0.05 the difference is unlikely to be chance."
     )
 
+# ── Glass box or black box? ───────────────────────────────────────────────────
+
+head_to_head = saved.get("glass_vs_black")
+scorecards = [
+    saved[n]["glass_box"]
+    for n in all_models
+    if saved.get(n, {}).get("glass_box", {}).get("kind") == "PointsScorecard"
+]
+if head_to_head or scorecards:
+    st.markdown("#### Glass box or black box?")
+if head_to_head:
+    lo, hi = head_to_head["difference_lower"], head_to_head["difference_upper"]
+    st.markdown(
+        f"Best glass box **{label(head_to_head['glass_box'])}** against best black box "
+        f"**{label(head_to_head['black_box'])}**, each chosen on training data: ROC-AUC "
+        f"difference {head_to_head['difference']:+.3f} [{lo:+.3f}, {hi:+.3f}], "
+        f"DeLong p = {p_text(head_to_head['p_value'])}."
+    )
+    if lo <= 0 <= hi:
+        st.info(
+            "The interval includes zero: on this data the model you can read in full gives "
+            "up no measurable accuracy."
+        )
+    st.caption(
+        "Glass boxes (logistic regression, EBM, sparse GAM, points scorecard) can be read in "
+        "full; black boxes only through explanations. For decisions about people, prefer the "
+        "glass box when it does as well (Rudin, 2019)."
+    )
+for card in scorecards:
+    st.markdown("**Points scorecard**: add up a student's risk points (bins with 0 left out)")
+    st.dataframe(
+        pd.DataFrame([r for r in card["points"] if r["points"]]).rename(
+            columns={"feature": "Feature", "range": "Range", "points": "Points"}
+        ),
+        width="stretch",
+        hide_index=True,
+    )
+    if card.get("flag_at_points") is not None:
+        st.caption(f"Flag a student at {card['flag_at_points']} points or more.")
+
 # ── Operating points ──────────────────────────────────────────────────────────
 
 st.markdown("#### Operating points")

@@ -33,10 +33,20 @@ def fitted(request, data):
     return request.param, build_calibrated_model(request.param).fit(X_train, y_train)
 
 
+EXPLAINERS = {
+    "logreg": "LinearExplainer",
+    "rf": "TreeExplainer",
+    "xgb": "TreeExplainer",
+    "lgbm": "TreeExplainer",
+    "ebm": "AdditiveExplainer",
+    "gam": "AdditiveExplainer",
+    "scorecard": "AdditiveExplainer",
+}
+
+
 def test_explainer_choice(fitted):
     name, model = fitted
-    expected = "LinearExplainer" if name == "logreg" else "TreeExplainer"
-    assert ShapExplainer(model).method == expected
+    assert ShapExplainer(model).method == EXPLAINERS[name]
 
 
 def test_shap_adds_up_to_the_calibrated_output(fitted, data):

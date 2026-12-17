@@ -85,3 +85,13 @@ def test_selection_is_shared_across_pages(dashboard, pipeline_run):
     at = _open(at, "instructor_report.py")
     assert at.sidebar.selectbox[0].value == pipeline_run.models[-1]
     assert at.sidebar.selectbox[1].value == students[5]
+
+
+def test_comparison_page_shows_the_glass_box_head_to_head(dashboard):
+    """The fixture trains a scorecard, so the page shows the test and the points table."""
+    at = _open(dashboard, "model_comparison.py")
+    assert not _errors(at)
+    text = " ".join(m.value for m in at.markdown)
+    assert "Glass box or black box?" in text
+    assert "Points scorecard" in text
+    assert any("Points" in df.value.columns for df in at.dataframe)

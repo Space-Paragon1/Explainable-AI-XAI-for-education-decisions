@@ -20,6 +20,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
+    "interpret-core>=0.7",
     "joblib>=1.4",
     "lightgbm>=4.0",
     "lime>=0.2.0.1",
@@ -143,5 +144,5 @@ warn_return_any = true
 no_implicit_reexport = true
 
 [[tool.mypy.overrides]]
-module = ["shap.*", "lime.*", "sklearn.*", "scipy.*", "joblib.*"]
+module = ["shap.*", "lime.*", "sklearn.*", "scipy.*", "joblib.*", "interpret.*"]
 ignore_missing_imports = true

@@ -64,11 +64,37 @@ class BoostingParams(BaseModel):
     n_jobs: int = -1
 
 
+class EBMParams(BaseModel):
+    """Explainable Boosting Machine (InterpretML); other arguments keep its defaults."""
+
+    outer_bags: int = Field(8, ge=1)
+    interactions: int = Field(3, ge=0, description="pairwise terms; 0 for a pure GAM")
+    n_jobs: int = -1
+
+
+class GAMParams(BaseModel):
+    n_knots: int = Field(6, ge=2)
+    degree: int = Field(3, ge=1)
+    smoothing: float = Field(0.01, ge=0, description="second-difference penalty")
+    n_penalties: int = Field(20, ge=2, description="group-lasso penalties tried by CV")
+    cv: int = Field(5, ge=2)
+    one_se_rule: bool = True
+
+
+class ScorecardParams(BaseModel):
+    n_bins: int = Field(4, ge=2)
+    max_features: int = Field(6, ge=1)
+    max_points: int = Field(5, ge=1)
+
+
 class Hyperparameters(BaseModel):
     logreg: LogRegParams = LogRegParams()
     rf: RandomForestParams = RandomForestParams()
     xgb: BoostingParams = BoostingParams()
     lgbm: BoostingParams = BoostingParams()
+    ebm: EBMParams = EBMParams()
+    gam: GAMParams = GAMParams()
+    scorecard: ScorecardParams = ScorecardParams()
 
     def for_model(self, name: str) -> dict[str, Any]:
         params: BaseModel = getattr(self, name)

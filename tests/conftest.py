@@ -29,13 +29,17 @@ def _importable(module: str) -> bool:
         return False
 
 
-# Models whose libraries load on this machine. logreg and rf only need scikit-learn.
-AVAILABLE_MODELS = ["logreg", "rf"] + [
-    name for name, module in (("xgb", "xgboost"), ("lgbm", "lightgbm")) if _importable(module)
+# Models whose libraries load on this machine. logreg, rf, the sparse GAM and the
+# scorecard only need scikit-learn.
+AVAILABLE_MODELS = ["logreg", "rf", "gam", "scorecard"] + [
+    name
+    for name, module in (("xgb", "xgboost"), ("lgbm", "lightgbm"), ("ebm", "interpret"))
+    if _importable(module)
 ]
 
-# Models trained by the shared pipeline_run fixture (kept small for speed)
-PIPELINE_MODELS = ["logreg", "rf"]
+# Models trained by the shared pipeline_run fixture (kept small for speed): a glass box
+# and a black box, so every report section is exercised
+PIPELINE_MODELS = ["logreg", "rf", "scorecard"]
 
 
 @pytest.fixture(scope="session")

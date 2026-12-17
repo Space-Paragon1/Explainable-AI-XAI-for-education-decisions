@@ -61,9 +61,9 @@ with col_left:
            student-friendly actionable text *and* a technical instructor report with
            risk tiers, intervention urgency, and counterfactual summaries.
 
-        2. **Multi-Method XAI** — exact SHAP (TreeExplainer / LinearExplainer) in one
-           output space, calibrated log-odds, for every model, plus LIME for
-           cross-method agreement analysis.
+        2. **Multi-Method XAI** — exact SHAP (TreeExplainer, LinearExplainer, or a
+           closed form for the glass boxes) in one output space, calibrated log-odds,
+           for every model, plus LIME for cross-method agreement analysis.
 
         3. **Equity-Aware Evaluation** — Demographic features (gender, SES, first-gen)
            are generated with realistic equity gaps and evaluated with Disparate Impact

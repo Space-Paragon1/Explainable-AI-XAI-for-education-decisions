@@ -18,6 +18,7 @@ Artifacts under ``settings.outputs_dir``:
     explanations/{model}_shap_values.parquet  full SHAP vectors for every test student
     explanations/{model}_lime_values.parquet  LIME weights for a sample of test students
     explanations/{model}_*_summary.png        global plots
+    explanations/{model}_shape_functions.png  what each glass box adds per feature
     report.md                                 human-readable summary of the run
 
 ``metrics.json`` and ``fairness.json`` hold no timestamps or absolute paths, so the
@@ -35,7 +36,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .config import DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, TRUE_P_COLUMN, ModelName
+from .config import (
+    DEMOGRAPHIC_COLUMNS,
+    FEATURE_COLUMNS,
+    GLASS_BOX_MODELS,
+    TARGET_COLUMN,
+    TRUE_P_COLUMN,
+    ModelName,
+)
 from .data_gen import generate_student_dataset
 from .data_loader import file_sha256, load_frame, load_split_frames, make_split, save_split
 from .decision import decision_threshold, mastery_proba
@@ -43,11 +51,13 @@ from .evaluate import (
     binary_metrics,
     cross_validate_model,
     holdout_metrics,
+    roc_auc,
     round_floats,
     save_metrics,
 )
 from .explain import explain_with_shap
 from .fairness import compute_fairness_metrics
+from .glassbox import describe, is_additive, plot_shape_functions
 from .inference import bootstrap_intervals, delong_test, holm, mcnemar_at_flag_rate
 from .manifest import build_manifest, update_manifest_metrics, write_manifest
 from .policy import (
@@ -101,6 +111,11 @@ def _model_config(cfg: Settings, name: str, target_recall: float) -> dict[str, A
         "split_seed": cfg.split_seed,
         "test_size": cfg.test_size,
     }
+
+
+def _additive(model: Any) -> bool:
+    """A calibrated glass box whose log-odds are a sum of readable terms."""
+    return isinstance(model, CalibratedModel) and is_additive(model.base_.named_steps["clf"])
 
 
 def _calibration(model: CalibratedModel) -> dict[str, Any]:
@@ -221,6 +236,10 @@ def stage_explain(
             "shap_explained",
             extra={"model": name, "n": len(X_test), "explainer": shap_info.get("explainer")},
         )
+        if _additive(trained.pipeline):
+            shape_path = cfg.explanations_dir / f"{name}_shape_functions.png"
+            plot_shape_functions(trained.pipeline, X_train, FEATURE_COLUMNS, shape_path)
+            shap_info["shape_functions_plot"] = str(shape_path)
         lime_info: dict[str, Any] = {}
         if cfg.run_lime and cfg.lime_n > 0:
             from .lime_explain import explain_with_lime
@@ -355,7 +374,13 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
         }
         if p_true is not None:
             results[name]["vs_truth"] = _versus_truth(y, p, p_true, cfg)
+        if _additive(model):
+            results[name]["glass_box"] = describe(model, FEATURE_COLUMNS)
         update_manifest_metrics(cfg.models_dir / f"{name}.joblib", metrics)
+
+    head_to_head = _glass_versus_black(models, y, p_test, cfg)
+    if head_to_head:
+        results["glass_vs_black"] = head_to_head
 
     names = list(models)
     if len(names) >= 2:
@@ -383,6 +408,37 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
     save_metrics(results, cfg.metrics_dir / "metrics.json")
     logger.info("metrics_saved", extra={"path": str(cfg.metrics_dir / "metrics.json")})
     return results
+
+
+def _glass_versus_black(
+    models: dict[str, TrainedModel], y: np.ndarray, p_test: dict[str, np.ndarray], cfg: Settings
+) -> dict[str, Any] | None:
+    """
+    The best glass box against the best black box: one pre-specified DeLong test.
+    Each side's best model is chosen on out-of-fold training predictions, never on the
+    test set, so the test is not biased towards either side.
+    """
+    glass = [n for n in models if n in GLASS_BOX_MODELS]
+    black = [n for n in models if n not in GLASS_BOX_MODELS]
+    if not glass or not black:
+        return None
+
+    def oof_auc(name: str) -> float:
+        m = models[name].pipeline
+        if not isinstance(m, CalibratedModel):
+            return float("-inf")
+        return roc_auc(m.oof_y_, m.oof_p_mastery_)
+
+    g, b = max(glass, key=oof_auc), max(black, key=oof_auc)
+    return {
+        "glass_box": g,
+        "black_box": b,
+        "glass_box_models": glass,
+        "black_box_models": black,
+        "selected_by": "out-of-fold ROC-AUC on the training set",
+        "oof_roc_auc": {g: oof_auc(g), b: oof_auc(b)},
+        **delong_test(y, p_test[g], p_test[b], cfg.ci_level),
+    }
 
 
 def _truth_ceiling(
@@ -562,6 +618,79 @@ def _report_truth(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
     return lines
 
 
+def _report_glass_box(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
+    """The report section on the glass boxes: the head-to-head test and what they contain."""
+    hh = metrics.get("glass_vs_black")
+    boxes = [n for n in model_names if "glass_box" in metrics[n]]
+    if not hh and not boxes:
+        return []
+    lines = ["", "## Glass box or black box?", ""]
+    if hh:
+        g, b = hh["glass_box"], hh["black_box"]
+        lo, hi = hh["difference_lower"], hh["difference_upper"]
+        if lo > 0:
+            verdict = f"{g} is ahead."
+        elif hi < 0:
+            verdict = f"{b} is ahead: here the black box buys accuracy."
+        else:
+            verdict = (
+                "The interval includes zero: on this data the glass box gives up no "
+                "measurable accuracy (Rudin, 2019)."
+            )
+        lines += [
+            f"Glass boxes ({', '.join(hh['glass_box_models'])}) can be read in full; black "
+            f"boxes ({', '.join(hh['black_box_models'])}) only through their explanations. "
+            "The best of each kind, chosen on out-of-fold training ROC-AUC, never on the test "
+            f"set: **{g}** against **{b}**. Test ROC-AUC difference "
+            f"{_fmt(hh['difference'])} [{_fmt(lo)}, {_fmt(hi)}], DeLong p = "
+            f"{_fmt(hh['p_value'], 4)}. {verdict}",
+        ]
+    for name in boxes:
+        gb = metrics[name]["glass_box"]
+        if gb["kind"] == "PointsScorecard":
+            lines += [
+                "",
+                f"### {name}: the points scorecard",
+                "",
+                "Add up a student's risk points. Bins with no points are left out.",
+                "",
+                "| Feature | Range | Points |",
+                "|---|---|---|",
+            ]
+            lines += [
+                f"| {r['feature']} | {r['range']} | {r['points']} |"
+                for r in gb["points"]
+                if r["points"]
+            ]
+            if gb.get("flag_at_points") is not None:
+                lines += ["", f"Flag a student at **{gb['flag_at_points']} points or more**."]
+            by_total = " · ".join(
+                f"{r['total']}: {r['p_mastery']:.2f}" for r in gb["p_mastery_by_total"]
+            )
+            lines += ["", f"P(mastery) by total points: {by_total}."]
+        elif gb["kind"] == "SparseGAM":
+            used = gb["features_used"]
+            lines += [
+                "",
+                f"### {name}: sparse GAM",
+                "",
+                f"Uses {len(used)} of {len(FEATURE_COLUMNS)} features: {', '.join(used)}. "
+                f"Its shape functions are in `explanations/{name}_shape_functions.png`.",
+            ]
+        else:
+            terms = sorted(gb["terms"], key=lambda t: -t["importance"])
+            pairs = [" × ".join(t["features"]) for t in gb["terms"] if len(t["features"]) == 2]
+            top = ", ".join(" × ".join(t["features"]) for t in terms[:5])
+            lines += [
+                "",
+                f"### {name}: Explainable Boosting Machine",
+                "",
+                f"Largest terms (mean absolute contribution): {top}. "
+                f"Pairwise terms: {', '.join(pairs) if pairs else 'none'}.",
+            ]
+    return lines
+
+
 def stage_report(cfg: Settings) -> Path:
     """A Markdown summary of metrics.json and fairness.json → report.md."""
     svc = XaiService(cfg)
@@ -608,6 +737,7 @@ def stage_report(cfg: Settings) -> Path:
         )
 
     lines += _report_truth(metrics, model_names)
+    lines += _report_glass_box(metrics, model_names)
 
     decided = [n for n in model_names if metrics[n].get("decision", {}).get("alternatives")]
     if decided:
