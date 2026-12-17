@@ -65,6 +65,10 @@ class Paths:
     def dataset_path(self) -> Path:
         return self.data_dir / "student_data.csv"
 
+    @property
+    def weekly_path(self) -> Path:
+        return self.data_dir / "student_weekly.csv"
+
 
 # Stable identifier for every student. Every stored artifact (splits, SHAP,
 # LIME) is keyed by this column, never by row position.
@@ -96,6 +100,11 @@ DEMOGRAPHIC_COLUMNS = [
 ]
 
 TARGET_COLUMN = "mastery"  # 1 = mastered / on-track, 0 = at-risk
+
+# The features summarize weeks 1–6 of a 12-week course (the measurement window); a model
+# can be built at the end of any of those weeks (see xai_ed.weekly)
+WINDOW_WEEKS = 6
+COURSE_WEEKS = 12
 
 # Synthetic data only: each student's true probability of a recorded mastery label,
 # kept for evaluation (never a feature). Real datasets do not have it.

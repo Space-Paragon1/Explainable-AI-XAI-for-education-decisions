@@ -77,6 +77,11 @@ for each outcome the sets keep their promise on the test set, and they show how 
 features can settle: about half the students fall in the refer band (45–57%), and asking for
 80% instead refers 11–24%.
 
+**After the fifth Phase 2 milestone (17 Dec 2026):** the prediction time is a setting. The
+features are built from weekly records, a model at week *k* sees only weeks 1 to *k*, and every
+model is refitted at each week. After one week the models are within 0.05 ROC-AUC of their
+week-6 selves; the glass boxes lose least.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -346,13 +351,46 @@ The fourth milestone, uncertainty (the last 2c item), is done (17 Dec 2026):
   group (SES, first-generation), where a model can be overconfident for exactly the students
   fairness is about.
 
+The fifth milestone, weekly trajectories and prediction time (part of 2a), is done
+(17 Dec 2026):
+- `xai_ed.weekly`: weekly records for weeks 1–6 that add up exactly to each student's features
+  (window means, total quiz attempts, days since last activity at the end), so week 6 is the
+  committed dataset byte for byte. Behaviours share one engagement trend per student, which
+  stress makes more likely to fade; days since last activity come from the times of the
+  student's activities. The weekly draws use their own random stream.
+- What is observable at week *k* is now stated per feature: means of weeks 1 to *k* for the
+  behaviours, attempts so far, the inactivity at the end of week *k*, and the three enrolment
+  features from day one. A test scrambles every later week and checks that nothing at week *k*
+  moves. `avg_quiz_score` is the mean of in-course quizzes taken by week *k*, so it is
+  legitimately observable; the outcome is the end-of-course result, and the true P(mastery)
+  is a ceiling, not a target, before week 6.
+- `XAI_ED_PREDICTION_WEEK` (`--week`) runs the whole pipeline at an earlier week. The
+  timeline stage refits every model at every week, on the same students and policy, and tests
+  each against itself at week 6 (DeLong, Holm-adjusted). Report section, `timeline` in
+  `/models/metrics` (API 3.3.0), a chart on the Model Comparison page, each student's weeks on
+  the Student Overview, the week in the instructor report, notebooks 01 and 02.
+- Finding: at week 1 the models reach 0.740–0.765 ROC-AUC against 0.749–0.792 at week 6
+  (true ceiling 0.798). What a student brings to the course carries most of the signal. The
+  glass boxes lose least (GAM 0.015, EBM 0.023, logistic regression 0.026) and the boosted
+  trees most (0.040–0.047). After the Holm correction only LightGBM (weeks 1–2) and the Random
+  Forest (week 1) are significantly worse; unadjusted, four of seven week-1 intervals exclude
+  zero. Recall stays near target at every week; the price of predicting early is more flags.
+- Found on the way: tying each student's mean gap between activities loosely to their final
+  inactivity made the days since last activity jump from about 3 at weeks 1–5 to 5.5 at
+  week 6. The mean gap is now the one at which the student's inactivity is typical, and the
+  weekly averages match the end of the window apart from two real limits (at most 7 days at
+  week 1, and *d* − 7 at week 5 for a student last active *d* > 7 days before the end).
+- Next: data missing not at random, built on the weekly records (skipped quizzes and
+  unanswered surveys happen week by week, and more often for students who are struggling).
+
 ### 2a. Simulator 2.0: a structural causal model
 - [x] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
 - [x] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds) and label noise.
-- [ ] Missing data that is not missing at random, and weekly trajectories.
+- [x] Weekly trajectories: records for each week that add up to the features.
+- [ ] Missing data that is not missing at random, built on the weekly records.
 - [x] Return the **true** p(mastery) and the true per-feature effects, so Phase 3 can score against them.
 - [x] Named scenarios: baseline, distribution shift (new cohort), and a policy change (e.g. a device-loan programme).
-- [ ] Define *prediction time*. `avg_quiz_score` sits very close to the outcome, so decide which features are legitimately observable at week *k*.
+- [x] Define *prediction time*. `avg_quiz_score` sits very close to the outcome, so decide which features are legitimately observable at week *k*.
 
 ### 2b. Real data
 - [ ] **OULAD** (Open University Learning Analytics Dataset: about 32k students, demographics including IMD deprivation band, disability and age, daily VLE clickstream) as the primary real benchmark, framed as early warning at weeks 2, 4 and 8.

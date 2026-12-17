@@ -31,6 +31,8 @@ Measurement window: the features summarize weeks 1–6 of a 12-week course and m
 is the end-of-course result. Unobserved causes of the outcome (motivation, luck) are
 folded into the Bernoulli draw of the label, and a small share of recorded labels is
 flipped (label noise), so even the true probability cannot predict every student.
+The weeks themselves are in ``weekly.py``: records for each week that add up exactly to
+these features, from which the features known at an earlier week are rebuilt.
 
 Each node draws its noise from its own random stream, and draws whose distribution
 depends on the parents use the inverse CDF of a fixed uniform. A scenario that

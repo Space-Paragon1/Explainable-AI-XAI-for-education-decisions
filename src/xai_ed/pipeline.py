@@ -46,7 +46,14 @@ from .config import (
 )
 from .conformal import conformal_rule, coverage_curve, set_metrics
 from .data_gen import generate_student_dataset
-from .data_loader import file_sha256, load_frame, load_split_frames, make_split, save_split
+from .data_loader import (
+    file_sha256,
+    load_frame,
+    load_split,
+    load_split_frames,
+    make_split,
+    save_split,
+)
 from .decision import decision_threshold, mastery_proba
 from .evaluate import (
     binary_metrics,
@@ -72,7 +79,9 @@ from .policy import (
 )
 from .service import XaiService
 from .settings import Settings
+from .timeline import load_weekly, plot_timeline, run_timeline, weekly_matches
 from .train_model import CalibratedModel, TrainedModel, build_calibrated_model, save_model, train
+from .weekly import WINDOW_WEEKS, features_at_week, weekly_records
 
 logger = logging.getLogger(__name__)
 
@@ -136,33 +145,52 @@ def _calibration(model: CalibratedModel) -> dict[str, Any]:
 def stage_data(cfg: Settings, regen: bool = False, sync: bool = False) -> Path:
     """
     Generate the synthetic dataset from ``cfg.n_students``, ``cfg.data_seed`` and
-    ``cfg.scenario``.
+    ``cfg.scenario``, as recorded by the end of ``cfg.prediction_week``, and the weekly
+    records it is built from (``student_weekly.csv``; none for the legacy simulator).
 
-    By default an existing file is kept. ``regen`` always rewrites it; ``sync``
-    rewrites it only if its bytes differ from what the settings generate, so a
-    committed dataset that is already up to date is left untouched.
+    By default an existing dataset is kept (only missing weekly records are written).
+    ``regen`` always rewrites both files; ``sync`` rewrites a file only if its bytes
+    differ from what the settings generate, so a committed dataset that is already up
+    to date is left untouched.
     """
     path = cfg.dataset_path
+    df = generate_student_dataset(n=cfg.n_students, seed=cfg.data_seed, scenario=cfg.scenario)
+    weekly = None if cfg.scenario == "legacy" else weekly_records(df, cfg.data_seed)
+    if weekly is not None:
+        df = features_at_week(df, weekly, cfg.prediction_week)
+    weekly_bytes = None if weekly is None else weekly.to_csv(index=False).encode()
+
     if path.exists() and not (regen or sync):
         logger.info("data_exists", extra={"path": str(path)})
+        if weekly_bytes is not None and not cfg.weekly_path.exists():
+            _write_bytes(cfg.weekly_path, weekly_bytes)
         return path
-    df = generate_student_dataset(n=cfg.n_students, seed=cfg.data_seed, scenario=cfg.scenario)
+
+    if weekly_bytes is not None:
+        _write_bytes(cfg.weekly_path, weekly_bytes, only_if_changed=sync)
     content = df.to_csv(index=False).encode()
     if sync and path.exists() and path.read_bytes() == content:
         logger.info("data_up_to_date", extra={"path": str(path), "n": len(df)})
         return path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
+    _write_bytes(path, content)
     logger.info(
         "data_generated",
         extra={
             "path": str(path),
             "n": len(df),
             "scenario": cfg.scenario,
+            "prediction_week": cfg.prediction_week,
             "mastery_rate": float(df[TARGET_COLUMN].mean()),
         },
     )
     return path
+
+
+def _write_bytes(path: Path, content: bytes, only_if_changed: bool = False) -> None:
+    if only_if_changed and path.exists() and path.read_bytes() == content:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
 
 
 def stage_train(cfg: Settings) -> dict[str, TrainedModel]:
@@ -306,6 +334,8 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
             "bootstrap_seed": cfg.random_state,
             "matched_flag_rate": flag_rate,
             "conformal_alpha": cfg.conformal_alpha,
+            "prediction_week": cfg.prediction_week,
+            "window_weeks": WINDOW_WEEKS,
             "multiple_comparisons": "Holm–Bonferroni within each family of pairwise tests",
         },
         "decision_curve": {
@@ -618,6 +648,17 @@ def _report_policy_line(ev: dict[str, Any]) -> str:
     return f"Decision policy: **{policy}** ({detail}), fitted on out-of-fold training predictions."
 
 
+def _report_week_line(ev: dict[str, Any]) -> str:
+    week, window = ev["prediction_week"], ev.get("window_weeks", WINDOW_WEEKS)
+    if week == window:
+        return f"Prediction time: the end of week {week}, the whole measurement window."
+    return (
+        f"Prediction time: the end of week {week} of the {window}-week window. The true "
+        "P(mastery) below knows the whole window, so it is a ceiling no model at this "
+        "week can reach."
+    )
+
+
 def _report_truth(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
     """The report section comparing each model with the simulator's true probabilities."""
     truth = metrics.get("truth")
@@ -644,6 +685,53 @@ def _report_truth(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
             f"| {_fmt(gap['p_value'], 4)} | {_with_ci(v, 'mean_abs_error')} | "
             f"{_with_ci(v, 'rmse')} |"
         )
+    return lines
+
+
+def _report_timeline(timeline: dict[str, Any]) -> list[str]:
+    """The report section on prediction time: ROC-AUC at every week of the window."""
+    if not timeline or not timeline.get("models"):
+        return []
+    weeks = timeline["weeks"]
+    last = timeline["window_weeks"]
+    lines = [
+        "",
+        "## How early can we predict?",
+        "",
+        "Each model refitted on what had been recorded by the end of each week (same "
+        "students, same policy) and scored on the test set. Test ROC-AUC; * marks a week "
+        f"significantly below the same model at week {last} (DeLong, Holm-adjusted across "
+        f"its earlier weeks). The week 1 vs week {last} interval is not adjusted.",
+        "",
+        "| Model | " + " | ".join(f"Week {w}" for w in weeks) + " | Week 1 vs week "
+        f"{last} | No significant loss from |",
+        "|---" * (len(weeks) + 3) + "|",
+    ]
+    for name, m in timeline["models"].items():
+        rows = m["weeks"]
+        cells = []
+        for r in rows:
+            star = (
+                "*"
+                if "vs_window" in r
+                and r["vs_window"]["p_holm"] < 0.05
+                and r["vs_window"]["difference"] < 0
+                else ""
+            )
+            cells.append(f"{r['roc_auc']:.3f}{star}")
+        d = rows[0]["vs_window"]
+        lines.append(
+            f"| {name} | "
+            + " | ".join(cells)
+            + f" | {d['difference']:+.3f} [{d['difference_lower']:+.3f}, "
+            f"{d['difference_upper']:+.3f}] | week {m['no_significant_loss_from']} |"
+        )
+    if "truth" in timeline:
+        lines += [
+            "",
+            f"The true P(mastery), which knows the whole window, reaches {timeline['truth']['roc_auc']:.3f}.",
+        ]
+    lines += ["", "Plot: `figures/timeline.png`."]
     return lines
 
 
@@ -798,6 +886,8 @@ def stage_report(cfg: Settings) -> Path:
         if ev
         else f"Each threshold targets at-risk recall {metrics.get('target_at_risk_recall')}.",
     ]
+    if ev.get("prediction_week"):
+        lines += ["", _report_week_line(ev)]
     if level:
         lines += ["", f"Brackets: {level:.0%} confidence intervals ({ev.get('ci_method')})."]
     lines += [
@@ -822,6 +912,7 @@ def stage_report(cfg: Settings) -> Path:
         )
 
     lines += _report_truth(metrics, model_names)
+    lines += _report_timeline(svc.timeline())
     lines += _report_glass_box(metrics, model_names)
     lines += _report_conformal(metrics, model_names)
 
@@ -954,12 +1045,54 @@ def stage_report(cfg: Settings) -> Path:
 # ── Whole pipeline ────────────────────────────────────────────────────────────
 
 
+def stage_timeline(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    How early can we predict? Every model refitted at every week of the window
+    (``xai_ed.timeline``) → metrics/timeline.json and figures/timeline.png. Skipped, and
+    any earlier result removed, when it is switched off or there are no weekly records
+    that add up to the dataset.
+    """
+    out_path = cfg.metrics_dir / "timeline.json"
+    reason = None
+    if not cfg.run_timeline:
+        reason = "switched off (run_timeline = false)"
+    elif not cfg.weekly_path.exists():
+        reason = f"no weekly records at {cfg.weekly_path}"
+    if reason is None:
+        df = load_frame(cfg.dataset_path)
+        weekly = load_weekly(cfg.weekly_path)
+        if not weekly_matches(df, weekly, cfg.prediction_week):
+            reason = "the weekly records do not add up to the dataset; regenerate the data"
+    if reason is not None:
+        logger.info("timeline_skipped", extra={"reason": reason})
+        out_path.unlink(missing_ok=True)
+        return None
+
+    models = models if models is not None else _trained_models(cfg)
+    split = load_split(cfg.splits_path)
+    result = run_timeline(
+        cfg,
+        df,
+        weekly,
+        split.train_ids,
+        split.test_ids,
+        {n: t.pipeline for n, t in models.items()},
+    )
+    save_metrics(result, out_path)
+    plot_timeline(result, cfg.outputs_dir / "figures" / "timeline.png")
+    logger.info("timeline_written", extra={"path": str(out_path)})
+    return result
+
+
 def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     """Run every stage in order with ``cfg``; returns the contents of metrics.json."""
     stage_data(cfg, regen=regen_data)
     models = stage_train(cfg)
     stage_explain(cfg, models)
     results = stage_evaluate(cfg, models)
+    stage_timeline(cfg, models)
     stage_fairness(cfg, models)
     stage_report(cfg)
     return results

@@ -91,6 +91,7 @@ def main():
         threshold=threshold,
         output_space=explainer.output_space,
         conformal=conformal,
+        prediction_week=Settings().prediction_week,
     )
 
     report = {

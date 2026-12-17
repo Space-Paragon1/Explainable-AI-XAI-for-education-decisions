@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 from ui.components import (
+    DARK_LAYOUT,
     FRIENDLY,
 )
 from ui.context import get_context, get_service, student_shap
@@ -82,3 +85,47 @@ with col_text:
     )
     st.info(explanation)
     st.caption(f"Built from SHAP values for student {student_id} ({shap_source}).")
+
+# ── Week by week ──────────────────────────────────────────────────────────────
+
+weekly = get_service().weekly(student_id)
+if weekly is not None:
+    week_now = get_service().settings.prediction_week
+    st.markdown("---")
+    st.markdown(f"**Week by week** (what had been recorded by the end of week {week_now})")
+    # (weekly column, title, its mean is the feature)
+    panels = [
+        ("study_time_min", "Study (min)", True),
+        ("practice_completion_rate", "Practice done", True),
+        ("quiz_score", "Quiz score", True),
+        ("days_since_last_activity", "Days inactive", False),
+    ]
+    fig = make_subplots(
+        rows=1, cols=len(panels), subplot_titles=[t for _, t, _ in panels], horizontal_spacing=0.07
+    )
+    for i, (col, _, is_mean) in enumerate(panels, start=1):
+        fig.add_trace(
+            go.Scatter(
+                x=weekly.index,
+                y=weekly[col],
+                mode="lines+markers",
+                line={"color": "#42a5f5"},
+                showlegend=False,
+            ),
+            row=1,
+            col=i,
+        )
+        if is_mean:
+            fig.add_hline(
+                y=float(weekly[col].mean()),
+                line={"dash": "dot", "color": "gray", "width": 1},
+                row=1,
+                col=i,
+            )
+        fig.update_xaxes(tickmode="linear", dtick=1, title_text="week", row=1, col=i)
+    fig.update_layout(height=260, margin={"t": 40, "b": 30}, **DARK_LAYOUT)
+    st.plotly_chart(fig, width="stretch")
+    st.caption(
+        "The features above are these weeks summarized: the mean of each weekly value (dotted), "
+        "total quiz attempts, and the days since last activity at the end of the last week."
+    )

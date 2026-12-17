@@ -26,6 +26,7 @@ from .config import (
     ALL_MODELS,
     DEMOGRAPHIC_COLUMNS,
     FEATURE_COLUMNS,
+    ID_COLUMN,
     TARGET_COLUMN,
     Paths,
 )
@@ -97,6 +98,8 @@ class XaiService:
         self._shap_explainers: dict[str, ShapExplainer] = {}
         self._lime_explainer: Any = None
         self._conformal: dict[str, ConformalRule | None] = {}
+        self._weekly: pd.DataFrame | None = None
+        self._weekly_loaded = False
 
     # ── Models ────────────────────────────────────────────────────────────────
 
@@ -185,6 +188,39 @@ class XaiService:
     def metrics(self) -> dict[str, Any]:
         """``metrics/metrics.json`` written by the evaluate stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "metrics.json")
+
+    def timeline(self) -> dict[str, Any]:
+        """``metrics/timeline.json`` written by the timeline stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "timeline.json")
+
+    def weekly(self, student_id: str) -> pd.DataFrame | None:
+        """
+        A student's weekly records up to the prediction week, or None when there are none
+        (the legacy simulator) or they do not add up to the dataset.
+        """
+        if not self._weekly_loaded:
+            self._weekly, self._weekly_loaded = self._load_weekly(), True
+        if self._weekly is None:
+            return None
+        rows = self._weekly[self._weekly[ID_COLUMN] == student_id]
+        rows = rows[rows["week"] <= self.settings.prediction_week]
+        return rows.set_index("week") if len(rows) else None
+
+    def _load_weekly(self) -> pd.DataFrame | None:
+        from .timeline import load_weekly, weekly_matches
+
+        data = self.data()
+        if data is None or not self.paths.weekly_path.exists():
+            return None
+        weekly = load_weekly(self.paths.weekly_path)
+        full = pd.concat([data.train_df, data.test_df])
+        if not weekly_matches(full, weekly, self.settings.prediction_week):
+            logger.warning(
+                "weekly_records_mismatch",
+                extra={"path": str(self.paths.weekly_path), "week": self.settings.prediction_week},
+            )
+            return None
+        return weekly
 
     def fairness_report(self) -> dict[str, Any]:
         """``metrics/fairness.json`` written by the fairness stage, or {}."""

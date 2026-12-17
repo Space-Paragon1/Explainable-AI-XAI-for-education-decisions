@@ -35,7 +35,7 @@ CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/policy.py $(PKG)/data_loa
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
-.PHONY: all data train explain evaluate fairness report verify pipeline-clean
+.PHONY: all data train explain evaluate timeline fairness report verify pipeline-clean
 
 all: report explain ## Run every pipeline stage (cached)
 
@@ -43,6 +43,7 @@ data: $(STAMPS)/data ## Generate the synthetic dataset (kept if already up to da
 train: $(STAMPS)/train ## Split, train and calibrate the models
 explain: $(STAMPS)/explain ## SHAP for every test student, LIME for a sample
 evaluate: $(OUTPUTS_DIR)/metrics/metrics.json ## Test metrics with CIs, decision policies, CV, model tests
+timeline: $(OUTPUTS_DIR)/metrics/timeline.json ## How early can we predict? Models refitted at each week
 fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
 report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 
@@ -54,14 +55,14 @@ $(CONFIG): FORCE | $(STAMPS)
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; echo "settings changed -> $@"; fi
 
 $(DATA_CONFIG): FORCE | $(STAMPS)
-	@$(XAI) config --log-level WARNING --only data_dir,n_students,data_seed,scenario > $@.tmp
+	@$(XAI) config --log-level WARNING --only data_dir,n_students,data_seed,scenario,prediction_week > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
 
 $(STAMPS):
 	@mkdir -p $@
 
 # --sync leaves the committed dataset alone when it already matches the settings.
-$(STAMPS)/data: $(PKG)/data_gen.py $(PKG)/simulator.py $(DATA_CONFIG)
+$(STAMPS)/data: $(PKG)/data_gen.py $(PKG)/simulator.py $(PKG)/weekly.py $(DATA_CONFIG)
 	$(XAI) data --sync
 	@touch $@
 
@@ -76,10 +77,13 @@ $(STAMPS)/explain: $(STAMPS)/train $(PKG)/explain.py $(PKG)/glassbox.py $(PKG)/l
 $(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/decision.py $(PKG)/inference.py $(PKG)/conformal.py
 	$(XAI) evaluate
 
+$(OUTPUTS_DIR)/metrics/timeline.json: $(STAMPS)/train $(PKG)/timeline.py $(PKG)/weekly.py $(PKG)/inference.py
+	$(XAI) timeline
+
 $(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py
 	$(XAI) fairness
 
-$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/fairness.json
+$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/fairness.json
 	$(XAI) report > /dev/null
 
 verify: ## Check the artifacts of the current run (tests/test_artifacts.py)

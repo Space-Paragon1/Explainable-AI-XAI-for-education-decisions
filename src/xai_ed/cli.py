@@ -66,6 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_data.add_argument("--n", type=int, dest="n_students", help="Number of students")
     p_data.add_argument("--seed", type=int, dest="data_seed", help="Data generation seed")
     p_data.add_argument("--scenario", choices=SCENARIO_NAMES, help="Simulator scenario")
+    p_data.add_argument(
+        "--week", type=int, dest="prediction_week", help="Features as recorded by this week (1-6)"
+    )
     p_data.add_argument("--regen", action="store_true", help="Overwrite an existing dataset")
     p_data.add_argument(
         "--sync", action="store_true", help="Rewrite the dataset only if the settings changed it"
@@ -90,6 +93,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--skip-cv", action="store_true")
     p_eval.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
 
+    p_timeline = sub.add_parser(
+        "timeline", parents=[common], help="How early can we predict? Models refitted each week"
+    )
+    p_timeline.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
     sub.add_parser("fairness", parents=[common], help="Group fairness per model")
     sub.add_parser("report", parents=[common], help="Write outputs/report.md")
 
@@ -97,6 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--regen-data", action="store_true")
     p_run.add_argument("--n", type=int, dest="n_students")
     p_run.add_argument("--scenario", choices=SCENARIO_NAMES, help="Simulator scenario")
+    p_run.add_argument(
+        "--week", type=int, dest="prediction_week", help="Features as recorded by this week (1-6)"
+    )
     p_run.add_argument("--target-recall", type=float, dest="target_at_risk_recall")
     p_run.add_argument(
         "--policy",
@@ -108,6 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--skip-lime", action="store_true")
     p_run.add_argument("--lime-n", type=int)
     p_run.add_argument("--skip-cv", action="store_true")
+    p_run.add_argument("--skip-timeline", action="store_true")
 
     p_config = sub.add_parser("config", parents=[common], help="Print the effective settings")
     p_config.add_argument("--only", help="Comma-separated fields to print")
@@ -126,6 +137,7 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "n_students",
         "data_seed",
         "scenario",
+        "prediction_week",
         "target_at_risk_recall",
         "decision_policy",
         "bootstrap_samples",
@@ -138,6 +150,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["run_lime"] = False
     if getattr(args, "skip_cv", False):
         overrides["run_cv"] = False
+    if getattr(args, "skip_timeline", False):
+        overrides["run_timeline"] = False
     return Settings(**overrides)
 
 
@@ -168,6 +182,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.stage_explain(cfg)
         elif command == "evaluate":
             pipeline.stage_evaluate(cfg)
+        elif command == "timeline":
+            pipeline.stage_timeline(cfg)
         elif command == "fairness":
             pipeline.stage_fairness(cfg)
         elif command == "report":

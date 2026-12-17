@@ -218,6 +218,59 @@ if conformal_rows and conformal_level is not None:
         "the set holds the student's real outcome."
     )
 
+# ── How early can we predict? ─────────────────────────────────────────────────
+
+timeline = get_service().timeline()
+if timeline.get("models"):
+    st.markdown("#### How early can we predict?")
+    tl_fig = go.Figure()
+    n_models = len(timeline["models"])
+    for i, (n, m) in enumerate(timeline["models"].items()):
+        rows = m["weeks"]
+        auc = [r["roc_auc"] for r in rows]
+        dodge = 0.3 * (i / max(n_models - 1, 1) - 0.5)  # side by side, so intervals stay apart
+        tl_fig.add_trace(
+            go.Scatter(
+                x=[r["week"] + dodge for r in rows],
+                y=auc,
+                mode="lines+markers",
+                name=label(n),
+                error_y={
+                    "type": "data",
+                    "symmetric": False,
+                    "array": [r["roc_auc_ci"][1] - a for r, a in zip(rows, auc, strict=True)],
+                    "arrayminus": [a - r["roc_auc_ci"][0] for r, a in zip(rows, auc, strict=True)],
+                    "thickness": 1,
+                },
+            )
+        )
+    if "truth" in timeline:
+        tl_fig.add_hline(
+            y=timeline["truth"]["roc_auc"],
+            line={"dash": "dash", "color": "gray"},
+            annotation_text="true P(mastery), whole window",
+            annotation_position="top left",
+        )
+    tl_fig.update_layout(
+        xaxis_title="Prediction week (features recorded by the end of week k)",
+        yaxis_title="Test ROC-AUC",
+        xaxis={"tickmode": "linear", "dtick": 1},
+        legend={"orientation": "h", "yanchor": "top", "y": -0.22},
+        height=460,
+        **DARK_LAYOUT,
+    )
+    st.plotly_chart(tl_fig, width="stretch")
+    last = timeline["window_weeks"]
+    st.caption(
+        "Each model refitted on what had been recorded by the end of each week and tested on "
+        f"the same students. No significant loss against week {last} (DeLong, Holm-adjusted) "
+        "from week: "
+        + ", ".join(
+            f"{label(n)} {m['no_significant_loss_from']}" for n, m in timeline["models"].items()
+        )
+        + ". No significant loss is not the same as no loss: see the intervals."
+    )
+
 # ── Operating points ──────────────────────────────────────────────────────────
 
 st.markdown("#### Operating points")

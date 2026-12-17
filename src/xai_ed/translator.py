@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from .config import STRUCTURAL_FEATURES
+from .config import COURSE_WEEKS, STRUCTURAL_FEATURES
 
 
 @dataclass(frozen=True)
@@ -191,6 +191,7 @@ def summarize_for_instructor(
     threshold: float = 0.5,
     output_space: str = "calibrated log-odds of mastery",
     conformal: Mapping[str, Any] | None = None,
+    prediction_week: int | None = None,
 ) -> str:
     """
     Technical explanation for instructors / academic advisors.
@@ -199,7 +200,8 @@ def summarize_for_instructor(
     prediction set when given (``XaiService.prediction(...)["conformal"]``), the top
     SHAP factors, structural factors with institutional responses, a recommended
     action, and the counterfactual summary. A student the conformal set cannot decide
-    is referred to an advisor before any automatic action.
+    is referred to an advisor before any automatic action. ``prediction_week`` adds when
+    the data was recorded (the end of that week of the course).
     """
     tier = risk_tier(predicted_prob_mastery, threshold)
     flagged = predicted_prob_mastery < threshold
@@ -208,6 +210,11 @@ def summarize_for_instructor(
 
     lines = [
         f"=== INSTRUCTOR REPORT (Model: {model_name.upper()}) ===",
+        *(
+            [f"Data as of   : end of week {prediction_week} of {COURSE_WEEKS}"]
+            if prediction_week
+            else []
+        ),
         f"Risk tier    : {tier}{' (flagged for support)' if flagged else ''}",
         f"P(mastery)   : {predicted_prob_mastery:.3f} (calibrated; flagged below {threshold:.3f})",
         *_conformal_lines(conformal),

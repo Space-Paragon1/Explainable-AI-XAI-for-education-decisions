@@ -45,6 +45,7 @@ report = summarize_for_instructor(
     threshold=threshold,
     output_space=explainer_r.output_space,
     conformal=ctx.student_conformal,
+    prediction_week=get_service().settings.prediction_week,
 )
 st.code(report, language=None)
 st.caption(f"SHAP values for student {student_id} ({shap_source_r}).")

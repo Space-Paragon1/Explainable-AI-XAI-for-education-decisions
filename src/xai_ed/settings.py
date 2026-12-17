@@ -19,7 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .config import (
@@ -28,6 +28,7 @@ from .config import (
     PROJECT_ROOT,
     SPLIT_SEED,
     TEST_SIZE,
+    WINDOW_WEEKS,
     ModelName,
 )
 from .data_gen import DatasetScenario
@@ -119,6 +120,9 @@ class Settings(BaseSettings):
     # Simulator 2.0 scenario (baseline, new_cohort, device_loan) or the first,
     # linear simulator (legacy); see xai_ed.simulator
     scenario: DatasetScenario = "baseline"
+    # Prediction time: the features as recorded by the end of this week of the 6-week
+    # measurement window (see xai_ed.weekly). 6, the whole window, is the simulator's own.
+    prediction_week: int = Field(WINDOW_WEEKS, ge=1, le=WINDOW_WEEKS)
     split_seed: int = SPLIT_SEED
     test_size: float = Field(TEST_SIZE, gt=0, lt=1)
 
@@ -156,6 +160,10 @@ class Settings(BaseSettings):
     lime_n: int = Field(100, ge=0)
     lime_num_samples: int = Field(1000, ge=50)
     fairness: FairnessTolerances = FairnessTolerances()
+    # "How early can we predict?": the models refitted on the features of every week
+    # (None: every trained model)
+    run_timeline: bool = True
+    timeline_models: list[ModelName] | None = None
 
     # Logging
     log_level: str = "INFO"
@@ -180,10 +188,23 @@ class Settings(BaseSettings):
             raise ValueError("conformal_alphas_report needs values in (0, 1), e.g. [0.1, 0.2]")
         return sorted(set(value))
 
+    @model_validator(mode="after")
+    def _weeks_need_the_weekly_simulator(self) -> Settings:
+        if self.scenario == "legacy" and self.prediction_week != WINDOW_WEEKS:
+            raise ValueError(
+                "the legacy simulator has no weekly records: prediction_week must be "
+                f"{WINDOW_WEEKS} with scenario 'legacy'"
+            )
+        return self
+
     # Derived paths
     @property
     def dataset_path(self) -> Path:
         return self.data_dir / "student_data.csv"
+
+    @property
+    def weekly_path(self) -> Path:
+        return self.data_dir / "student_weekly.csv"
 
     @property
     def models_dir(self) -> Path:

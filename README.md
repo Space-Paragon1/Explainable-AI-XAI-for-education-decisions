@@ -59,6 +59,10 @@ counterfactual recommendations and group-level fairness auditing.
    each outcome separately. A student whose set holds both outcomes is one the model cannot
    decide at the chosen confidence: the API, the dashboard and the instructor report send
    them to an advisor instead of acting on the flag.
+10. **A stated prediction time** — the features are built from weekly records, and a model
+   at week *k* sees only weeks 1 to *k*. Every model is refitted at each week of the window
+   and tested against itself at week 6, so the report says how early each one can be
+   trusted and what waiting costs.
 
 The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
 
@@ -99,10 +103,11 @@ make all
 
 | Stage | Make target | Writes |
 |-------|-------------|--------|
-| Data | `make data` | `data/student_data.csv`, left as is if it already matches the settings |
+| Data | `make data` | `data/student_data.csv` at the prediction week, and the weekly records it is built from (`data/student_weekly.csv`), left as is if they already match the settings |
 | Train | `make train` | `outputs/splits.json`, `outputs/models/{model}.joblib` and `{model}.manifest.json` |
 | Explain | `make explain` | SHAP for every test student and LIME for 100, keyed by `student_id`, in `outputs/explanations/` |
 | Evaluate | `make evaluate` | `outputs/metrics/metrics.json`: test metrics with 95% intervals, decision policies and curves, 5-fold CV, calibration, DeLong and McNemar tests |
+| Timeline | `make timeline` | `outputs/metrics/timeline.json`: every model refitted at weeks 1–6 and tested against week 6 |
 | Fairness | `make fairness` | `outputs/metrics/fairness.json`: group metrics per model, with the tolerances used |
 | Report | `make report` | `outputs/report.md`: a readable summary of the run |
 
@@ -124,6 +129,8 @@ uv run xai-ed train --models logreg,rf     # one stage, some models
 uv run xai-ed train --policy cost          # thresholds from stated costs
 uv run xai-ed explain --skip-lime          # SHAP only (much faster)
 uv run xai-ed evaluate --skip-cv
+uv run xai-ed timeline                     # how early can we predict?
+uv run xai-ed run --week 3                 # predict at the end of week 3
 uv run xai-ed data --n 5000 --seed 7 --regen
 uv run xai-ed config                       # the effective settings, as JSON
 ```
@@ -134,8 +141,9 @@ Every command takes `--data-dir`, `--outputs-dir`, `--models`, `--log-level` and
 ### 4. Configuration
 
 Every setting lives in one place, `xai_ed.settings.Settings`: dataset size and seeds, the
-split, the models and their hyperparameters, the decision policy and its costs, bootstrap
-intervals, cross-validation, LIME sample sizes, fairness tolerances and logging. Highest priority first, a setting comes
+split, the prediction week, the models and their hyperparameters, the decision policy and
+its costs, bootstrap intervals, cross-validation, LIME sample sizes, fairness tolerances and
+logging. Highest priority first, a setting comes
 from:
 
 1. a command-line option (`--target-recall 0.85`, `--policy cost`);
@@ -265,6 +273,34 @@ conformal (Vovk, 2015; Barber et al., 2021) whose guarantee holds only approxima
 evaluate stage tests coverage on the test set with confidence intervals. When the flag threshold lies inside the refer band, a set with
 one outcome always agrees with the flag; the report checks this for every model.
 
+### Prediction time
+
+A model trained on features summarized over six weeks cannot be used at week 2, because at
+week 2 nobody has six weeks of data. The prediction time is therefore a setting
+(`XAI_ED_PREDICTION_WEEK`, `--week`, 1 to 6, default 6), and everything downstream uses the
+features as recorded by the end of that week:
+
+| Feature | At the end of week *k* |
+|---------|------------------------|
+| Study time, practice, quiz score, hints, attendance | Mean of weeks 1 to *k* |
+| Quiz attempts | Attempts so far |
+| Days since last activity | Its value at the end of week *k* |
+| Stress, prerequisite mastery, device reliability | Known at enrolment |
+
+The weekly records add up exactly to the six-week features, so week 6 is the default
+dataset byte for byte, and no feature at week *k* changes when a later week does (a test
+scrambles the later weeks to check). The outcome and the true P(mastery) stay the
+end-of-course ones: before week 6 the true probability knows more than any model can, so
+it is a ceiling, not a target.
+
+The timeline stage refits every model at every week, on the same students and with the
+same decision policy, and tests each week against the same model at week 6 with DeLong's
+test, Holm-adjusted across the earlier weeks. "No significant loss from week *k*" is the
+first week from which no week is significantly worse. With 600 test students that is not
+the same as no loss, so the report also gives the week 1 interval. The stage takes about
+1.5 minutes for all seven models; `XAI_ED_TIMELINE_MODELS` limits it to some and
+`--skip-timeline` (or `XAI_ED_RUN_TIMELINE=false`) skips it.
+
 ### Explanation stores
 
 | File | Contents |
@@ -302,11 +338,13 @@ XAI-ED/
 │   ├── settings.py          Every setting, from defaults, .env, environment or CLI
 │   ├── config.py            Paths, feature lists, model names
 │   ├── cli.py               `xai-ed`: one pipeline stage or all of them
-│   ├── pipeline.py          Stages: data → train → explain → evaluate → fairness → report
+│   ├── pipeline.py          Stages: data → train → explain → evaluate → timeline → fairness → report
 │   ├── service.py           XaiService: verified models, data and explanations for the apps
 │   ├── manifest.py          Model manifests and SHA-256 verification
 │   ├── logs.py              Structured logging (text or JSON lines)
 │   ├── data_gen.py          Synthetic dataset generator (stable IDs, equity gaps)
+│   ├── weekly.py            Weekly records and the features known at the end of week k
+│   ├── timeline.py          How early can we predict? Models refitted at every week
 │   ├── data_loader.py       CSV loading, student IDs, the stored train/test split
 │   ├── train_model.py       7 base pipelines + CalibratedModel (Platt + threshold)
 │   ├── glassbox.py          Sparse GAM, points scorecard, exact SHAP for additive models
@@ -488,6 +526,29 @@ every student the sets miss is one with a single-outcome set, so those sets are 
 79–81% of the time, not 90%. Every model's flag threshold lies inside its band, so the sets
 never contradict the flag.
 
+**How early can we predict?** Test ROC-AUC with each model refitted at the end of each week
+(* significantly below the same model at week 6, Holm-adjusted):
+
+| Model | Week 1 | Week 2 | Week 3 | Week 4 | Week 5 | Week 6 | Week 1 − week 6 |
+|---|---|---|---|---|---|---|---|
+| Logistic Regression | 0.758 | 0.765 | 0.766 | 0.773 | 0.779 | 0.785 | −0.026 [−0.047, −0.005] |
+| Random Forest | 0.740* | 0.750 | 0.764 | 0.769 | 0.777 | 0.781 | −0.041 [−0.070, −0.011] |
+| XGBoost | 0.745 | 0.751 | 0.765 | 0.764 | 0.779 | 0.785 | −0.040 [−0.074, −0.006] |
+| LightGBM | 0.745* | 0.745* | 0.762 | 0.759 | 0.768 | 0.792 | −0.047 [−0.081, −0.013] |
+| Explainable Boosting | 0.763 | 0.768 | 0.775 | 0.779 | 0.785 | 0.786 | −0.023 [−0.046, +0.000] |
+| Sparse GAM | 0.765 | 0.772 | 0.774 | 0.776 | 0.779 | 0.780 | −0.015 [−0.036, +0.006] |
+| Points Scorecard | 0.749 | 0.750 | 0.755 | 0.751 | 0.752 | 0.749 | +0.000 [−0.026, +0.026] |
+
+After one week every model is within 0.05 of its week-6 self, because what a student brings
+to the course (prerequisite mastery, stress, device) is known on day one and carries most of
+the signal. The glass boxes lose least; the boosted trees, which lean on finer detail in the
+behaviour, lose most, and only LightGBM (weeks 1–2) and the Random Forest (week 1) are
+significantly worse after the Holm correction. Unadjusted, though, the week 1 interval
+excludes zero for four of the seven models: waiting does help, by about 0.02 to 0.05.
+At-risk recall stays near its target at every week because each week has its own
+threshold; the price of predicting early is paid in flags (logistic regression flags 49% of
+students at week 1 against 45% at week 6).
+
 `outputs/report.md` has the full tables, and the Model Comparison page lets you try other
 costs and capacities.
 
@@ -525,14 +586,14 @@ data and stored explanations through the same verified service as the API.
 | Page | Contents |
 |------|----------|
 | Home | Project abstract, architecture, quick metrics |
-| Student Overview | Student picked by ID, "flagged for support" badge, calibrated probability, a "refer to an advisor" warning when the model cannot decide, student-friendly explanation |
+| Student Overview | Student picked by ID, "flagged for support" badge, calibrated probability, a "refer to an advisor" warning when the model cannot decide, student-friendly explanation, the student's weeks up to the prediction week |
 | SHAP Explanations | Global SHAP and LIME, full 10-feature local SHAP, LIME for the selected student, agreement |
 | Counterfactual | Smallest set of behaviour changes that reaches the threshold |
 | What-If Simulator | 10 sliders with live prediction |
-| Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), the best glass box against the best black box and the points scorecard, each model's refer band and coverage, every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
+| Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), the best glass box against the best black box and the points scorecard, each model's refer band and coverage, how early each model can predict (ROC-AUC by week with intervals, against the true ceiling), every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
 | Fairness Analysis | Gender / first-gen / SES group metrics with pass/fail indicators |
 | Research Metrics | CV stability, Brier decomposition, SHAP–LIME agreement (joined on `student_id`), counterfactual flip rates by tier |
-| Instructor Report | Technical report with the conformal set, structural factors and a recommended action (an advisor first when the model cannot decide), downloadable JSON with the full SHAP vector |
+| Instructor Report | Technical report with the week the data was recorded, the conformal set, structural factors and a recommended action (an advisor first when the model cannot decide), downloadable JSON with the full SHAP vector |
 
 The screenshots in `docs/images/` were taken before the Phase 0 changes and will be
 replaced.
@@ -544,7 +605,7 @@ replaced.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/` | Health check, model list, any model that failed to load and why, endpoint index |
-| GET | `/models/metrics` | All model metrics on the test set, with the 95% intervals saved by the evaluate stage |
+| GET | `/models/metrics` | All model metrics on the test set, with the 95% intervals saved by the evaluate stage, and how they change with the prediction week |
 | GET | `/models/{name}/manifest` | Provenance of a trained model: hashes, commit, settings, library versions |
 | POST | `/predict` | Calibrated P(mastery), threshold, flag, risk tier and conformal set (refer to a human?) |
 | POST | `/explain/shap` | Exact SHAP explanation, computed live |
@@ -613,6 +674,8 @@ returned one McNemar test with each model at its own threshold. Since 3.1.0,
 `GET /models/metrics` also returns `glass_boxes` (what each glass box contains, such as the
 scorecard's points) and `glass_vs_black` (the head-to-head test). Since 3.2.0, predictions
 carry `conformal` and `GET /models/metrics` returns each model's tested `conformal` sets.
+Since 3.3.0, `GET /models/metrics` also returns `timeline` (each model's metrics at every
+week of the window).
 
 ---
 
@@ -694,6 +757,31 @@ truth" in `outputs/report.md`).
 | `device_loan` | Policy: students in the bottom SES third are lent a reliable device. With the same seed, everyone else is identical to the baseline, so the two datasets give each student's causal effect (+0.03 true P(mastery) on average for low-SES students) |
 | `legacy` | The first, linear simulator, unchanged, to reproduce earlier results |
 
+### Weekly records
+
+The features summarize weeks 1–6 of a 12-week course. `data/student_weekly.csv` (one row per
+student and week, regenerated by `make data` and not committed) holds the weeks themselves:
+
+- Each student has an engagement trend shared by all their behaviours. Stress makes a fade
+  more likely: from week 1 to week 6 the most stressed quarter's weekly study time falls by
+  about 60 minutes on average, while the least stressed quarter's rises by about 55.
+- Study time, practice, quiz score, hints and attendance vary around the trend from week to
+  week, and are then constrained so that the six weeks average exactly to the feature.
+- Quiz attempts are split across the weeks following the trend.
+- Days since last activity come from the times of the student's activities: gaps between
+  them are fairly regular, with a length at which the student's feature is typical, so the
+  weekly averages match the end of the window except where they cannot. Nobody can have
+  been inactive for more than 7 days at the end of week 1, and a student last active
+  *d* > 7 days before the end of week 6 was inactive for exactly *d* − 7 days at the end of
+  week 5.
+
+A student's study time at week 1 already correlates 0.88 with its six-week value. Quiz
+attempts (0.45 at week 1) and days since last activity say much less early on. The latter
+correlates about 0.5 with its week 6 value in weeks 1–4 and only 0.19 at week 5, because a
+student active late in week 6 shows, at week 5, the gap before that activity. The legacy
+simulator has no weekly records, so its prediction week stays 6. The weekly draws use a
+random stream of their own: adding them changed no student in `data/student_data.csv`.
+
 ---
 
 ## Counterfactual Engine
@@ -721,8 +809,8 @@ says structural support is likely needed.
 
 | Notebook | Contents |
 |----------|----------|
-| `01_data_exploration.ipynb` | Feature distributions by class, correlation heatmap, equity gaps, feature–mastery correlations |
-| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics with bootstrap intervals, 5-fold CV, ROC + at-risk precision–recall + calibration curves, DeLong and matched McNemar tests with Holm correction, decision policies, capacity metrics and decision curves, the truth comparison, glass box against black box, conformal sets and referrals by confidence level, learning curves |
+| `01_data_exploration.ipynb` | Feature distributions by class, correlation heatmap, equity gaps, feature–mastery correlations, the true outcome model, scenarios, weekly records by outcome and how much each week reveals |
+| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics with bootstrap intervals, 5-fold CV, ROC + at-risk precision–recall + calibration curves, DeLong and matched McNemar tests with Holm correction, decision policies, capacity metrics and decision curves, the truth comparison, glass box against black box, conformal sets and referrals by confidence level, how early each model can predict, learning curves |
 | `03_xai_deep_dive.ipynb` | SHAP global/local (with additivity check), SHAP–LIME agreement by `student_id`, counterfactual flip rates by tier, fairness on all 3 axes |
 | `04_case_studies.ipynb` | Four students chosen by rule (strong, near the threshold, elevated risk, high risk): profiles, SHAP, counterfactuals, student and instructor text, radar chart |
 
@@ -734,7 +822,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-390 tests across 19 modules, about three minutes with coverage (94%). CI fails below 85%.
+421 tests across 20 modules, about three minutes with coverage (94%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -742,22 +830,23 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
 | `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
 | `test_foundation.py` | 29 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, the CLI |
-| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison, the glass boxes and the conformal sets are served; each prediction's set agrees with the refer band; model comparison matches `metrics.json`; 404/422 handling |
+| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison, the glass boxes, the conformal sets and the timeline are served; each prediction's set agrees with the refer band; model comparison matches `metrics.json`; 404/422 handling |
 | `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
 | `test_explain.py` | 30 | Each model gets its exact explainer; SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
 | `test_counterfactual.py` | 15 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
 | `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
 | `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
-| `test_artifacts.py` | 18 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, portable metrics files |
+| `test_artifacts.py` | 19 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, a timeline that scores the trained models at the prediction week and weekly records that add up to each test student's features, portable metrics files |
 | `test_fairness.py` | 11 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
 | `test_data_loader.py` | 11 | Stable IDs, split round-trip, stratification, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
 | `test_glassbox.py` | 25 | Closed-form SHAP equals brute-force Shapley values (all 1,024 coalitions) for the GAM, the scorecard and the EBM with its pairwise terms; terms add up; refits are identical; the GAM drops a noise feature and recovers a U shape and a line; its penalty comes from cross-validation; the scorecard's points are whole numbers from 0 to 5, its cut points round, its features capped; settings and a missing InterpretML; the report's verdicts |
+| `test_weekly.py` | 29 | Week 6 reproduces every feature exactly in every scenario; records in bounds, seeded and reproducible; the committed dataset unchanged; scrambling later weeks moves nothing at week *k*; features at week *k* by their definition; attempts only accumulate; each week reveals more; stress makes a fade more likely; the prediction-week settings; the data stage at an earlier week; a small timeline end to end; when no loss is significant; the report section; the week in the instructor report |
 | `test_conformal.py` | 17 | The finite-sample quantile; each outcome covered at the level over 300 random calibration sets; a model that cannot rank refers almost everyone and a perfect one no one; sets follow the band, empty sets are referred; more confidence refers more; metrics by hand; settings; the instructor report's referral |
 | `test_simulator.py` | 20 | The graph is acyclic and each equation sees only its parents; gender and device reliability have no direct effect; labels follow the true probability; true effects equal brute-force Shapley values and add up; the device loan changes only low-SES students and their descendants and never lowers anyone's chances; the new cohort shifts students, not mechanisms |
 | `test_data_gen.py` | 41 | Shape, ranges, target balance, SES and first-gen gaps and reproducibility in every scenario; the legacy scenario reproduces the first simulator byte for byte |
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
-| `test_dashboard.py` | 7 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report |
+| `test_dashboard.py` | 8 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown |
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
 dataset in a temporary folder. `make verify` runs `test_artifacts.py` against your own run

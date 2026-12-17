@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.2.0"
+API_VERSION = "3.3.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -216,6 +216,8 @@ async def get_metrics() -> dict[str, Any]:
         "conformal": {
             name: saved[name]["conformal"] for name in models if "conformal" in saved.get(name, {})
         },
+        # How early can we predict? Each model refitted at every week of the window
+        "timeline": service.timeline(),
     }
 
 

@@ -273,6 +273,34 @@ def test_report_lists_every_model(run):
         assert f"| {name} |" in report
 
 
+def test_timeline_matches_the_trained_models(run):
+    """At the prediction week the timeline scores the trained models themselves."""
+    if not run.settings.weekly_path.exists():
+        pytest.skip("no weekly records (legacy simulator)")
+    timeline = json.loads((run.settings.metrics_dir / "timeline.json").read_text())
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    week = run.settings.prediction_week
+    assert timeline["prediction_week"] == week == metrics["evaluation"]["prediction_week"]
+    assert set(timeline["models"]) == set(run.models)
+    for name, m in timeline["models"].items():
+        row = next(r for r in m["weeks"] if r["week"] == week)
+        assert row["roc_auc"] == pytest.approx(metrics[name]["metrics"]["roc_auc"], abs=1e-9)
+        assert row["threshold"] == pytest.approx(metrics[name]["calibration"]["threshold"])
+    assert (run.settings.outputs_dir / "figures" / "timeline.png").stat().st_size > 0
+    assert "## How early can we predict?" in (run.settings.outputs_dir / "report.md").read_text()
+
+    # each test student's weeks add up to their features
+    from xai_ed.weekly import features_at_week
+
+    sid = run.X_test.index[3]
+    weeks = run.svc.weekly(sid)
+    assert list(weeks.index) == list(range(1, week + 1))
+    rebuilt = features_at_week(
+        run.test_df.loc[[sid]], weeks.reset_index().assign(student_id=sid), week
+    )
+    np.testing.assert_allclose(rebuilt[FEATURE_COLUMNS], run.X_test.loc[[sid]])
+
+
 def test_conformal_sets_are_tested_and_reported(run):
     """Each model's sets come from its out-of-fold predictions and are scored on the test set."""
     metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())

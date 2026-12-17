@@ -146,6 +146,8 @@ def test_metrics_report_at_risk_fields(client, pipeline_run):
     assert body["glass_boxes"]["scorecard"]["points"]
     assert body["glass_vs_black"]["black_box"] == "rf"
     assert set(body["conformal"]) == set(pipeline_run.models)
+    assert set(body["timeline"]["models"]) == set(pipeline_run.models)
+    assert body["timeline"]["weeks"] == [1, 2, 3, 4, 5, 6]
     for c in body["conformal"].values():
         assert 0.0 <= c["metrics"]["refer_rate"] <= 1.0
 

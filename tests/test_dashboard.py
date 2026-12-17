@@ -114,6 +114,15 @@ def test_a_student_the_model_cannot_decide_is_referred(dashboard, pipeline_run):
     assert any("Recommended action: Refer to an advisor" in c.value for c in at.code)
 
 
+def test_weeks_are_shown_for_a_student_and_for_the_models(dashboard):
+    at = _open(dashboard, "student_overview.py")
+    assert not _errors(at)
+    assert any("Week by week" in m.value for m in at.markdown)
+    at = _open(at, "model_comparison.py")
+    assert any("How early can we predict?" in m.value for m in at.markdown)
+    assert any("No significant loss" in c.value for c in at.caption)
+
+
 def test_comparison_page_shows_when_to_refer(dashboard):
     at = _open(dashboard, "model_comparison.py")
     text = " ".join(m.value for m in at.markdown)
