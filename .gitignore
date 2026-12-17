@@ -21,7 +21,13 @@ env/
 # ── pytest ────────────────────────────────────────────────────────────────────
 .pytest_cache/
 .coverage
+coverage.xml
 htmlcov/
+
+# ── Tool caches ───────────────────────────────────────────────────────────────
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
 
 # ── OS ────────────────────────────────────────────────────────────────────────
 .DS_Store
@@ -33,12 +39,15 @@ desktop.ini
 *.tmp
 *.bak
 
-# ── Generated model artifacts (large binaries — regenerate with run_all.py) ──
+# ── Generated pipeline artifacts (regenerate with `make all`) ────────────────
 outputs/models/
 outputs/explanations/
 outputs/metrics/
 outputs/figures/
 outputs/splits.json
+outputs/report.md
+outputs/.stamps/
+.nb-run/
 
 # Keep the outputs/ directory structure tracked
 !outputs/.gitkeep

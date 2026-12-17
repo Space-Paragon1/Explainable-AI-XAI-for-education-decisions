@@ -1,30 +1,49 @@
+"""
+config.py — Constants shared by every module: columns, model names and paths.
+
+Tunable values (seeds, hyperparameters, thresholds, tolerances) live in
+``settings.py``; the defaults below are the ones it starts from.
+"""
+
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+def _find_project_root() -> Path:
+    """The repository root when running from a checkout, else the working directory."""
+    env = os.environ.get("XAI_ED_PROJECT_ROOT")
+    if env:
+        return Path(env).resolve()
+    candidate = Path(__file__).resolve().parents[2]
+    if (candidate / "pyproject.toml").exists():
+        return candidate
+    return Path.cwd().resolve()
 
 
-def _env_path(var: str, default: Path) -> Path:
-    value = os.environ.get(var)
-    return Path(value).resolve() if value else default
+PROJECT_ROOT = _find_project_root()
+
+
+def _settings_dir(name: str) -> Path:
+    # Imported lazily: settings.py imports the constants defined in this module.
+    from .settings import Settings
+
+    value: Path = getattr(Settings(), name)
+    return value
 
 
 @dataclass(frozen=True)
 class Paths:
     """
-    Project paths. ``XAI_ED_DATA_DIR`` and ``XAI_ED_OUTPUTS_DIR`` override the
-    defaults, which lets tests and alternative runs point the API and the
-    dashboard at a different set of artifacts.
+    Project paths. Defaults come from ``Settings`` (``XAI_ED_DATA_DIR``,
+    ``XAI_ED_OUTPUTS_DIR`` or a ``.env`` file), which lets tests and alternative
+    runs point the pipeline, the API and the dashboard at another set of artifacts.
     """
+
     project_root: Path = PROJECT_ROOT
-    data_dir: Path = field(
-        default_factory=lambda: _env_path("XAI_ED_DATA_DIR", PROJECT_ROOT / "data")
-    )
-    outputs_dir: Path = field(
-        default_factory=lambda: _env_path("XAI_ED_OUTPUTS_DIR", PROJECT_ROOT / "outputs")
-    )
+    data_dir: Path = field(default_factory=lambda: _settings_dir("data_dir"))
+    outputs_dir: Path = field(default_factory=lambda: _settings_dir("outputs_dir"))
 
     @property
     def models_dir(self) -> Path:
@@ -71,15 +90,21 @@ STRUCTURAL_FEATURES = ["stress_index", "device_reliability"]
 
 # Demographic columns included in CSV for fairness analysis — NOT used in model training
 DEMOGRAPHIC_COLUMNS = [
-    "gender",       # 0=female, 1=male, 2=non-binary
-    "ses_index",    # Socioeconomic status 0.0–1.0 (higher = more resources)
-    "first_gen",    # First-generation college student: 1=yes, 0=no
+    "gender",  # 0=female, 1=male, 2=non-binary
+    "ses_index",  # Socioeconomic status 0.0–1.0 (higher = more resources)
+    "first_gen",  # First-generation college student: 1=yes, 0=no
 ]
 
 TARGET_COLUMN = "mastery"  # 1 = mastered / on-track, 0 = at-risk
 
 ModelName = Literal["logreg", "rf", "xgb", "lgbm"]
-ALL_MODELS: list[str] = ["logreg", "rf", "xgb", "lgbm"]
+ALL_MODELS: list[ModelName] = ["logreg", "rf", "xgb", "lgbm"]
+MODEL_LABELS: dict[str, str] = {
+    "logreg": "Logistic Regression",
+    "rf": "Random Forest",
+    "xgb": "XGBoost",
+    "lgbm": "LightGBM",
+}
 
 # Share of truly at-risk students the decision threshold should catch.
 # The threshold is chosen on out-of-fold training predictions, never on the test set.

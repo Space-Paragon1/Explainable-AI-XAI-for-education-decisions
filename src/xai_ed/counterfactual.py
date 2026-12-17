@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
@@ -17,23 +16,27 @@ class CounterfactualConfig:
     # reliability are circumstances, not choices: they are reported to instructors
     # as structural factors (see translator.summarize_for_instructor), never
     # suggested to students as edits.
-    step_sizes: Dict[str, float] = field(default_factory=lambda: {
-        "practice_completion_rate": 0.05,
-        "study_time_min":           20.0,
-        "attendance_rate":          0.03,
-        "quiz_attempts":            1.0,
-        "prereq_mastery":           0.04,
-        "hint_usage_rate":          -0.04,   # negative: we *decrease* hint dependence
-    })
+    step_sizes: dict[str, float] = field(
+        default_factory=lambda: {
+            "practice_completion_rate": 0.05,
+            "study_time_min": 20.0,
+            "attendance_rate": 0.03,
+            "quiz_attempts": 1.0,
+            "prereq_mastery": 0.04,
+            "hint_usage_rate": -0.04,  # negative: we *decrease* hint dependence
+        }
+    )
     # Hard bounds per feature
-    bounds: Dict[str, Tuple[float, float]] = field(default_factory=lambda: {
-        "practice_completion_rate": (0.0, 1.0),
-        "study_time_min":           (0.0, 900.0),
-        "attendance_rate":          (0.0, 1.0),
-        "quiz_attempts":            (0.0, 25.0),
-        "prereq_mastery":           (0.0, 1.0),
-        "hint_usage_rate":          (0.0, 1.0),
-    })
+    bounds: dict[str, tuple[float, float]] = field(
+        default_factory=lambda: {
+            "practice_completion_rate": (0.0, 1.0),
+            "study_time_min": (0.0, 900.0),
+            "attendance_rate": (0.0, 1.0),
+            "quiz_attempts": (0.0, 25.0),
+            "prereq_mastery": (0.0, 1.0),
+            "hint_usage_rate": (0.0, 1.0),
+        }
+    )
 
 
 # Ordered by expected impact — the greedy algorithm will try all and pick best
@@ -44,7 +47,7 @@ def generate_counterfactual(
     model_pipeline,
     x_row: pd.Series,
     cfg: CounterfactualConfig | None = None,
-) -> Dict:
+) -> dict:
     """
     Generate a minimal counterfactual explanation using greedy hill-climbing.
 
@@ -82,12 +85,12 @@ def generate_counterfactual(
             "threshold": round(threshold, 4),
         }
 
-    edits: Dict[str, float] = {}
+    edits: dict[str, float] = {}
     current_prob = base_prob
     steps_taken = 0
 
     for _ in range(cfg.max_steps):
-        candidates: List[Tuple[str, float, float]] = []
+        candidates: list[tuple[str, float, float]] = []
 
         for f in cfg.step_sizes:
             if f not in x.index:
@@ -121,21 +124,21 @@ def generate_counterfactual(
 
         if current_prob >= threshold:
             return {
-                "base_prob":   round(base_prob, 4),
-                "status":      "flipped",
-                "edits":       edits,
-                "new_prob":    round(current_prob, 4),
-                "delta_prob":  round(current_prob - base_prob, 4),
+                "base_prob": round(base_prob, 4),
+                "status": "flipped",
+                "edits": edits,
+                "new_prob": round(current_prob, 4),
+                "delta_prob": round(current_prob - base_prob, 4),
                 "steps_taken": steps_taken,
-                "threshold":   round(threshold, 4),
+                "threshold": round(threshold, 4),
             }
 
     return {
-        "base_prob":   round(base_prob, 4),
-        "status":      "not_flipped",
-        "edits":       edits,
-        "new_prob":    round(current_prob, 4),
-        "delta_prob":  round(current_prob - base_prob, 4),
+        "base_prob": round(base_prob, 4),
+        "status": "not_flipped",
+        "edits": edits,
+        "new_prob": round(current_prob, 4),
+        "delta_prob": round(current_prob - base_prob, 4),
         "steps_taken": steps_taken,
-        "threshold":   round(threshold, 4),
+        "threshold": round(threshold, 4),
     }

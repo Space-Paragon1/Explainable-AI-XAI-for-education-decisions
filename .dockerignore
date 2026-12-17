@@ -1,0 +1,17 @@
+# Allowlist: only what the Dockerfile copies goes into the build context, so local
+# settings (.env), virtualenvs, outputs and editor folders never reach the image.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!ui/
+!app.py
+!dashboard.py
+!Makefile
+!data/
+
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info

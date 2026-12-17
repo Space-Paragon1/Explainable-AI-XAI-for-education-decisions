@@ -3,13 +3,14 @@ test_api.py — Contract tests for every documented REST endpoint.
 
 The API is pointed at a fresh pipeline run (see ``pipeline_run`` in conftest.py).
 """
+
 import pytest
 from fastapi.testclient import TestClient
 from scipy.special import expit
 
 import app as api
-from src.config import FEATURE_COLUMNS
-from src.translator import risk_tier
+from xai_ed.config import FEATURE_COLUMNS
+from xai_ed.translator import risk_tier
 
 STUDENT = {
     "study_time_min": 250,
@@ -25,8 +26,12 @@ STUDENT = {
 }
 STRUGGLING = {
     **STUDENT,
-    "study_time_min": 60, "avg_quiz_score": 45, "attendance_rate": 0.5,
-    "practice_completion_rate": 0.2, "prereq_mastery": 0.3, "days_since_last_activity": 12,
+    "study_time_min": 60,
+    "avg_quiz_score": 45,
+    "attendance_rate": 0.5,
+    "practice_completion_rate": 0.2,
+    "prereq_mastery": 0.3,
+    "days_since_last_activity": 12,
 }
 
 # Every call documented in the README and the API index
@@ -50,7 +55,7 @@ DOCUMENTED_CALLS = [
 @pytest.fixture(scope="module")
 def client(pipeline_run):
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(api, "PATHS", pipeline_run.paths)
+        mp.setattr(api, "SETTINGS", pipeline_run.settings)
         with TestClient(api.app) as c:
             yield c
 

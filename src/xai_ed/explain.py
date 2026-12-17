@@ -17,13 +17,12 @@ was computed with a different model.
 
 from __future__ import annotations
 
+import inspect
 import json
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")   # non-interactive backend — required for scripts / CI
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -51,7 +50,7 @@ def _fix_xgb_base_score(clf) -> None:
     """
     try:
         booster = clf.get_booster()
-        config  = json.loads(booster.save_config())
+        config = json.loads(booster.save_config())
         bs = config["learner"]["learner_model_param"]["base_score"]
         if isinstance(bs, str) and bs.startswith("["):
             val = float(bs.strip("[]"))
@@ -93,7 +92,7 @@ def _class1_expected_value(expected_value) -> float:
 
 @dataclass
 class ShapResult:
-    values: np.ndarray        # (n_samples, n_features)
+    values: np.ndarray  # (n_samples, n_features)
     base_value: float
     output_space: str
     feature_names: list[str]
@@ -150,7 +149,9 @@ class ShapExplainer:
         Xt = np.ascontiguousarray(self.preprocess.transform(X), dtype=np.float64)
         with warnings.catch_warnings():
             # SHAP notes that LightGBM's binary output became a list; _extract_class1_shap handles both.
-            warnings.filterwarnings("ignore", message="LightGBM binary classifier with TreeExplainer")
+            warnings.filterwarnings(
+                "ignore", message="LightGBM binary classifier with TreeExplainer"
+            )
             raw = self.explainer.shap_values(Xt)
         sv = np.array(_extract_class1_shap(raw), dtype=float)
         if sv.ndim == 1:
@@ -170,6 +171,7 @@ def compute_shap_values(model, X, background: pd.DataFrame | None = None) -> Sha
 
 
 # ── Stored explanations (keyed by student_id) ────────────────────────────────
+
 
 def shap_store_path(explanations_dir: str | Path, model_name: str) -> Path:
     return Path(explanations_dir) / f"{model_name}_shap_values.parquet"
@@ -215,13 +217,13 @@ def lookup_student_shap(
     matches the live one); otherwise the explanation is recomputed.
     """
     x_row = x_row[feature_names]
-    if store is not None and str(student_id) in store.index:
-        row = store.loc[str(student_id)]
+    sid = str(student_id)
+    if store is not None and sid in store.index:
         live_output = float(explainer.model_output(x_row)[0])
-        if abs(float(row["model_output"]) - live_output) <= tol:
+        if abs(store.loc[sid, ["model_output"]].to_numpy(dtype=float)[0] - live_output) <= tol:
             return (
-                row[feature_names].to_numpy(dtype=float),
-                float(row["base_value"]),
+                store.loc[sid, feature_names].to_numpy(dtype=float),
+                float(store.loc[sid, ["base_value"]].to_numpy(dtype=float)[0]),
                 "stored",
             )
     res = explainer.explain(x_row)
@@ -250,11 +252,18 @@ def explain_with_shap(
 
     summary_path = out_dir / f"{model_name}_shap_summary.png"
     plt.figure()
+    # Deterministic beeswarm jitter on SHAP versions that accept an explicit generator
+    rng_kw = (
+        {"rng": np.random.default_rng(0)}
+        if "rng" in inspect.signature(shap.summary_plot).parameters
+        else {}
+    )
     shap.summary_plot(
         store[feature_names].to_numpy(),
         X_explain[feature_names].to_numpy(dtype=float),
         feature_names=np.array(feature_names),
         show=False,
+        **rng_kw,
     )
     plt.xlabel(f"SHAP value (impact on {explainer.output_space})")
     plt.tight_layout()
@@ -264,7 +273,7 @@ def explain_with_shap(
     return {
         "summary_plot": str(summary_path),
         "shap_values_parquet": str(store_path),
-        "n_explained": int(len(store)),
+        "n_explained": len(store),
         "explainer": explainer.method,
         "output_space": explainer.output_space,
     }

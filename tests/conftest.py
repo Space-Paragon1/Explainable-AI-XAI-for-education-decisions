@@ -1,24 +1,22 @@
 """
 conftest.py — Shared pytest fixtures for XAI-ED test suite.
 """
+
 import importlib
-import sys
-from pathlib import Path
+import os
 from types import SimpleNamespace
 
-import numpy as np
-import pandas as pd
+# Headless plotting for every test (the pipeline saves figures to files)
+os.environ.setdefault("MPLBACKEND", "Agg")
+
 import pytest
+from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
-from sklearn.compose import ColumnTransformer
 
-# Ensure src is importable
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from src.config import FEATURE_COLUMNS, TARGET_COLUMN, Paths
-from src.data_gen import generate_student_dataset
+from xai_ed.config import FEATURE_COLUMNS, TARGET_COLUMN, Paths
+from xai_ed.data_gen import generate_student_dataset
 
 
 def _importable(module: str) -> bool:
@@ -66,11 +64,12 @@ def trained_logreg(X_y):
         transformers=[("num", StandardScaler(), slice(0, None))],
         remainder="drop",
     )
-    pipe = Pipeline([
-        ("preprocess", preprocessor),
-        ("clf", LogisticRegression(max_iter=500, class_weight="balanced",
-                                   random_state=42)),
-    ])
+    pipe = Pipeline(
+        [
+            ("preprocess", preprocessor),
+            ("clf", LogisticRegression(max_iter=500, class_weight="balanced", random_state=42)),
+        ]
+    )
     pipe.fit(X, y)
     return pipe
 
@@ -78,24 +77,47 @@ def trained_logreg(X_y):
 @pytest.fixture(scope="session")
 def pipeline_run(tmp_path_factory):
     """
-    A complete ``run_all.py`` run on a small dataset in a temporary folder:
-    data, split, calibrated models, metrics, SHAP and LIME stores.
-    The API and dashboard tests point at it through ``Paths``.
+    A complete pipeline run (every stage) on a small dataset in a temporary folder:
+    data, split, calibrated models with manifests, metrics, fairness, SHAP and LIME
+    stores, and the report. The API and dashboard tests point at it through
+    ``settings`` (or the XAI_ED_* environment variables).
     """
-    from src.pipeline import run_pipeline
+    from xai_ed.pipeline import run_all
+    from xai_ed.settings import Settings
 
     root = tmp_path_factory.mktemp("xai_ed_run")
-    paths = Paths(data_dir=root / "data", outputs_dir=root / "outputs")
-    paths.data_dir.mkdir(parents=True)
-    generate_student_dataset(n=600, seed=7).to_csv(paths.dataset_path, index=False)
-
-    results = run_pipeline(
-        data_path=paths.dataset_path,
-        out_dir=paths.outputs_dir,
+    settings = Settings(
+        data_dir=root / "data",
+        outputs_dir=root / "outputs",
+        n_students=600,
+        data_seed=7,
         models=PIPELINE_MODELS,
-        run_lime=True,
         lime_n=8,
         run_cv=False,
-        log=lambda *_: None,
     )
-    return SimpleNamespace(paths=paths, results=results, models=PIPELINE_MODELS)
+    results = run_all(settings)
+    paths = Paths(data_dir=settings.data_dir, outputs_dir=settings.outputs_dir)
+    return SimpleNamespace(paths=paths, settings=settings, results=results, models=PIPELINE_MODELS)
+
+
+# ── Command-line options ──────────────────────────────────────────────────────
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--update-golden",
+        action="store_true",
+        help="Rewrite tests/golden/*.txt from the current translator output.",
+    )
+    parser.addoption(
+        "--artifacts",
+        default=None,
+        metavar="OUTPUTS_DIR",
+        help="Run tests/test_artifacts.py against a real pipeline run in OUTPUTS_DIR "
+        "(the data directory comes from the settings) instead of a small fresh run.",
+    )
+
+
+@pytest.fixture(scope="session")
+def update_golden(request):
+    return request.config.getoption("--update-golden")

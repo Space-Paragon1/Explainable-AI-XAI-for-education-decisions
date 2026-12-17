@@ -28,15 +28,15 @@ Severity: 🔴 gives users a wrong answer · 🟠 weakens a scientific claim · 
 
 | # | Finding | Evidence | Sev. |
 |---|---------|----------|------|
-| 1 | **The dashboard shows SHAP and LIME explanations for the wrong student.** `run_all.py` explains a *random sample* of the test set and saves rows in sample order. The dashboard and Instructor Report read those rows by test-set position. | [run_all.py:80](scripts/run_all.py#L80), [dashboard.py:218](dashboard.py#L218), used at L457, L504 and L1001. Verified: 10 of 10 checked students showed another student's top features. Only 25 of 600 test students have any stored explanation. | 🔴 |
-| 2 | **`POST /explain/shap` with `student_index` returns HTTP 500.** A `dict` is passed where the translator expects a list. Even when fixed, this path explains a CSV row while predicting from the request's features. | [app.py:294](app.py#L294), [translator.py:101](src/translator.py#L101). Verified: 500 with `student_index`, 200 without. | 🔴 |
-| 3 | **The class the system exists to find (at-risk) is not the one being measured.** Precision, recall and F1 are reported for "mastery", and the threshold is fixed at 0.5. At that threshold RF **misses 44% of at-risk students** (at-risk recall 0.56). | [evaluate.py:21](src/evaluate.py#L21). At-risk PR-AUC is about 0.59 for both models. | 🔴 |
-| 4 | **"Mastery probability" is not a probability.** `class_weight="balanced"` pulls the mean prediction to 0.59 (LogReg) or 0.66 (RF) against a true base rate of 0.765. Risk tiers and intervention urgency are cut on these values. | [train_model.py:37](src/train_model.py#L37), [translator.py:56](src/translator.py#L56) | 🟠 |
-| 5 | **McNemar calls LogReg and RF "significantly different" (p = 0.0013) when their AUCs are 0.802 and 0.803.** The test compares two different operating points, not two models. The six pairwise tests are also not corrected for multiplicity. | [evaluate.py:91](src/evaluate.py#L91), [run_all.py:162](scripts/run_all.py#L162) | 🟠 |
-| 6 | **Fairness pass/fail flags carry no uncertainty.** Gender's equal-opportunity gap is 0.030, but its 95% bootstrap interval (0.008 to 0.113) crosses the 0.10 threshold. SES fails the 80% rule (disparate impact 0.65, EO gap 0.18), and there is no mitigation path. | [fairness.py:135](src/fairness.py#L135) | 🟠 |
-| 7 | **The burden of change falls on low-SES students, and some advice is not the student's to act on.** 62% of RF-flagged students are low-SES, and they need 6.8 counterfactual steps against 4.8 for high-SES students. 21% of counterfactuals tell the student to "reduce stress". Device reliability shows up in student-facing text as a factor "holding you back". | [counterfactual.py:14](src/counterfactual.py#L14), [translator.py:28](src/translator.py#L28) | 🟠 |
-| 8 | **SHAP values cannot be compared across models.** RF attributions are in probability units, XGB/LGBM in log-odds, and LogReg uses approximate KernelExplainer where an exact LinearExplainer exists. RF also scales its inputs, against its own docstring, so its beeswarm shows standardized values. | [explain.py:97](src/explain.py#L97), [train_model.py:42](src/train_model.py#L42) vs [L28](src/train_model.py#L28) | 🟠 |
-| 9 | **The simulator cannot separate model families.** The label is a linear-logistic function of the features, so tree ensembles have nothing extra to learn. The README says the mastery rate is about 82%; it is 76.5%. | [data_gen.py:126](src/data_gen.py#L126) | 🟠 |
+| 1 | **The dashboard shows SHAP and LIME explanations for the wrong student.** `run_all.py` explains a *random sample* of the test set and saves rows in sample order. The dashboard and Instructor Report read those rows by test-set position. | [run_all.py:80](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/scripts/run_all.py#L80), [dashboard.py:218](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/dashboard.py#L218), used at L457, L504 and L1001. Verified: 10 of 10 checked students showed another student's top features. Only 25 of 600 test students have any stored explanation. | 🔴 |
+| 2 | **`POST /explain/shap` with `student_index` returns HTTP 500.** A `dict` is passed where the translator expects a list. Even when fixed, this path explains a CSV row while predicting from the request's features. | [app.py:294](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/app.py#L294), [translator.py:101](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/translator.py#L101). Verified: 500 with `student_index`, 200 without. | 🔴 |
+| 3 | **The class the system exists to find (at-risk) is not the one being measured.** Precision, recall and F1 are reported for "mastery", and the threshold is fixed at 0.5. At that threshold RF **misses 44% of at-risk students** (at-risk recall 0.56). | [evaluate.py:21](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/evaluate.py#L21). At-risk PR-AUC is about 0.59 for both models. | 🔴 |
+| 4 | **"Mastery probability" is not a probability.** `class_weight="balanced"` pulls the mean prediction to 0.59 (LogReg) or 0.66 (RF) against a true base rate of 0.765. Risk tiers and intervention urgency are cut on these values. | [train_model.py:37](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/train_model.py#L37), [translator.py:56](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/translator.py#L56) | 🟠 |
+| 5 | **McNemar calls LogReg and RF "significantly different" (p = 0.0013) when their AUCs are 0.802 and 0.803.** The test compares two different operating points, not two models. The six pairwise tests are also not corrected for multiplicity. | [evaluate.py:91](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/evaluate.py#L91), [run_all.py:162](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/scripts/run_all.py#L162) | 🟠 |
+| 6 | **Fairness pass/fail flags carry no uncertainty.** Gender's equal-opportunity gap is 0.030, but its 95% bootstrap interval (0.008 to 0.113) crosses the 0.10 threshold. SES fails the 80% rule (disparate impact 0.65, EO gap 0.18), and there is no mitigation path. | [fairness.py:135](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/fairness.py#L135) | 🟠 |
+| 7 | **The burden of change falls on low-SES students, and some advice is not the student's to act on.** 62% of RF-flagged students are low-SES, and they need 6.8 counterfactual steps against 4.8 for high-SES students. 21% of counterfactuals tell the student to "reduce stress". Device reliability shows up in student-facing text as a factor "holding you back". | [counterfactual.py:14](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/counterfactual.py#L14), [translator.py:28](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/translator.py#L28) | 🟠 |
+| 8 | **SHAP values cannot be compared across models.** RF attributions are in probability units, XGB/LGBM in log-odds, and LogReg uses approximate KernelExplainer where an exact LinearExplainer exists. RF also scales its inputs, against its own docstring, so its beeswarm shows standardized values. | [explain.py:97](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/explain.py#L97), [train_model.py:42](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/train_model.py#L42) vs [L28](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/train_model.py#L28) | 🟠 |
+| 9 | **The simulator cannot separate model families.** The label is a linear-logistic function of the features, so tree ensembles have nothing extra to learn. The README says the mastery rate is about 82%; it is 76.5%. | [data_gen.py:126](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/data_gen.py#L126) | 🟠 |
 | 10 | **Reproducibility and infrastructure gaps.** No CI. No pinned versions. No `pyproject.toml`. Python ≥ 3.10 is required but undeclared. XGBoost and LightGBM need `libomp` on macOS, which is undocumented and broke the run. Notebooks are committed without outputs. An empty `outputs/metrics.json` is tracked. No LICENSE. The split logic is copied into three places. `dashboard.py` is 1,046 lines. `app.py`, `explain.py`, `lime_explain.py`, `translator.py` and `train_model.py` have no tests at all. | repo-wide | 🟡 |
 
 **After Phase 0 (16 Dec 2026):** findings 1, 2, 3, 4 and 8 are fixed. Finding 7 is fixed for
@@ -129,7 +129,8 @@ an explainability tool that explains the wrong person is worse than no tool at a
 **Status: complete (16 Dec 2026).** Evidence for the exit criteria:
 - *Explanations match live SHAP:* `tests/test_explain.py` checks, for every model, that stored
   SHAP equals live SHAP for 25 random students looked up by ID from a store whose rows are
-  shuffled on disk; `scripts/test_project.py` does the same on the full run (max error 0); the
+  shuffled on disk; `scripts/test_project.py` (now `tests/test_artifacts.py`) does the same on
+  the full run (max error 0); the
   dashboard test checks that every SHAP view for several students and models comes from the
   stored row.
 - *Every documented API call returns 2xx:* `tests/test_api.py` (13 calls, including the old
@@ -145,7 +146,7 @@ an explainability tool that explains the wrong person is worse than no tool at a
 - [x] Compute **full** SHAP vectors (all 10 features, not top-5 strings) for **every** test student and store them as Parquet. TreeExplainer takes milliseconds per row.
 - [x] Point the dashboard and API at the ID-keyed store, or compute live with caching. Remove positional indexing at `dashboard.py` L457, L504 and L1001.
 - [x] Regression test: stored SHAP equals live SHAP for a random sample of students.
-- [x] Fix or delete the precomputed branch of `POST /explain/shap` ([app.py:278–305](app.py#L278)). Live TreeExplainer is fast enough to drop it.
+- [x] Fix or delete the precomputed branch of `POST /explain/shap` ([app.py:278–305](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/app.py#L278)). Live TreeExplainer is fast enough to drop it.
 
 **One source of truth for the split**
 - [x] `run_all.py` writes `outputs/splits.json` (train/test IDs). The API, dashboard and notebooks read it instead of re-deriving the split in three places.
@@ -162,7 +163,7 @@ an explainability tool that explains the wrong person is worse than no tool at a
   the same out-of-fold predictions to flag 80% of at-risk students. Tiers: High risk / Elevated
   risk / On track, always consistent with the flag.
 - [x] Unify the SHAP output space across models (log-odds everywhere, or probability with an interventional background), and say which in the UI. Use `LinearExplainer` for LogReg.
-- [x] Fix the RF preprocessing/docstring mismatch ([train_model.py:42](src/train_model.py#L42)).
+- [x] Fix the RF preprocessing/docstring mismatch ([train_model.py:42](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/train_model.py#L42)).
 
 **Language that does no harm**
 - [x] Remove `stress_index` from student "actions" and never present `device_reliability` as the student's fault. Route both to the instructor/institution view as structural factors.
@@ -179,25 +180,61 @@ an explainability tool that explains the wrong person is worse than no tool at a
 
 **Goal:** anyone can clone the repo, run one command and get the same numbers, and every change is checked automatically.
 
+**Status: complete locally (16 Dec 2026); the CI criterion is met once the workflows run on GitHub.** Evidence for the exit criteria:
+- *`make all` reproduces `metrics.json` exactly:* three runs from scratch, two of them at the
+  same time to vary thread timing, gave byte-identical `metrics.json`, `fairness.json`,
+  `report.md` and `splits.json`, and the committed dataset regenerates byte for byte. The
+  check found one real source of drift: Random Forest summed its trees in thread order, which
+  moved ROC-AUC in the fifth digit. Fitted forests now predict in tree order. The nightly
+  workflow repeats this comparison on Linux.
+- *Coverage ≥ 85%:* 91.5% from 244 tests (was 184), about 75 seconds.
+- *`docker compose up` serves the API and dashboard:* the pipeline container finishes, the API
+  answers every endpoint with all four models loaded, the dashboard's health check passes and
+  its pages render, and model manifests carry the git commit passed in at build time.
+- *CI green:* not yet observed. Ruff, mypy, pre-commit, the tests, the notebooks and the
+  Docker build all pass locally; GitHub Actions cannot be run before the first push.
+- Across operating systems, Logistic Regression and LightGBM match exactly; Random Forest and
+  XGBoost differ slightly between the macOS and Linux builds of the same library versions
+  (ROC-AUC within 0.003). Thread count was ruled out, so results are reproducible per platform.
+
 **Packaging and configuration**
-- [ ] `pyproject.toml` with a `src/xai_ed/` package layout, Python 3.11+, and a `uv.lock` (or pinned `requirements.lock`).
-- [ ] One typed config (pydantic-settings or Hydra) for seeds, paths, hyperparameters, thresholds and fairness tolerances. Remove the duplicate `ModelName` definitions ([config.py:36](src/config.py#L36), [train_model.py:13](src/train_model.py#L13)) and the hard-coded model lists in `app.py`, `dashboard.py` and `run_all.py`.
-- [ ] A **service layer** (`xai_ed/service.py`) shared by the API and the dashboard for loading models, data, splits and explanations. This removes the duplicated loaders at [app.py:47](app.py#L47) and [dashboard.py:113](dashboard.py#L113).
+- [x] `pyproject.toml` with a `src/xai_ed/` package layout, Python 3.11+, and a `uv.lock` (or pinned `requirements.lock`). The stale `requirements.txt` is gone; `pip install -e ".[all]"` still works without uv.
+- [x] One typed config (pydantic-settings or Hydra) for seeds, paths, hyperparameters, thresholds and fairness tolerances. Remove the duplicate `ModelName` definitions ([config.py:36](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/config.py#L36), [train_model.py:13](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/train_model.py#L13)) and the hard-coded model lists in `app.py`, `dashboard.py` and `run_all.py`.
+  *Done with pydantic-settings:* `xai_ed.settings.Settings`, read from defaults, `.env`, the
+  environment (`XAI_ED_*`) and CLI options; `.env.example` lists every field.
+- [x] A **service layer** (`xai_ed/service.py`) shared by the API and the dashboard for loading models, data, splits and explanations. This removes the duplicated loaders at [app.py:47](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/app.py#L47) and [dashboard.py:113](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/dashboard.py#L113).
 
 **Reproducibility**
-- [ ] A pipeline (DVC stages or a Makefile): `data → train → explain → evaluate → fairness → report`, with caching.
-- [ ] A model manifest saved next to each model: git SHA, data hash, library versions, metrics, config. Consider `skops` instead of raw pickle so loading a model can't run arbitrary code.
-- [ ] Execute the notebooks in CI (`nbmake` on a small *n*), and publish rendered versions so GitHub readers see output.
+- [x] A pipeline (DVC stages or a Makefile): `data → train → explain → evaluate → fairness → report`, with caching.
+  *Done with a Makefile* over the new `xai-ed` CLI. Each stage has a stamp that depends on its
+  code and on the settings that affect it, so editing `fairness.py` reruns only fairness and the
+  report, and changing the log level reruns nothing. DVC would add remote storage for large
+  artifacts, which this project does not need yet.
+- [x] A model manifest saved next to each model: git SHA, data hash, library versions, metrics, config. Consider `skops` instead of raw pickle so loading a model can't run arbitrary code.
+  *Done differently:* models stay in joblib, and the API and dashboard check each file's
+  SHA-256 against its manifest before unpickling, refusing a file that does not match. This
+  catches a swapped or corrupted model, but a pickle is still trusted code; revisit `skops` if
+  models ever come from outside the pipeline.
+- [x] Execute the notebooks in CI (`nbmake` on a small *n*), and publish rendered versions so GitHub readers see output.
+  Rendered copies live in `docs/notebooks/`; the render script turns local paths into relative
+  ones and refuses to save output that still contains one.
 
 **Quality gates**
-- [ ] `ruff` (lint + format), `mypy` (strict on `xai_ed/core`) and `pre-commit`.
-- [ ] GitHub Actions: lint, types and tests on {ubuntu, macos} × {3.11, 3.12}; coverage gate ≥ 85%; nightly full pipeline; Docker build.
-- [ ] New tests: translator golden-file tests; Hypothesis property tests for counterfactual bounds and monotonicity. Fold `scripts/test_project.py` into pytest. (API contract tests, SHAP additivity and an end-to-end pipeline test on *n* = 600 landed in Phase 0.)
+- [x] `ruff` (lint + format), `mypy` (strict on `xai_ed/core`) and `pre-commit`.
+  Strict mypy flags apply to the settings, config, decision, data loader, manifest, logging,
+  service and CLI modules; the numeric modules get standard checking for now.
+- [x] GitHub Actions: lint, types and tests on {ubuntu, macos} × {3.11, 3.12}; coverage gate ≥ 85%; nightly full pipeline; Docker build.
+- [x] New tests: translator golden-file tests; Hypothesis property tests for counterfactual bounds and monotonicity. Fold `scripts/test_project.py` into pytest. (API contract tests, SHAP additivity and an end-to-end pipeline test on *n* = 600 landed in Phase 0.)
+  `scripts/test_project.py` became `tests/test_artifacts.py`; `make verify` runs it against a
+  real run with the quality bars on.
 
 **Developer experience**
-- [ ] Structured logging (`structlog` or `logging`) instead of `print`.
-- [ ] `Dockerfile` and `docker-compose.yml` for the API and dashboard, plus `.env.example`.
-- [ ] Split `dashboard.py` into a Streamlit multipage app (`pages/`, `components/`).
+- [x] Structured logging (`structlog` or `logging`) instead of `print`.
+  *Done with the standard library:* `event key=value` lines, or one JSON object per line with
+  `--log-format json`.
+- [x] `Dockerfile` and `docker-compose.yml` for the API and dashboard, plus `.env.example`.
+- [x] Split `dashboard.py` into a Streamlit multipage app (`pages/`, `components/`).
+  Pages live in `ui/pages/`, shared pieces in `ui/components.py` and `ui/context.py`.
 
 **Exit criteria:** CI green on every PR; `make all` on a fresh clone reproduces `metrics.json` exactly; coverage ≥ 85%; `docker compose up` serves the API and dashboard.
 
@@ -242,7 +279,7 @@ an explainability tool that explains the wrong person is worse than no tool at a
 **Standard metrics where there is no ground truth (OULAD)**
 - [ ] Faithfulness: deletion/insertion curves, ROAR (remove-and-retrain), sensitivity-n.
 - [ ] Stability: attribution variance across seeds, bootstrap-retrained models and small input perturbations (local Lipschitz estimate).
-- [ ] Agreement: replace the top-5 overlap ([dashboard.py:536](dashboard.py#L536)) with Kendall τ, top-k Jaccard and sign agreement, framed around the "disagreement problem" (Krishna et al., 2022).
+- [ ] Agreement: replace the top-5 overlap ([dashboard.py:536](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/dashboard.py#L536)) with Kendall τ, top-k Jaccard and sign agreement, framed around the "disagreement problem" (Krishna et al., 2022).
 - [ ] Consider OpenXAI or Quantus for standard implementations.
 
 **Better explanation methods**
@@ -262,7 +299,7 @@ an explainability tool that explains the wrong person is worse than no tool at a
 **Fairness measurement**
 - [ ] Move to Fairlearn's `MetricFrame`. Frame harms explicitly: **missed support** (at-risk students not flagged) and **stigma** (on-track students flagged). Equalized odds on both, plus calibration within groups.
 - [ ] Bootstrap CIs on every gap, a minimum group size, and **intersectional** groups (SES × first-gen × gender).
-- [ ] Make tolerances configurable instead of hard-coded 0.10 / 0.80 ([fairness.py:135](src/fairness.py#L135)), and show "inconclusive" when the CI straddles the threshold.
+- [ ] Make tolerances configurable instead of hard-coded 0.10 / 0.80 ([fairness.py:135](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/src/fairness.py#L135)), and show "inconclusive" when the CI straddles the threshold.
 - [ ] Proxy audit: how well do the academic features predict SES or first-gen status? Do attributions differ systematically by group?
 
 **Mitigation**
@@ -298,15 +335,15 @@ an explainability tool that explains the wrong person is worse than no tool at a
 - [ ] Accessibility: WCAG 2.1 AA, colour-blind-safe palettes, a light theme (today's charts hard-code a dark layout), mobile layouts.
 
 **Natural-language explanations**
-- [ ] LLM-generated narratives (e.g. Claude) grounded **strictly** in the SHAP and recourse JSON.
+- [ ] LLM-generated narratives grounded **strictly** in the SHAP and recourse JSON.
 - [ ] Automatic faithfulness checks (every named factor and direction must match the attribution), reading-level control, multilingual output, and a template fallback.
 - [ ] Evaluate with both automatic checks and human raters.
 
 **API v1**
 - [ ] Versioned routes (`/v1`), typed response models, auth (API keys or OAuth2), rate limiting, request IDs.
-- [ ] Make CPU-bound endpoints plain `def` (run in FastAPI's threadpool). Today they are `async def` and block the event loop ([app.py:227](app.py#L227) onward).
+- [ ] Make CPU-bound endpoints plain `def` (run in FastAPI's threadpool). Today they are `async def` and block the event loop ([app.py:227](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/app.py#L227) onward).
 - [ ] A batch scoring endpoint, background jobs for slow explainers, `/healthz` and `/readyz`, Prometheus metrics.
-- [ ] Stop using test data as LIME's training distribution ([app.py:361](app.py#L361)).
+- [ ] Stop using test data as LIME's training distribution ([app.py:361](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/1ebeffc/app.py#L361)).
 
 **Integration and operations**
 - [ ] An LTI 1.3 tool for Canvas and Moodle; xAPI/Caliper event ingestion; validated CSV import.
@@ -365,7 +402,7 @@ an explainability tool that explains the wrong person is worse than no tool at a
 5. ✅ Flip the positive class to at-risk; add at-risk recall, precision and PR-AUC (finding 3). Done as at-risk metrics; the label is unchanged.
 6. ✅ Calibrate the models and re-derive risk tiers (finding 4).
 7. ✅ Take stress and device reliability out of student-facing actions; rewrite the student copy (finding 7).
-8. Add `pyproject.toml`, a lockfile, ruff, and a GitHub Actions workflow that runs the test suite.
+8. ✅ Add `pyproject.toml`, a lockfile, ruff, and a GitHub Actions workflow that runs the test suite.
 9. ✅ Document `libomp` and the Python version; remove the empty `outputs/metrics.json`.
 10. Add bootstrap CIs to the fairness gaps and show "inconclusive" when a CI crosses its threshold (finding 6).
 

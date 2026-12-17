@@ -1,20 +1,21 @@
 """
 test_explain.py — Exact SHAP in one output space, and stored SHAP that matches live SHAP.
 """
+
 import numpy as np
 import pytest
 from scipy.special import expit
 
-from src.config import FEATURE_COLUMNS, ID_COLUMN, TARGET_COLUMN
-from src.data_gen import generate_student_dataset
-from src.explain import (
+from xai_ed.config import FEATURE_COLUMNS, ID_COLUMN, TARGET_COLUMN
+from xai_ed.data_gen import generate_student_dataset
+from xai_ed.explain import (
     CALIBRATED_OUTPUT_SPACE,
     ShapExplainer,
     build_shap_store,
     load_shap_store,
     lookup_student_shap,
 )
-from src.train_model import build_calibrated_model
+from xai_ed.train_model import build_calibrated_model
 
 from .conftest import AVAILABLE_MODELS
 

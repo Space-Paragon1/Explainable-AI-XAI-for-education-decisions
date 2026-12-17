@@ -1,0 +1,161 @@
+"""
+cli.py — ``xai-ed``: run the pipeline, one stage or all of them.
+
+    xai-ed run                        # data → train → explain → evaluate → fairness → report
+    xai-ed train --models logreg,rf   # one stage
+    xai-ed config                     # print the effective settings as JSON
+
+Options given here override the environment (``XAI_ED_*``) and ``.env``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from collections.abc import Sequence
+from typing import Any
+
+from .config import ALL_MODELS
+from .logs import configure_logging
+from .settings import Settings
+
+logger = logging.getLogger("xai_ed.cli")
+
+
+def _models(value: str) -> list[str]:
+    if value == "all":
+        return list(ALL_MODELS)
+    names = [v.strip() for v in value.split(",") if v.strip()]
+    unknown = sorted(set(names) - set(ALL_MODELS))
+    if unknown:
+        raise argparse.ArgumentTypeError(f"unknown model(s) {unknown}; choose from {ALL_MODELS}")
+    return names
+
+
+def _common_options(*, suppress: bool) -> argparse.ArgumentParser:
+    """Options accepted both before and after the subcommand.
+
+    The subcommand's copy uses ``SUPPRESS`` defaults: otherwise its ``None`` would
+    overwrite a value given before the subcommand (``xai-ed --models rf train``).
+    """
+    common = argparse.ArgumentParser(
+        add_help=False, argument_default=argparse.SUPPRESS if suppress else None
+    )
+    common.add_argument("--data-dir", help="Directory holding student_data.csv")
+    common.add_argument("--outputs-dir", help="Where models, metrics and explanations go")
+    common.add_argument("--models", type=_models, help="Comma-separated names, or 'all'")
+    common.add_argument("--log-level", help="DEBUG, INFO, WARNING, ...")
+    common.add_argument("--log-format", choices=["text", "json"])
+    return common
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="xai-ed",
+        description="Explainable AI for educational decisions: the XAI-ED pipeline.",
+        parents=[_common_options(suppress=False)],
+    )
+    common = _common_options(suppress=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_data = sub.add_parser("data", parents=[common], help="Generate the synthetic dataset")
+    p_data.add_argument("--n", type=int, dest="n_students", help="Number of students")
+    p_data.add_argument("--seed", type=int, dest="data_seed", help="Data generation seed")
+    p_data.add_argument("--regen", action="store_true", help="Overwrite an existing dataset")
+    p_data.add_argument(
+        "--sync", action="store_true", help="Rewrite the dataset only if the settings changed it"
+    )
+
+    p_train = sub.add_parser("train", parents=[common], help="Split, train, calibrate")
+    p_train.add_argument("--target-recall", type=float, dest="target_at_risk_recall")
+
+    p_explain = sub.add_parser("explain", parents=[common], help="SHAP and LIME stores")
+    p_explain.add_argument("--skip-lime", action="store_true")
+    p_explain.add_argument("--lime-n", type=int)
+
+    p_eval = sub.add_parser("evaluate", parents=[common], help="Metrics, CV, McNemar")
+    p_eval.add_argument("--skip-cv", action="store_true")
+
+    sub.add_parser("fairness", parents=[common], help="Group fairness per model")
+    sub.add_parser("report", parents=[common], help="Write outputs/report.md")
+
+    p_run = sub.add_parser("run", parents=[common], help="Every stage in order")
+    p_run.add_argument("--regen-data", action="store_true")
+    p_run.add_argument("--n", type=int, dest="n_students")
+    p_run.add_argument("--target-recall", type=float, dest="target_at_risk_recall")
+    p_run.add_argument("--skip-lime", action="store_true")
+    p_run.add_argument("--lime-n", type=int)
+    p_run.add_argument("--skip-cv", action="store_true")
+
+    p_config = sub.add_parser("config", parents=[common], help="Print the effective settings")
+    p_config.add_argument("--only", help="Comma-separated fields to print")
+    p_config.add_argument("--exclude", help="Comma-separated fields to leave out")
+    return parser
+
+
+def settings_from_args(args: argparse.Namespace) -> Settings:
+    overrides: dict[str, Any] = {}
+    for key in (
+        "data_dir",
+        "outputs_dir",
+        "models",
+        "log_level",
+        "log_format",
+        "n_students",
+        "data_seed",
+        "target_at_risk_recall",
+        "lime_n",
+    ):
+        value = getattr(args, key, None)
+        if value is not None:
+            overrides[key] = value
+    if getattr(args, "skip_lime", False):
+        overrides["run_lime"] = False
+    if getattr(args, "skip_cv", False):
+        overrides["run_cv"] = False
+    return Settings(**overrides)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    cfg = settings_from_args(args)
+    configure_logging(cfg.log_level, cfg.log_format)
+
+    # Batch command: render figures straight to files, never to a window.
+    import matplotlib
+
+    matplotlib.use("Agg")
+
+    from . import pipeline
+
+    command = args.command
+    try:
+        if command == "config":
+            include = set(args.only.split(",")) if args.only else None
+            exclude = set(args.exclude.split(",")) if args.exclude else None
+            dump = cfg.model_dump(mode="json", include=include, exclude=exclude)
+            print(json.dumps(dump, indent=2, sort_keys=True))
+        elif command == "data":
+            pipeline.stage_data(cfg, regen=args.regen, sync=args.sync)
+        elif command == "train":
+            pipeline.stage_train(cfg)
+        elif command == "explain":
+            pipeline.stage_explain(cfg)
+        elif command == "evaluate":
+            pipeline.stage_evaluate(cfg)
+        elif command == "fairness":
+            pipeline.stage_fairness(cfg)
+        elif command == "report":
+            print(pipeline.stage_report(cfg).read_text())
+        elif command == "run":
+            pipeline.run_all(cfg, regen_data=args.regen_data)
+    except FileNotFoundError as exc:
+        logger.error("missing_input", extra={"error": str(exc)})
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

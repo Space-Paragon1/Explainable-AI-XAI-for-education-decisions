@@ -16,15 +16,15 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
-from src.config import ALL_MODELS, FEATURE_COLUMNS, Paths
-from src.counterfactual import generate_counterfactual
-from src.data_loader import load_split_frames
-from src.decision import decision_threshold
-from src.explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
-from src.train_model import load_model
-from src.translator import risk_tier, summarize_for_instructor, summarize_shap_to_text
+from xai_ed.config import ALL_MODELS, FEATURE_COLUMNS, Paths
+from xai_ed.counterfactual import generate_counterfactual
+from xai_ed.data_loader import load_split_frames
+from xai_ed.decision import decision_threshold
+from xai_ed.explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
+from xai_ed.train_model import load_model
+from xai_ed.translator import risk_tier, summarize_for_instructor, summarize_shap_to_text
 
 
 def main():
@@ -76,8 +76,14 @@ def main():
         FEATURE_COLUMNS, feature_values, shap_vals, prob, threshold=threshold
     )
     instructor_text = summarize_for_instructor(
-        FEATURE_COLUMNS, feature_values, shap_vals, prob, args.model,
-        counterfactual=cf, threshold=threshold, output_space=explainer.output_space,
+        FEATURE_COLUMNS,
+        feature_values,
+        shap_vals,
+        prob,
+        args.model,
+        counterfactual=cf,
+        threshold=threshold,
+        output_space=explainer.output_space,
     )
 
     report = {
@@ -92,7 +98,7 @@ def main():
         "shap": {
             "output_space": explainer.output_space,
             "base_value": base_value,
-            "values": dict(zip(FEATURE_COLUMNS, map(float, shap_vals))),
+            "values": dict(zip(FEATURE_COLUMNS, map(float, shap_vals), strict=True)),
             "source": source,
         },
         "student_explanation": student_text,

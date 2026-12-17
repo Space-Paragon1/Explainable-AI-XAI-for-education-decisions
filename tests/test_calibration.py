@@ -1,16 +1,17 @@
 """
 test_calibration.py — Platt scaling, the at-risk decision threshold and the decision rule.
 """
+
 import numpy as np
 import pytest
 from scipy.special import expit
 
-from src.config import FEATURE_COLUMNS, TARGET_COLUMN
-from src.data_gen import generate_student_dataset
-from src.data_loader import make_split
-from src.decision import DEFAULT_THRESHOLD, decision_threshold, predict_on_track
-from src.evaluate import evaluate_binary
-from src.train_model import base_score, build_calibrated_model, choose_threshold, fit_platt
+from xai_ed.config import FEATURE_COLUMNS, TARGET_COLUMN
+from xai_ed.data_gen import generate_student_dataset
+from xai_ed.data_loader import make_split
+from xai_ed.decision import DEFAULT_THRESHOLD, decision_threshold, predict_on_track
+from xai_ed.evaluate import evaluate_binary
+from xai_ed.train_model import base_score, build_calibrated_model, choose_threshold, fit_platt
 
 
 @pytest.fixture(scope="module")
@@ -60,6 +61,19 @@ def test_threshold_meets_target_recall_out_of_fold(fitted):
 def test_no_class_weights(fitted):
     clf = fitted.base_.named_steps["clf"]
     assert clf.get_params().get("class_weight") is None
+
+
+def test_random_forest_fits_in_parallel_but_predicts_in_tree_order(fitted, train_data):
+    # Threads finishing in a different order would otherwise change the sums in the
+    # last bits and reorder near-tied students between runs.
+    if fitted.base.named_steps["clf"].__class__.__name__ != "RandomForestClassifier":
+        pytest.skip("only forests sum their trees across threads")
+    assert fitted.base.named_steps["clf"].n_jobs == -1  # the unfitted template
+    assert fitted.base_.named_steps["clf"].n_jobs == 1  # the fitted model
+    X, _ = train_data
+    first = fitted.predict_proba(X)
+    for _ in range(3):
+        np.testing.assert_array_equal(fitted.predict_proba(X), first)
 
 
 def test_probabilities_and_decisions_are_consistent(fitted, train_data):

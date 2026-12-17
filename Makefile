@@ -1,0 +1,166 @@
+# XAI-ED — reproducible pipeline and developer commands.
+#
+#   make install     create .venv from uv.lock (all extras + dev tools)
+#   make all         data → train → explain → evaluate → fairness → report (cached)
+#   make check       lint + types + tests with coverage
+#   make help        list every target
+#
+# Stages rerun only when their inputs change: the dataset, the code of that stage,
+# or the settings (`.env` and the XAI_ED_* variables, captured in a stamp file).
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+# Use the project's virtualenv when there is one; override with `make PYTHON=...`.
+VENV   ?= .venv
+PYTHON ?= $(if $(wildcard $(VENV)/bin/python),$(VENV)/bin/python,python3)
+UV     ?= uv
+export PYTHONPATH := src$(if $(PYTHONPATH),:$(PYTHONPATH),)
+
+XAI := $(PYTHON) -m xai_ed.cli
+
+# Artifact locations follow the settings (XAI_ED_DATA_DIR / XAI_ED_OUTPUTS_DIR).
+DATA_DIR    ?= $(or $(XAI_ED_DATA_DIR),data)
+OUTPUTS_DIR ?= $(or $(XAI_ED_OUTPUTS_DIR),outputs)
+export XAI_ED_DATA_DIR    := $(abspath $(DATA_DIR))
+export XAI_ED_OUTPUTS_DIR := $(abspath $(OUTPUTS_DIR))
+
+PKG     := src/xai_ed
+STAMPS  := $(OUTPUTS_DIR)/.stamps
+DATASET := $(DATA_DIR)/student_data.csv
+CONFIG  := $(STAMPS)/config.json
+DATA_CONFIG := $(STAMPS)/data-config.json
+
+CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/data_loader.py $(PKG)/pipeline.py
+
+# ── Pipeline ──────────────────────────────────────────────────────────────────
+
+.PHONY: all data train explain evaluate fairness report verify pipeline-clean
+
+all: report explain ## Run every pipeline stage (cached)
+
+data: $(STAMPS)/data ## Generate the synthetic dataset (kept if already up to date)
+train: $(STAMPS)/train ## Split, train and calibrate the models
+explain: $(STAMPS)/explain ## SHAP for every test student, LIME for a sample
+evaluate: $(OUTPUTS_DIR)/metrics/metrics.json ## Test metrics, CV and McNemar tests
+fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
+report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
+
+# The effective settings, rewritten only when they change, so that editing .env
+# or an XAI_ED_* variable invalidates the stages that depend on it. Logging options
+# are left out: they change no artifact.
+$(CONFIG): FORCE | $(STAMPS)
+	@$(XAI) config --log-level WARNING --exclude log_level,log_format > $@.tmp
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; echo "settings changed -> $@"; fi
+
+$(DATA_CONFIG): FORCE | $(STAMPS)
+	@$(XAI) config --log-level WARNING --only data_dir,n_students,data_seed > $@.tmp
+	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+
+$(STAMPS):
+	@mkdir -p $@
+
+# --sync leaves the committed dataset alone when it already matches the settings.
+$(STAMPS)/data: $(PKG)/data_gen.py $(DATA_CONFIG)
+	$(XAI) data --sync
+	@touch $@
+
+$(STAMPS)/train: $(STAMPS)/data $(CONFIG) $(CORE_SRC) $(PKG)/train_model.py $(PKG)/manifest.py
+	$(XAI) train
+	@touch $@
+
+$(STAMPS)/explain: $(STAMPS)/train $(PKG)/explain.py $(PKG)/lime_explain.py
+	$(XAI) explain
+	@touch $@
+
+$(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/decision.py
+	$(XAI) evaluate
+
+$(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py
+	$(XAI) fairness
+
+$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/fairness.json
+	$(XAI) report > /dev/null
+
+verify: ## Check the artifacts of the current run (tests/test_artifacts.py)
+	$(PYTHON) -m pytest tests/test_artifacts.py --artifacts $(OUTPUTS_DIR) -p no:cacheprovider
+
+pipeline-clean: ## Delete generated models, metrics and explanations
+	$(if $(strip $(OUTPUTS_DIR)),,$(error OUTPUTS_DIR is empty; refusing to delete from /))
+	rm -rf $(OUTPUTS_DIR)/models $(OUTPUTS_DIR)/metrics $(OUTPUTS_DIR)/explanations \
+	       $(OUTPUTS_DIR)/splits.json $(OUTPUTS_DIR)/report.md $(STAMPS)
+
+.PHONY: FORCE
+FORCE:
+
+# ── Environment ───────────────────────────────────────────────────────────────
+
+.PHONY: install lock
+
+install: ## Create .venv from uv.lock with every extra and the dev tools
+	$(UV) sync --all-extras --group dev
+	$(UV) run pre-commit install
+
+lock: ## Re-resolve uv.lock after changing dependencies in pyproject.toml
+	$(UV) lock
+
+# ── Quality ───────────────────────────────────────────────────────────────────
+
+.PHONY: lint format typecheck test cov notebooks notebooks-render check
+
+lint: ## Ruff lint and format check
+	$(PYTHON) -m ruff check .
+	$(PYTHON) -m ruff format --check .
+
+format: ## Apply ruff fixes and formatting
+	$(PYTHON) -m ruff check --fix .
+	$(PYTHON) -m ruff format .
+
+typecheck: ## mypy (strict on the core modules)
+	$(PYTHON) -m mypy
+
+test: ## Run the test suite
+	$(PYTHON) -m pytest
+
+cov: ## Tests with coverage (fails under 85%)
+	$(PYTHON) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=85
+
+NB_RUN ?= $(abspath .nb-run)
+
+notebooks: ## Execute every notebook against a small fresh run (what CI does)
+	env XAI_ED_N_STUDENTS=600 XAI_ED_LIME_N=20 XAI_ED_RUN_CV=false \
+	    $(MAKE) --no-print-directory all DATA_DIR=$(NB_RUN)/data OUTPUTS_DIR=$(NB_RUN)/outputs
+	env XAI_ED_DATA_DIR=$(NB_RUN)/data XAI_ED_OUTPUTS_DIR=$(NB_RUN)/outputs \
+	    $(PYTHON) -m pytest --nbmake --nbmake-timeout=900 notebooks -p no:cacheprovider
+
+notebooks-render: all ## Execute the notebooks on the full run and save them to docs/notebooks/
+	$(PYTHON) scripts/render_notebooks.py
+
+check: lint typecheck cov ## Lint, types and tests with coverage (CI adds notebooks and Docker)
+
+# ── Apps ──────────────────────────────────────────────────────────────────────
+
+.PHONY: api dashboard docker-up docker-down
+
+api: ## Serve the REST API on :8000
+	$(PYTHON) -m uvicorn app:app --reload --port 8000
+
+dashboard: ## Serve the Streamlit dashboard on :8501
+	$(PYTHON) -m streamlit run dashboard.py
+
+docker-up: ## Build and start the API and dashboard containers
+	GIT_COMMIT=$$(git rev-parse HEAD 2>/dev/null) docker compose up --build
+
+docker-down: ## Stop the containers
+	docker compose down
+
+# ── Misc ──────────────────────────────────────────────────────────────────────
+
+.PHONY: clean help
+
+clean: ## Remove caches and build files (keeps data and outputs)
+	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage coverage.xml build dist *.egg-info src/*.egg-info
+	find . -name __pycache__ -type d -prune -not -path "./.venv/*" -exec rm -rf {} +
+
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)

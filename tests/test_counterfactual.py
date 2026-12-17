@@ -1,26 +1,26 @@
 """
 test_counterfactual.py — Tests for the counterfactual explanation engine.
 """
+
 import numpy as np
-import pandas as pd
 import pytest
 
-from src.config import FEATURE_COLUMNS
-from src.counterfactual import (
-    generate_counterfactual,
-    CounterfactualConfig,
+from xai_ed.config import FEATURE_COLUMNS
+from xai_ed.counterfactual import (
     CONTROLLABLE,
+    CounterfactualConfig,
+    generate_counterfactual,
 )
-from src.data_gen import generate_student_dataset
-
+from xai_ed.data_gen import generate_student_dataset
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture(scope="module")
 def at_risk_row(trained_logreg):
     """Find a student who is actually predicted at-risk."""
     df = generate_student_dataset(n=500, seed=77)
-    X  = df[FEATURE_COLUMNS]
+    X = df[FEATURE_COLUMNS]
     proba = trained_logreg.predict_proba(X)[:, 1]
     at_risk_idx = np.where(proba < 0.4)[0]
     if len(at_risk_idx) == 0:
@@ -32,7 +32,7 @@ def at_risk_row(trained_logreg):
 def on_track_row(trained_logreg):
     """Find a student who is predicted on-track."""
     df = generate_student_dataset(n=500, seed=77)
-    X  = df[FEATURE_COLUMNS]
+    X = df[FEATURE_COLUMNS]
     proba = trained_logreg.predict_proba(X)[:, 1]
     on_track_idx = np.where(proba >= 0.7)[0]
     if len(on_track_idx) == 0:
@@ -41,6 +41,7 @@ def on_track_row(trained_logreg):
 
 
 # ── CONTROLLABLE features ─────────────────────────────────────────────────────
+
 
 def test_controllable_features_are_in_feature_columns():
     for f in CONTROLLABLE:
@@ -52,6 +53,7 @@ def test_controllable_has_at_least_five_features():
 
 
 # ── generate_counterfactual — on-track student ───────────────────────────────
+
 
 def test_already_on_track_status(trained_logreg, on_track_row):
     result = generate_counterfactual(trained_logreg, on_track_row.copy())
@@ -67,10 +69,18 @@ def test_already_on_track_base_prob_positive(trained_logreg, on_track_row):
 
 # ── generate_counterfactual — at-risk student ────────────────────────────────
 
+
 def test_result_keys(trained_logreg, at_risk_row):
     result = generate_counterfactual(trained_logreg, at_risk_row.copy())
-    assert {"base_prob", "status", "edits", "new_prob", "delta_prob", "steps_taken", "threshold"} \
-           == set(result.keys())
+    assert {
+        "base_prob",
+        "status",
+        "edits",
+        "new_prob",
+        "delta_prob",
+        "steps_taken",
+        "threshold",
+    } == set(result.keys())
 
 
 def test_status_is_valid(trained_logreg, at_risk_row):
@@ -101,7 +111,7 @@ def test_edits_only_controllable_features(trained_logreg, at_risk_row):
 
 
 def test_edit_values_within_bounds(trained_logreg, at_risk_row):
-    cfg    = CounterfactualConfig()
+    cfg = CounterfactualConfig()
     result = generate_counterfactual(trained_logreg, at_risk_row.copy(), cfg=cfg)
     for feat, val in result["edits"].items():
         lo, hi = cfg.bounds[feat]
@@ -114,18 +124,19 @@ def test_steps_taken_nonnegative(trained_logreg, at_risk_row):
 
 
 def test_steps_taken_leq_max_steps(trained_logreg, at_risk_row):
-    cfg    = CounterfactualConfig(max_steps=10)
+    cfg = CounterfactualConfig(max_steps=10)
     result = generate_counterfactual(trained_logreg, at_risk_row.copy(), cfg=cfg)
     assert result["steps_taken"] <= 10
 
 
 # ── CounterfactualConfig ──────────────────────────────────────────────────────
 
+
 def test_config_default_step_sizes():
     cfg = CounterfactualConfig()
     assert cfg.step_sizes["practice_completion_rate"] > 0
     assert cfg.step_sizes["study_time_min"] > 0
-    assert cfg.step_sizes["hint_usage_rate"] < 0   # decrease
+    assert cfg.step_sizes["hint_usage_rate"] < 0  # decrease
     # Circumstances are never suggested to students as edits
     assert "stress_index" not in cfg.step_sizes
     assert "device_reliability" not in cfg.step_sizes

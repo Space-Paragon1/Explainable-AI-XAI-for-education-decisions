@@ -15,8 +15,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -90,6 +88,7 @@ def explain_with_lime(
     model_name: str,
     max_local: int = 100,
     num_samples: int = 1000,
+    random_state: int = 42,
 ) -> dict:
     """
     Generate LIME explanations for the first ``max_local`` rows of X_explain
@@ -101,30 +100,32 @@ def explain_with_lime(
     out_dir = Path(out_dir)
     _ensure_dir(out_dir)
 
-    explainer = make_lime_explainer(X_train, feature_names)
+    explainer = make_lime_explainer(X_train, feature_names, random_state=random_state)
     X_sub = X_explain[feature_names].iloc[:max_local]
 
     p_mastery = trained_pipeline.predict_proba(X_sub)[:, 1]
     rows = []
-    for (student_id, x_row), p in zip(X_sub.iterrows(), p_mastery):
+    for (student_id, x_row), p in zip(X_sub.iterrows(), p_mastery, strict=True):
         weights = lime_weights_for_row(
             explainer, trained_pipeline, x_row.to_numpy(), feature_names, num_samples
         )
-        rows.append({
-            ID_COLUMN: str(student_id),
-            **{f: weights.get(f, 0.0) for f in feature_names},
-            # Lets readers detect weights computed with a different model
-            "p_mastery": float(p),
-        })
+        rows.append(
+            {
+                ID_COLUMN: str(student_id),
+                **{f: weights.get(f, 0.0) for f in feature_names},
+                # Lets readers detect weights computed with a different model
+                "p_mastery": float(p),
+            }
+        )
 
-    store = pd.DataFrame(rows, columns=[ID_COLUMN] + feature_names + ["p_mastery"])
+    store = pd.DataFrame(rows, columns=[ID_COLUMN, *feature_names, "p_mastery"])
     store_path = lime_store_path(out_dir, model_name)
     store.to_parquet(store_path, index=False)
 
     mean_abs_weights = {f: float(store[f].abs().mean()) for f in feature_names}
     sorted_features = sorted(mean_abs_weights.items(), key=lambda kv: kv[1], reverse=True)
 
-    fig, ax = plt.subplots(figsize=(9, 5))
+    _fig, ax = plt.subplots(figsize=(9, 5))
     feat_labels = [fn for fn, _ in sorted_features]
     feat_vals = [v for _, v in sorted_features]
     ax.barh(feat_labels[::-1], feat_vals[::-1], color="#2196F3")
@@ -139,6 +140,6 @@ def explain_with_lime(
     return {
         "lime_summary_plot": str(summary_path),
         "lime_values_parquet": str(store_path),
-        "n_lime_explained": int(len(store)),
+        "n_lime_explained": len(store),
         "mean_abs_weights": mean_abs_weights,
     }

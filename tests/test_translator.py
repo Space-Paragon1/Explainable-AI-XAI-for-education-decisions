@@ -1,26 +1,39 @@
 """
 test_translator.py — Student wording, instructor reports and risk tiers.
 """
+
 import re
 
 import numpy as np
 import pytest
 
-from src.config import FEATURE_COLUMNS, STRUCTURAL_FEATURES
-from src.translator import (
+from xai_ed.config import FEATURE_COLUMNS, STRUCTURAL_FEATURES
+from xai_ed.translator import (
     STRUCTURAL_RESPONSES,
     risk_tier,
     summarize_for_instructor,
     summarize_shap_to_text,
 )
 
-FEATURE_VALUES = {f: 0.5 for f in FEATURE_COLUMNS}
+FEATURE_VALUES = dict.fromkeys(FEATURE_COLUMNS, 0.5)
 
 # Words that blame or label a student, or name a circumstance they don't control
 FORBIDDEN_IN_STUDENT_TEXT = [
-    "stress", "device", "internet", "wifi", "reliab",
-    "fail", "lazy", "poor", "bad", "weak", "fault", "struggl",
-    "at risk", "at-risk", "risk",
+    "stress",
+    "device",
+    "internet",
+    "wifi",
+    "reliab",
+    "fail",
+    "lazy",
+    "poor",
+    "bad",
+    "weak",
+    "fault",
+    "struggl",
+    "at risk",
+    "at-risk",
+    "risk",
 ]
 
 
@@ -52,7 +65,7 @@ def test_structural_factors_are_never_suggested_to_students():
     text = summarize_shap_to_text(FEATURE_COLUMNS, FEATURE_VALUES, sv, 0.2, threshold=0.8)
     assert "stress" not in text.lower()
     assert "device" not in text.lower()
-    assert "extra study session" in text   # the actionable factor is still there
+    assert "extra study session" in text  # the actionable factor is still there
 
 
 def test_student_framing_follows_the_threshold():

@@ -1,14 +1,15 @@
 """
 test_fairness.py — Tests for group-level fairness metric computation.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.fairness import compute_fairness_metrics, _bin_continuous
-
+from xai_ed.fairness import _bin_continuous, compute_fairness_metrics
 
 # ── _bin_continuous ───────────────────────────────────────────────────────────
+
 
 def test_bin_continuous_produces_three_groups():
     s = pd.Series(np.linspace(0, 1, 300))
@@ -27,8 +28,10 @@ def test_bin_continuous_roughly_equal_sizes():
 
 # ── compute_fairness_metrics ──────────────────────────────────────────────────
 
+
 class _PerfectBinaryModel:
     """Mock model that predicts perfectly."""
+
     def predict_proba(self, X):
         # Not actually using X — this fixture overrides predictions externally
         n = len(X)
@@ -46,8 +49,8 @@ class _MockModel:
 
 def _make_fairness_inputs(n=200, seed=0):
     rng = np.random.default_rng(seed)
-    X   = pd.DataFrame(np.zeros((n, 3)), columns=["a", "b", "c"])
-    y   = pd.Series(rng.binomial(1, 0.7, size=n))
+    X = pd.DataFrame(np.zeros((n, 3)), columns=["a", "b", "c"])
+    y = pd.Series(rng.binomial(1, 0.7, size=n))
     return X, y
 
 
@@ -55,9 +58,13 @@ def test_compute_fairness_returns_required_keys(trained_logreg, X_y, demo_df):
     X, y = X_y
     result = compute_fairness_metrics(trained_logreg, X, y, demo_df, "gender")
     required = {
-        "group_col", "groups", "group_metrics",
-        "disparate_impact_ratio", "equal_opportunity_gap",
-        "demographic_parity_gap", "fairness_flags",
+        "group_col",
+        "groups",
+        "group_metrics",
+        "disparate_impact_ratio",
+        "equal_opportunity_gap",
+        "demographic_parity_gap",
+        "fairness_flags",
     }
     assert required.issubset(set(result.keys()))
 
@@ -80,7 +87,7 @@ def test_disparate_impact_ratio_range(trained_logreg, X_y, demo_df):
 def test_gap_metrics_nonnegative(trained_logreg, X_y, demo_df):
     X, y = X_y
     result = compute_fairness_metrics(trained_logreg, X, y, demo_df, "first_gen")
-    assert result["equal_opportunity_gap"]  >= 0.0
+    assert result["equal_opportunity_gap"] >= 0.0
     assert result["demographic_parity_gap"] >= 0.0
 
 
@@ -123,8 +130,8 @@ def test_known_gap_detected():
     group 1 gets low positive rate — disparate impact should be < 0.8.
     """
     n = 200
-    X    = pd.DataFrame(np.zeros((n, 2)), columns=["a", "b"])
-    y    = pd.Series(np.zeros(n, dtype=int))
+    X = pd.DataFrame(np.zeros((n, 2)), columns=["a", "b"])
+    y = pd.Series(np.zeros(n, dtype=int))
     demo = pd.DataFrame({"group": np.repeat([0, 1], n // 2)})
 
     # Group 0: always predicted positive (prob=0.9)

@@ -1,0 +1,210 @@
+"""
+test_artifacts.py — Checks on a pipeline run's artifacts (formerly scripts/test_project.py).
+
+By default the checks run on the small fresh run of the ``pipeline_run`` fixture. To
+check a real run (e.g. after ``make all``), point pytest at its outputs directory:
+
+    pytest tests/test_artifacts.py --artifacts outputs
+
+which also turns on the quality bars a 600-student run cannot be held to
+(ROC-AUC > 0.70, ECE < 0.05, mean P(mastery) within 0.05 of the base rate).
+"""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from xai_ed.config import DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, ID_COLUMN, TARGET_COLUMN
+from xai_ed.counterfactual import generate_counterfactual
+from xai_ed.data_loader import file_sha256, load_frame, load_split, load_split_frames
+from xai_ed.decision import decision_threshold
+from xai_ed.explain import ShapExplainer, load_shap_store, shap_store_path
+from xai_ed.fairness import compute_fairness_metrics
+from xai_ed.lime_explain import lime_store_path, load_lime_store
+from xai_ed.manifest import read_manifest, verify_model_file
+from xai_ed.service import XaiService
+from xai_ed.settings import Settings
+
+
+@pytest.fixture(scope="module")
+def run(request):
+    outputs = request.config.getoption("--artifacts")
+    if outputs:
+        settings = Settings(outputs_dir=Path(outputs))
+        if not settings.splits_path.exists():
+            pytest.skip(f"no pipeline run in {settings.outputs_dir}")
+        full = True
+    else:
+        settings = request.getfixturevalue("pipeline_run").settings
+        full = False
+    svc = XaiService(settings)
+    train_df, test_df = load_split_frames(settings.dataset_path, settings.splits_path)
+    return SimpleNamespace(
+        settings=settings,
+        full=full,
+        svc=svc,
+        models={n: t.pipeline for n, t in svc.models().items()},
+        df=load_frame(settings.dataset_path),
+        train_df=train_df,
+        test_df=test_df,
+        X_test=test_df[FEATURE_COLUMNS],
+        y_test=test_df[TARGET_COLUMN].astype(int),
+    )
+
+
+# ── Data and split ────────────────────────────────────────────────────────────
+
+
+def test_dataset_columns(run):
+    df = run.df
+    assert ID_COLUMN in df.columns and df[ID_COLUMN].is_unique
+    assert TARGET_COLUMN in df.columns
+    assert all(c in df.columns for c in DEMOGRAPHIC_COLUMNS)
+
+
+def test_ses_equity_gap_exists(run):
+    df = run.df
+    low = df[df["ses_index"] < 0.33][TARGET_COLUMN].mean()
+    high = df[df["ses_index"] > 0.67][TARGET_COLUMN].mean()
+    assert low < high
+
+
+def test_split_is_disjoint_complete_and_matches_the_data(run):
+    split = load_split(run.settings.splits_path)
+    assert not set(split.train_ids) & set(split.test_ids)
+    assert len(split.train_ids) + len(split.test_ids) == len(run.df)
+    assert split.data_sha256 == file_sha256(run.settings.dataset_path)
+
+
+# ── Models and manifests ──────────────────────────────────────────────────────
+
+
+def test_models_load_with_thresholds(run):
+    assert run.models, "no trained models"
+    assert not run.svc.load_errors
+    for name, model in run.models.items():
+        assert 0 < decision_threshold(model) < 1, name
+
+
+def test_every_model_has_a_matching_manifest(run):
+    split = load_split(run.settings.splits_path)
+    for name in run.models:
+        path = run.settings.models_dir / f"{name}.joblib"
+        manifest = verify_model_file(path, require_manifest=True)
+        assert manifest["model"] == name
+        assert manifest["data_sha256"] == split.data_sha256
+        assert manifest["libraries"]["scikit-learn"]
+        assert manifest["calibration"]["threshold"] == pytest.approx(
+            decision_threshold(run.models[name])
+        )
+        assert manifest["config"]["target_at_risk_recall"] == pytest.approx(
+            run.models[name].target_at_risk_recall
+        )
+        assert read_manifest(path)["metrics"]["roc_auc"] > 0.5, "evaluate stage adds metrics"
+
+
+def test_probabilities_are_calibrated(run):
+    for name, model in run.models.items():
+        p = model.predict_proba(run.X_test)[:, 1]
+        assert ((p >= 0) & (p <= 1)).all(), name
+        tolerance = 0.05 if run.full else 0.10
+        assert abs(p.mean() - run.y_test.mean()) < tolerance, (name, p.mean(), run.y_test.mean())
+
+
+# ── Counterfactuals and fairness ──────────────────────────────────────────────
+
+
+def test_counterfactual_on_a_test_student(run):
+    model = run.models.get("rf") or next(iter(run.models.values()))
+    cf = generate_counterfactual(model, run.X_test.iloc[0].copy())
+    assert cf["status"] in {"flipped", "not_flipped", "already_on_track"}
+    assert cf["new_prob"] >= cf["base_prob"] - 1e-6
+    assert "stress_index" not in cf["edits"]
+
+
+def test_fairness_report_matches_live_computation(run):
+    report = json.loads((run.settings.metrics_dir / "fairness.json").read_text())
+    demo = run.test_df[DEMOGRAPHIC_COLUMNS]
+    for name, model in run.models.items():
+        for group in DEMOGRAPHIC_COLUMNS:
+            live = compute_fairness_metrics(
+                model, run.X_test, run.y_test, demo, group, tolerances=run.settings.fairness
+            )
+            stored = report["models"][name][group]
+            assert 0 <= stored["disparate_impact_ratio"] <= 1
+            assert stored["disparate_impact_ratio"] == pytest.approx(
+                live["disparate_impact_ratio"], abs=1e-9
+            )
+            assert stored["fairness_flags"] == live["fairness_flags"]
+
+
+# ── Explanation stores ────────────────────────────────────────────────────────
+
+
+def test_shap_store_covers_the_test_set_and_matches_live(run):
+    rng = np.random.default_rng(0)
+    explanations = run.settings.explanations_dir
+    for name, model in run.models.items():
+        assert (explanations / f"{name}_shap_summary.png").exists()
+        store = load_shap_store(shap_store_path(explanations, name))
+        assert store is not None, name
+        assert set(run.X_test.index) <= set(store.index)
+        sample = list(
+            rng.choice(run.X_test.index.to_numpy(), size=min(25, len(run.X_test)), replace=False)
+        )
+        live = ShapExplainer(model).explain(run.X_test.loc[sample])
+        stored = store.loc[sample, FEATURE_COLUMNS].to_numpy(dtype=float)
+        assert float(np.abs(stored - live.values).max()) < 1e-6, name
+
+
+def test_lime_rows_are_test_students(run):
+    for name in run.models:
+        lime = load_lime_store(lime_store_path(run.settings.explanations_dir, name))
+        if lime is not None:
+            assert set(lime.index) <= set(run.X_test.index), name
+
+
+def test_explanation_index_uses_relative_paths(run):
+    index = json.loads((run.settings.explanations_dir / "index.json").read_text())
+    for name, entry in index.items():
+        for key, value in entry.items():
+            if key.endswith(("_parquet", "_plot")):
+                assert not Path(value).is_absolute(), (name, key, value)
+                assert (run.settings.outputs_dir / value).exists(), (name, key, value)
+
+
+# ── Metrics and report ────────────────────────────────────────────────────────
+
+
+def test_metrics_json(run):
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    for name in run.models:
+        m = metrics[name]["metrics"]
+        assert "at_risk_recall" in m and "at_risk_pr_auc" in m
+        assert metrics[name]["calibration"]["threshold"] == pytest.approx(
+            decision_threshold(run.models[name]), abs=1e-9
+        )
+        if run.full:
+            assert m["roc_auc"] > 0.70, (name, m["roc_auc"])
+            assert m["ece"] < 0.05, (name, m["ece"])
+        else:
+            assert m["roc_auc"] > 0.60, (name, m["roc_auc"])
+
+
+def test_metrics_files_are_portable(run):
+    """No absolute paths: the files are the same wherever the repo is cloned."""
+    root = str(run.settings.outputs_dir)
+    for path in (
+        run.settings.metrics_dir / "metrics.json",
+        run.settings.metrics_dir / "fairness.json",
+    ):
+        assert root not in path.read_text(), path
+
+
+def test_report_lists_every_model(run):
+    report = (run.settings.outputs_dir / "report.md").read_text()
+    for name in run.models:
+        assert f"| {name} |" in report

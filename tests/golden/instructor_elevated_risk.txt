@@ -1,0 +1,17 @@
+=== INSTRUCTOR REPORT (Model: RF) ===
+Risk tier    : Elevated risk (flagged for support)
+P(mastery)   : 0.680 (calibrated; flagged below 0.800)
+SHAP units   : calibrated log-odds of mastery (+ = toward on track)
+
+Top 5 influential features (SHAP):
+  1. average quiz score          value=58.00 /100      SHAP=+0.2500  (raises the estimate)
+  2. study time                  value=140.00 min/wk    SHAP=-0.2100  (lowers the estimate)
+  3. practice completion         value=0.35           SHAP=-0.1800  (lowers the estimate)
+  4. attendance                  value=0.62           SHAP=-0.1400  (lowers the estimate)
+  5. stress level                value=0.81           SHAP=-0.1100  (lowers the estimate)
+
+Structural factors (circumstances, not student choices):
+  - stress level (value 0.81, SHAP -0.1100) lowers the estimate. Consider: a supportive check-in; referral to student support services if wanted.
+  - device reliability (value 0.45, SHAP -0.0500) lowers the estimate. Consider: offer a loaner device or offline materials; allow flexible deadlines.
+
+Recommended action: Check in this week; review practice and attendance trends together.

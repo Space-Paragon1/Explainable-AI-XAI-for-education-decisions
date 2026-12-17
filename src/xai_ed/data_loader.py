@@ -13,6 +13,7 @@ import json
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
@@ -37,17 +38,18 @@ def load_frame(csv_path: str | Path) -> pd.DataFrame:
     """
     df = pd.read_csv(csv_path)
 
-    missing = [c for c in FEATURE_COLUMNS + [TARGET_COLUMN] if c not in df.columns]
+    missing = [c for c in [*FEATURE_COLUMNS, TARGET_COLUMN] if c not in df.columns]
     if missing:
         raise ValueError(f"Dataset missing required columns: {missing}")
 
     if ID_COLUMN not in df.columns:
         warnings.warn(
             f"{csv_path} has no '{ID_COLUMN}' column; deriving IDs from row order. "
-            "Regenerate the dataset with `python -m src.data_gen` to store them.",
+            "Regenerate the dataset with `python -m xai_ed.data_gen` to store them.",
             stacklevel=2,
         )
         from .data_gen import make_student_ids
+
         df.insert(0, ID_COLUMN, make_student_ids(len(df)))
 
     df[ID_COLUMN] = df[ID_COLUMN].astype(str)
@@ -82,7 +84,7 @@ class Split:
     test_size: float = TEST_SIZE
     data_sha256: str | None = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "version": SPLITS_VERSION,
             "seed": self.seed,
@@ -160,8 +162,7 @@ def load_split_frames(
             )
     else:
         warnings.warn(
-            f"{splits_path} not found; re-deriving the split. "
-            "Run scripts/run_all.py to create it.",
+            f"{splits_path} not found; re-deriving the split. Run scripts/run_all.py to create it.",
             stacklevel=2,
         )
         split = make_split(df)

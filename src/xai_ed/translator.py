@@ -13,9 +13,8 @@ Two audience modes:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -29,7 +28,7 @@ class ExplanationConfig:
 
 
 # Friendly names (instructor view, charts)
-FRIENDLY_NAMES: Dict[str, str] = {
+FRIENDLY_NAMES: dict[str, str] = {
     "study_time_min": "study time",
     "practice_completion_rate": "practice completion",
     "avg_quiz_score": "average quiz score",
@@ -43,7 +42,7 @@ FRIENDLY_NAMES: Dict[str, str] = {
 }
 
 # Student view: how a helpful factor is named ("What's working for you")
-STUDENT_STRENGTHS: Dict[str, str] = {
+STUDENT_STRENGTHS: dict[str, str] = {
     "study_time_min": "the time you put into studying",
     "practice_completion_rate": "your practice work",
     "avg_quiz_score": "your quiz results",
@@ -55,7 +54,7 @@ STUDENT_STRENGTHS: Dict[str, str] = {
 }
 
 # Student view: one concrete, small next step per factor ("What could help most")
-STUDENT_SUGGESTIONS: Dict[str, str] = {
+STUDENT_SUGGESTIONS: dict[str, str] = {
     "study_time_min": "add one short extra study session",
     "practice_completion_rate": "finish a few more practice problems",
     "avg_quiz_score": "revisit the quiz questions you found tricky",
@@ -67,13 +66,13 @@ STUDENT_SUGGESTIONS: Dict[str, str] = {
 }
 
 # Instructor view: institutional responses to structural factors
-STRUCTURAL_RESPONSES: Dict[str, str] = {
+STRUCTURAL_RESPONSES: dict[str, str] = {
     "device_reliability": "offer a loaner device or offline materials; allow flexible deadlines",
     "stress_index": "a supportive check-in; referral to student support services if wanted",
 }
 
 # Units / display suffixes for instructor view
-FEATURE_UNITS: Dict[str, str] = {
+FEATURE_UNITS: dict[str, str] = {
     "study_time_min": "min/wk",
     "practice_completion_rate": "",
     "avg_quiz_score": "/100",
@@ -108,22 +107,22 @@ def risk_tier(prob_mastery: float, threshold: float = 0.5) -> str:
 _risk_tier = risk_tier
 
 
-def _as_pairs(feature_names: Sequence[str], shap_values) -> List[Tuple[str, float]]:
+def _as_pairs(feature_names: Sequence[str], shap_values) -> list[tuple[str, float]]:
     """(feature, SHAP) pairs from a sequence aligned with feature_names, or a mapping."""
     if isinstance(shap_values, Mapping):
         return [(f, float(np.ravel(shap_values.get(f, 0.0))[0])) for f in feature_names]
-    return [(f, float(np.ravel(s)[0])) for f, s in zip(feature_names, shap_values)]
+    return [(f, float(np.ravel(s)[0])) for f, s in zip(feature_names, shap_values, strict=True)]
 
 
-def _join(items: List[str]) -> str:
+def _join(items: list[str]) -> str:
     if len(items) <= 1:
         return "".join(items)
     return ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def summarize_shap_to_text(
-    feature_names: List[str],
-    feature_values: Dict[str, float],
+    feature_names: list[str],
+    feature_values: dict[str, float],
     shap_values,
     predicted_prob_mastery: float,
     cfg: ExplanationConfig | None = None,
@@ -137,7 +136,8 @@ def summarize_shap_to_text(
     """
     cfg = cfg or ExplanationConfig()
     pairs = [
-        (f, s) for f, s in _as_pairs(feature_names, shap_values)
+        (f, s)
+        for f, s in _as_pairs(feature_names, shap_values)
         if f not in STRUCTURAL_FEATURES and f in STUDENT_SUGGESTIONS
     ]
     by_size = sorted(pairs, key=lambda kv: abs(kv[1]), reverse=True)
@@ -167,12 +167,12 @@ def summarize_shap_to_text(
 
 
 def summarize_for_instructor(
-    feature_names: List[str],
-    feature_values: Dict[str, float],
+    feature_names: list[str],
+    feature_values: dict[str, float],
     shap_values,
     predicted_prob_mastery: float,
     model_name: str,
-    counterfactual: Dict | None = None,
+    counterfactual: dict | None = None,
     cfg: ExplanationConfig | None = None,
     threshold: float = 0.5,
     output_space: str = "calibrated log-odds of mastery",
@@ -238,12 +238,9 @@ def summarize_for_instructor(
         elif status == "flipped":
             edits = counterfactual.get("edits", {})
             new_prob = counterfactual.get("new_prob", 0.0)
-            edit_str = ", ".join(
-                f"{FRIENDLY_NAMES.get(k, k)} -> {v:.2f}" for k, v in edits.items()
-            )
+            edit_str = ", ".join(f"{FRIENDLY_NAMES.get(k, k)} -> {v:.2f}" for k, v in edits.items())
             lines.append(
-                f"Counterfactual: Prediction moves to on track (p={new_prob:.2f}) "
-                f"with: {edit_str}."
+                f"Counterfactual: Prediction moves to on track (p={new_prob:.2f}) with: {edit_str}."
             )
         elif status == "not_flipped":
             new_prob = counterfactual.get("new_prob", 0.0)

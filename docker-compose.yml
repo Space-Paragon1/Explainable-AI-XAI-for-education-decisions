@@ -1,0 +1,59 @@
+# make docker-up   (or: GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build)
+#   1. `pipeline` runs `make all` once (cached in the `outputs` volume)
+#   2. `api` serves http://localhost:8000/docs
+#   3. `dashboard` serves http://localhost:8501
+# Settings come from .env (see .env.example).
+
+x-app: &app
+  image: xai-ed:local
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - outputs:/app/outputs
+
+services:
+  pipeline:
+    <<: *app
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-}  # make docker-up sets it
+    command: ["make", "all"]
+    healthcheck:
+      disable: true
+
+  api:
+    <<: *app
+    command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  dashboard:
+    <<: *app
+    command:
+      - streamlit
+      - run
+      - dashboard.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    ports:
+      - "8501:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  outputs:

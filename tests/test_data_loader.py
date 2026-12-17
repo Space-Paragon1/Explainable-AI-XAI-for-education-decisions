@@ -1,14 +1,15 @@
 """
 test_data_loader.py — Student IDs and the single stored train/test split.
 """
+
 import json
 
 import pandas as pd
 import pytest
 
-from src.config import FEATURE_COLUMNS, ID_COLUMN, TARGET_COLUMN
-from src.data_gen import generate_student_dataset, make_student_ids
-from src.data_loader import (
+from xai_ed.config import FEATURE_COLUMNS, ID_COLUMN, TARGET_COLUMN
+from xai_ed.data_gen import generate_student_dataset, make_student_ids
+from xai_ed.data_loader import (
     file_sha256,
     load_frame,
     load_split,
@@ -103,7 +104,7 @@ def test_missing_split_file_warns_and_rederives(stored_split, tmp_path):
     _, csv, split, _ = stored_split
     with pytest.warns(UserWarning, match="not found"):
         _, test_df = load_split_frames(csv, tmp_path / "missing.json")
-    assert list(test_df.index) == split.test_ids   # same seed, same split
+    assert list(test_df.index) == split.test_ids  # same seed, same split
 
 
 def test_legacy_csv_without_ids_gets_row_ids(tmp_path):

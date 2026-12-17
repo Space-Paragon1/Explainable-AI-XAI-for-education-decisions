@@ -1,0 +1,179 @@
+"""
+context.py — What every dashboard page needs: the service, the sidebar selection
+and the current student.
+
+The entry script (``dashboard.py``) draws the sidebar once and stores the selection
+in ``st.session_state``; each page calls ``get_context()`` to read it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+from ui.components import MODEL_LABELS
+from xai_ed.config import ALL_MODELS
+from xai_ed.decision import decision_threshold
+from xai_ed.service import SplitData, XaiService
+from xai_ed.settings import Settings
+from xai_ed.train_model import TrainedModel
+from xai_ed.translator import risk_tier
+
+MODEL_KEY = "selected_model"
+STUDENT_KEY = "selected_student"
+
+
+@st.cache_resource
+def _service(data_dir: str, outputs_dir: str) -> XaiService:
+    return XaiService(Settings(data_dir=data_dir, outputs_dir=outputs_dir))
+
+
+def get_service() -> XaiService:
+    """One cached service per artifact location (``XAI_ED_DATA_DIR`` / ``XAI_ED_OUTPUTS_DIR``)."""
+    cfg = Settings()
+    return _service(str(cfg.data_dir), str(cfg.outputs_dir))
+
+
+def load_metrics() -> dict[str, Any]:
+    return get_service().metrics()
+
+
+def student_shap(model_name: str, student_id: str, x_row: pd.DataFrame):
+    """(SHAP values aligned with FEATURE_COLUMNS, base value, "stored" | "live")."""
+    return get_service().student_shap(model_name, student_id, x_row)
+
+
+def student_lime(model_name: str, student_id: str, p_mastery: float) -> np.ndarray | None:
+    return get_service().student_lime(model_name, student_id, p_mastery)
+
+
+@dataclass(frozen=True)
+class Context:
+    model_name: str
+    trained: TrainedModel
+    data: SplitData
+    student_id: str
+
+    @property
+    def pipeline(self) -> Any:
+        return self.trained.pipeline
+
+    @property
+    def df_train(self) -> pd.DataFrame:
+        return self.data.train_df
+
+    @property
+    def df_test(self) -> pd.DataFrame:
+        return self.data.test_df
+
+    @property
+    def X_test(self) -> pd.DataFrame:
+        return self.data.X_test
+
+    @property
+    def y_test(self) -> pd.Series:
+        return self.data.y_test
+
+    @property
+    def demo_test(self) -> pd.DataFrame | None:
+        return self.data.demo_test
+
+    @property
+    def n_students(self) -> int:
+        return len(self.df_test)
+
+    @property
+    def test_ids(self) -> list[str]:
+        return sorted(self.X_test.index)
+
+    @property
+    def threshold(self) -> float:
+        return decision_threshold(self.pipeline)
+
+    @property
+    def student_df(self) -> pd.DataFrame:
+        return self.X_test.loc[[self.student_id]]
+
+    @property
+    def student_row(self) -> pd.Series:
+        return self.student_df.iloc[0]
+
+    @property
+    def student_true(self) -> int:
+        return int(self.y_test.loc[self.student_id])
+
+    @property
+    def student_prob(self) -> float:
+        return float(self.pipeline.predict_proba(self.student_df)[:, 1][0])
+
+    @property
+    def student_pred(self) -> int:
+        """1 = on track, 0 = flagged at risk."""
+        return int(self.student_prob >= self.threshold)
+
+    @property
+    def student_tier(self) -> str:
+        return risk_tier(self.student_prob, self.threshold)
+
+
+def render_sidebar() -> Context:
+    """Model and student pickers; stops the page when there is nothing to show."""
+    svc = get_service()
+    with st.sidebar:
+        st.markdown("## 🎓 XAI-ED Dashboard")
+        st.markdown("**Explainable AI for Education**")
+        st.markdown("---")
+
+        models = svc.models()
+        available = [m for m in ALL_MODELS if m in models]
+        if not available:
+            st.error(
+                f"No trained models found in `{svc.paths.models_dir}`.\n\n"
+                "Run `make all` (or `xai-ed run`) first."
+            )
+            for name, err in svc.load_errors.items():
+                st.warning(f"{name}: {err}")
+            st.stop()
+
+        data = svc.data()
+        if data is None:
+            st.error(f"No dataset at `{svc.paths.dataset_path}`. Run `make data` first.")
+            st.stop()
+
+        model_name = st.selectbox(
+            "Select Model",
+            options=available,
+            format_func=lambda n: MODEL_LABELS.get(n, n),
+            key=MODEL_KEY,
+        )
+        test_ids = sorted(data.X_test.index)
+        student_id = st.selectbox(
+            "Student ID (test set)",
+            options=test_ids,
+            index=0,
+            key=STUDENT_KEY,
+            help="Type to search. Every explanation is looked up by this ID.",
+        )
+        ctx = Context(
+            model_name=model_name,
+            trained=models[model_name],
+            data=data,
+            student_id=student_id,
+        )
+        st.markdown("---")
+        st.markdown(f"**Test set size:** {ctx.n_students} students")
+        st.markdown(f"**Model:** {MODEL_LABELS.get(model_name, model_name)}")
+        st.markdown(f"**Flag threshold:** P(mastery) < {ctx.threshold:.3f}")
+    st.session_state["_xai_ed_context"] = ctx
+    return ctx
+
+
+def get_context() -> Context:
+    ctx = st.session_state.get("_xai_ed_context")
+    if ctx is None:  # a page opened before the entry script ran
+        ctx = render_sidebar()
+    return ctx

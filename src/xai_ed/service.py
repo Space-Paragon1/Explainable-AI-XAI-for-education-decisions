@@ -1,0 +1,262 @@
+"""
+service.py — One read-side service for the API and the dashboard.
+
+Both front ends used to carry their own copies of "load the models, load the split,
+build an explainer, look up a stored SHAP row". ``XaiService`` owns all of that:
+
+* models are loaded once, after their file hash is checked against the manifest;
+* the train/test frames come from ``outputs/splits.json``, indexed by student_id;
+* SHAP and LIME stores, explainers and metrics are loaded lazily and cached.
+
+The service only reads artifacts. ``xai_ed.pipeline`` writes them.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from .config import (
+    ALL_MODELS,
+    DEMOGRAPHIC_COLUMNS,
+    FEATURE_COLUMNS,
+    TARGET_COLUMN,
+    Paths,
+)
+from .data_loader import load_split_frames
+from .decision import decision_threshold
+from .explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
+from .lime_explain import lime_store_path, load_lime_store, make_lime_explainer
+from .manifest import read_manifest, verify_model_file
+from .settings import Settings
+from .train_model import TrainedModel
+from .translator import risk_tier
+
+logger = logging.getLogger(__name__)
+
+# Rows sampled from the training split when a (legacy) model carries no background
+LEGACY_BACKGROUND_SIZE = 200
+
+
+class ModelNotFoundError(KeyError):
+    """The requested model has not been trained, or its file failed verification."""
+
+
+class DataNotLoadedError(RuntimeError):
+    """The dataset or the stored split is missing."""
+
+
+@dataclass(frozen=True)
+class SplitData:
+    """The stored train/test split, indexed by student_id."""
+
+    train_df: pd.DataFrame
+    test_df: pd.DataFrame
+
+    @property
+    def X_train(self) -> pd.DataFrame:
+        return self.train_df[FEATURE_COLUMNS]
+
+    @property
+    def X_test(self) -> pd.DataFrame:
+        return self.test_df[FEATURE_COLUMNS]
+
+    @property
+    def y_test(self) -> pd.Series:
+        return self.test_df[TARGET_COLUMN]
+
+    @property
+    def demo_test(self) -> pd.DataFrame | None:
+        cols = [c for c in DEMOGRAPHIC_COLUMNS if c in self.test_df.columns]
+        return self.test_df[cols] if cols else None
+
+
+class XaiService:
+    """Cached, read-only access to a set of XAI-ED artifacts."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings if settings is not None else Settings()
+        self.paths = Paths(data_dir=self.settings.data_dir, outputs_dir=self.settings.outputs_dir)
+        self._models: dict[str, TrainedModel] | None = None
+        self._load_errors: dict[str, str] = {}
+        self._data: SplitData | None = None
+        self._data_loaded = False
+        self._shap_stores: dict[str, pd.DataFrame | None] = {}
+        self._lime_stores: dict[str, pd.DataFrame | None] = {}
+        self._shap_explainers: dict[str, ShapExplainer] = {}
+        self._lime_explainer: Any = None
+
+    # ── Models ────────────────────────────────────────────────────────────────
+
+    def model_path(self, name: str) -> Path:
+        return self.paths.models_dir / f"{name}.joblib"
+
+    def models(self) -> dict[str, TrainedModel]:
+        """Every trained model whose file passes verification, by name."""
+        if self._models is None:
+            import joblib
+
+            models: dict[str, TrainedModel] = {}
+            for name in ALL_MODELS:
+                path = self.model_path(name)
+                if not path.exists():
+                    continue
+                try:
+                    verify_model_file(path)
+                    obj = joblib.load(path)
+                except Exception as exc:  # a broken or tampered file must not take the app down
+                    logger.error("model_load_failed", extra={"model": name, "error": str(exc)})
+                    self._load_errors[name] = str(exc)
+                    continue
+                # Older saves stored the bare pipeline instead of the TrainedModel wrapper
+                models[name] = obj if isinstance(obj, TrainedModel) else TrainedModel(name, obj)
+            self._models = models
+            logger.info("models_loaded", extra={"models": sorted(models)})
+        return self._models
+
+    @property
+    def model_names(self) -> list[str]:
+        return list(self.models())
+
+    @property
+    def load_errors(self) -> dict[str, str]:
+        self.models()
+        return dict(self._load_errors)
+
+    def model(self, name: str) -> TrainedModel:
+        models = self.models()
+        if name not in models:
+            reason = self._load_errors.get(name)
+            detail = (
+                f"Model '{name}' could not be loaded: {reason}"
+                if reason
+                else f"Model '{name}' not found. Available: {sorted(models)}. "
+                "Train it first with `make train` (or `xai-ed run`)."
+            )
+            raise ModelNotFoundError(detail)
+        return models[name]
+
+    def manifest(self, name: str) -> dict[str, Any] | None:
+        return read_manifest(self.model_path(name))
+
+    # ── Data ──────────────────────────────────────────────────────────────────
+
+    def data(self) -> SplitData | None:
+        """The stored split, or None when the dataset has not been generated."""
+        if not self._data_loaded:
+            self._data_loaded = True
+            if self.paths.dataset_path.exists():
+                train_df, test_df = load_split_frames(
+                    self.paths.dataset_path, self.paths.splits_path
+                )
+                self._data = SplitData(train_df=train_df, test_df=test_df)
+        return self._data
+
+    def require_data(self) -> SplitData:
+        data = self.data()
+        if data is None:
+            raise DataNotLoadedError(
+                f"No dataset at {self.paths.dataset_path}. Run `make data` (or `xai-ed data`)."
+            )
+        return data
+
+    def metrics(self) -> dict[str, Any]:
+        """``metrics/metrics.json`` written by the evaluate stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "metrics.json")
+
+    def fairness_report(self) -> dict[str, Any]:
+        """``metrics/fairness.json`` written by the fairness stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "fairness.json")
+
+    @staticmethod
+    def _read_json(path: Path) -> dict[str, Any]:
+        if not path.exists():
+            return {}
+        data: dict[str, Any] = json.loads(path.read_text())
+        return data
+
+    # ── Explanations ──────────────────────────────────────────────────────────
+
+    def shap_store(self, name: str) -> pd.DataFrame | None:
+        if name not in self._shap_stores:
+            self._shap_stores[name] = load_shap_store(
+                shap_store_path(self.paths.explanations_dir, name)
+            )
+        return self._shap_stores[name]
+
+    def lime_store(self, name: str) -> pd.DataFrame | None:
+        if name not in self._lime_stores:
+            self._lime_stores[name] = load_lime_store(
+                lime_store_path(self.paths.explanations_dir, name)
+            )
+        return self._lime_stores[name]
+
+    def shap_explainer(self, name: str) -> ShapExplainer:
+        """Exact SHAP explainer for a model (raises ValueError if SHAP cannot explain it)."""
+        if name not in self._shap_explainers:
+            model = self.model(name).pipeline
+            background = None
+            # Calibrated models carry their own training background; legacy pipelines don't.
+            data = self.data()
+            if not hasattr(model, "background_") and data is not None:
+                n = min(LEGACY_BACKGROUND_SIZE, len(data.X_train))
+                background = data.X_train.sample(n=n, random_state=self.settings.random_state)
+            self._shap_explainers[name] = ShapExplainer(model, background=background)
+        return self._shap_explainers[name]
+
+    def lime_explainer(self) -> Any:
+        """LIME explainer whose sampling statistics come from the training split."""
+        if self._lime_explainer is None:
+            X_train = self.require_data().X_train
+            self._lime_explainer = make_lime_explainer(
+                X_train.to_numpy(dtype=float),
+                FEATURE_COLUMNS,
+                random_state=self.settings.random_state,
+            )
+        return self._lime_explainer
+
+    def student_shap(
+        self, name: str, student_id: str, x_row: pd.DataFrame
+    ) -> tuple[np.ndarray, float, str]:
+        """
+        Full SHAP vector for one student: the stored row for ``student_id`` when it was
+        produced by this model, else computed live. Returns (values, base_value, source).
+        """
+        values, base_value, source = lookup_student_shap(
+            self.shap_store(name), self.shap_explainer(name), student_id, x_row, FEATURE_COLUMNS
+        )
+        return np.asarray(values, dtype=float), float(base_value), str(source)
+
+    def student_lime(self, name: str, student_id: str, p_mastery: float) -> np.ndarray | None:
+        """Stored LIME weights for one student, or None if absent or from another model."""
+        store = self.lime_store(name)
+        if store is None or student_id not in store.index:
+            return None
+        if "p_mastery" in store.columns:
+            stored_p = store.loc[student_id, ["p_mastery"]].to_numpy(dtype=float)[0]
+            if abs(stored_p - p_mastery) > 1e-6:
+                return None  # computed with a different model
+        return np.asarray(store.loc[student_id, FEATURE_COLUMNS].to_numpy(dtype=float))
+
+    # ── Decisions ─────────────────────────────────────────────────────────────
+
+    def prediction(self, name: str, X: pd.DataFrame) -> dict[str, Any]:
+        """Calibrated probability, threshold and decision for the first row of ``X``."""
+        model = self.model(name).pipeline
+        prob = float(model.predict_proba(X)[:, 1][0])
+        threshold = decision_threshold(model)
+        flagged = prob < threshold
+        return {
+            "prediction": "at-risk" if flagged else "on-track",
+            "flagged_at_risk": flagged,
+            "mastery_probability": round(prob, 4),
+            "at_risk_probability": round(1.0 - prob, 4),
+            "decision_threshold": round(threshold, 4),
+            "risk_tier": risk_tier(prob, threshold),
+        }

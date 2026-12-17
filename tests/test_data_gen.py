@@ -1,10 +1,9 @@
 """
 test_data_gen.py — Tests for synthetic dataset generation with equity gaps.
 """
-import numpy as np
-import pytest
-from src.config import FEATURE_COLUMNS, TARGET_COLUMN
-from src.data_gen import generate_student_dataset
+
+from xai_ed.config import FEATURE_COLUMNS, TARGET_COLUMN
+from xai_ed.data_gen import generate_student_dataset
 
 
 def test_output_shape():
@@ -50,7 +49,7 @@ def test_mastery_rate_reasonable():
 def test_ses_equity_gap():
     """Low-SES students should have a lower mastery rate than high-SES students."""
     df = generate_student_dataset(n=1500, seed=42)
-    low_ses_rate  = df[df["ses_index"] < 0.33][TARGET_COLUMN].mean()
+    low_ses_rate = df[df["ses_index"] < 0.33][TARGET_COLUMN].mean()
     high_ses_rate = df[df["ses_index"] > 0.67][TARGET_COLUMN].mean()
     assert low_ses_rate < high_ses_rate, (
         f"Expected SES equity gap: low={low_ses_rate:.3f} should be < high={high_ses_rate:.3f}"
@@ -61,7 +60,7 @@ def test_first_gen_equity_gap():
     """First-generation students should have a lower mastery rate on average."""
     df = generate_student_dataset(n=1500, seed=42)
     first_gen_rate = df[df["first_gen"] == 1][TARGET_COLUMN].mean()
-    cont_rate      = df[df["first_gen"] == 0][TARGET_COLUMN].mean()
+    cont_rate = df[df["first_gen"] == 0][TARGET_COLUMN].mean()
     assert first_gen_rate < cont_rate, (
         f"Expected first-gen gap: {first_gen_rate:.3f} should be < {cont_rate:.3f}"
     )
@@ -70,7 +69,7 @@ def test_first_gen_equity_gap():
 def test_ses_affects_study_time():
     """Low-SES students should have lower average study time."""
     df = generate_student_dataset(n=1500, seed=42)
-    low_ses_study  = df[df["ses_index"] < 0.33]["study_time_min"].mean()
+    low_ses_study = df[df["ses_index"] < 0.33]["study_time_min"].mean()
     high_ses_study = df[df["ses_index"] > 0.67]["study_time_min"].mean()
     assert low_ses_study < high_ses_study
 

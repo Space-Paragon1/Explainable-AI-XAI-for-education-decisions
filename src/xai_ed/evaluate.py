@@ -6,15 +6,16 @@ find students who need support, so the metrics that matter most are reported for
 the **at-risk** class explicitly (``at_risk_*``): of the students who truly needed
 help, how many were flagged (recall), and how many flags were right (precision).
 
-Hard predictions use the model's own decision threshold (see ``src/decision.py``),
+Hard predictions use the model's own decision threshold (see ``xai_ed/decision.py``),
 not a fixed 0.5.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Dict, List
+from typing import Any
 
 import numpy as np
 from sklearn.calibration import calibration_curve
@@ -56,25 +57,25 @@ def _metrics_from_predictions(y_true, proba, pred, threshold: float) -> dict:
     at_risk_pred = 1 - pred
     return {
         # Mastery (on-track) class, kept for continuity with earlier reports
-        "accuracy":          float(accuracy_score(y_true, pred)),
-        "precision":         float(precision_score(y_true, pred, zero_division=0)),
-        "recall":            float(recall_score(y_true, pred, zero_division=0)),
-        "f1":                float(f1_score(y_true, pred, zero_division=0)),
-        "roc_auc":           float(roc_auc_score(y_true, proba)),
-        "brier_score":       float(brier_score_loss(y_true, proba)),
-        "mcc":               float(matthews_corrcoef(y_true, pred)),
+        "accuracy": float(accuracy_score(y_true, pred)),
+        "precision": float(precision_score(y_true, pred, zero_division=0)),
+        "recall": float(recall_score(y_true, pred, zero_division=0)),
+        "f1": float(f1_score(y_true, pred, zero_division=0)),
+        "roc_auc": float(roc_auc_score(y_true, proba)),
+        "brier_score": float(brier_score_loss(y_true, proba)),
+        "mcc": float(matthews_corrcoef(y_true, pred)),
         "mastery_rate_test": float(np.mean(y_true)),
         # At-risk class: the students the system exists to find
-        "at_risk_recall":    float(recall_score(at_risk_true, at_risk_pred, zero_division=0)),
+        "at_risk_recall": float(recall_score(at_risk_true, at_risk_pred, zero_division=0)),
         "at_risk_precision": float(precision_score(at_risk_true, at_risk_pred, zero_division=0)),
-        "at_risk_f1":        float(f1_score(at_risk_true, at_risk_pred, zero_division=0)),
-        "at_risk_pr_auc":    float(average_precision_score(at_risk_true, 1.0 - proba)),
+        "at_risk_f1": float(f1_score(at_risk_true, at_risk_pred, zero_division=0)),
+        "at_risk_pr_auc": float(average_precision_score(at_risk_true, 1.0 - proba)),
         "at_risk_rate_test": float(np.mean(at_risk_true)),
-        "flag_rate":         float(np.mean(at_risk_pred)),
+        "flag_rate": float(np.mean(at_risk_pred)),
         # Calibration and the decision rule
-        "ece":               expected_calibration_error(y_true, proba),
+        "ece": expected_calibration_error(y_true, proba),
         "mean_predicted_mastery": float(np.mean(proba)),
-        "threshold":         float(threshold),
+        "threshold": float(threshold),
     }
 
 
@@ -86,8 +87,15 @@ def evaluate_binary(model, X_test, y_test) -> dict:
 
 
 CV_METRICS = [
-    "accuracy", "f1", "roc_auc", "mcc", "brier_score",
-    "at_risk_recall", "at_risk_precision", "at_risk_pr_auc", "ece",
+    "accuracy",
+    "f1",
+    "roc_auc",
+    "mcc",
+    "brier_score",
+    "at_risk_recall",
+    "at_risk_precision",
+    "at_risk_pr_auc",
+    "ece",
 ]
 
 
@@ -96,6 +104,7 @@ def cross_validate_model(
     X,
     y,
     n_splits: int = 5,
+    seed: int = 42,
 ) -> dict:
     """
     Stratified k-fold cross-validation returning mean ± std for key metrics.
@@ -106,8 +115,8 @@ def cross_validate_model(
 
     Returns a dict mapping metric name -> {mean, std, folds}.
     """
-    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
-    fold_metrics: Dict[str, List[float]] = {m: [] for m in CV_METRICS}
+    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    fold_metrics: dict[str, list[float]] = {m: [] for m in CV_METRICS}
 
     X_df = X if hasattr(X, "iloc") else None
     X_arr = np.asarray(X)
@@ -131,8 +140,8 @@ def cross_validate_model(
 
     return {
         metric: {
-            "mean":  float(np.mean(vals)),
-            "std":   float(np.std(vals)),
+            "mean": float(np.mean(vals)),
+            "std": float(np.std(vals)),
             "folds": vals,
         }
         for metric, vals in fold_metrics.items()
@@ -160,7 +169,7 @@ def compare_models_mcnemar(
 
     pred_a = predict_on_track(model_a, X_test)
     pred_b = predict_on_track(model_b, X_test)
-    y_arr  = np.array(y_test)
+    y_arr = np.array(y_test)
 
     # n01: A wrong, B correct  |  n10: A correct, B wrong
     n01 = int(np.sum((pred_a != y_arr) & (pred_b == y_arr)))
@@ -175,10 +184,10 @@ def compare_models_mcnemar(
     p_value = float(1 - chi2.cdf(stat, df=1))
 
     return {
-        "n01":        n01,
-        "n10":        n10,
-        "statistic":  round(float(stat), 4),
-        "p_value":    round(p_value, 4),
+        "n01": n01,
+        "n10": n10,
+        "statistic": round(float(stat), 4),
+        "p_value": round(p_value, 4),
         "significant": p_value < 0.05,
     }
 
@@ -196,12 +205,33 @@ def get_calibration_data(model, X_test, y_test, n_bins: int = 10) -> dict:
     )
     return {
         "fraction_of_positives": fraction_of_positives.tolist(),
-        "mean_predicted_value":  mean_predicted_value.tolist(),
+        "mean_predicted_value": mean_predicted_value.tolist(),
     }
+
+
+def round_floats(obj: Any, sig: int = 10) -> Any:
+    """
+    Round every float in a nested structure to ``sig`` significant digits.
+
+    Multithreaded numeric code (BLAS, OpenMP) can change the last bit of a result
+    between runs. Rounding far below any reported precision keeps that noise out of
+    the saved files. It cannot fix a real ordering difference, which is why Random
+    Forests predict in tree order (``train_model.predict_in_tree_order``).
+    """
+    if isinstance(obj, float):
+        return float(f"{obj:.{sig}g}") if np.isfinite(obj) else obj
+    if isinstance(obj, dict):
+        return {k: round_floats(v, sig) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [round_floats(v, sig) for v in obj]
+    if isinstance(obj, np.floating):
+        return round_floats(float(obj), sig)
+    return obj
 
 
 def save_metrics(metrics: dict, out_path: str | Path) -> None:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as f:
-        json.dump(metrics, f, indent=2)
+        json.dump(round_floats(metrics), f, indent=2)
+        f.write("\n")

@@ -1,0 +1,42 @@
+# Install once with `make install` (or `uv run pre-commit install`).
+# Run on everything with `uv run pre-commit run --all-files`.
+default_install_hook_types: [pre-commit]
+exclude: ^(docs/notebooks/|\.github/modernize/)
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^tests/golden/
+      - id: end-of-file-fixer
+        exclude: ^tests/golden/
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1500]
+        exclude: ^uv\.lock$
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  # Source notebooks are committed without outputs; rendered copies live in docs/notebooks/.
+  - repo: https://github.com/kynan/nbstripout
+    rev: 0.8.1
+    hooks:
+      - id: nbstripout
+        files: ^notebooks/
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy
+        entry: uv run --no-sync mypy
+        language: system
+        types: [python]
+        pass_filenames: false

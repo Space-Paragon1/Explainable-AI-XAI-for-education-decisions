@@ -7,7 +7,7 @@ Every trained model is a ``CalibratedModel``:
    re-weighting, so its scores are not pushed away from the real base rate.
 2. Platt scaling fitted on out-of-fold scores of that base model. The calibrated
    log-odds of mastery are an affine function of the base score, which keeps SHAP
-   values exact after calibration (see ``src/explain.py``).
+   values exact after calibration (see ``xai_ed/explain.py``).
 3. A decision threshold chosen on the same out-of-fold predictions so that a target
    share of truly at-risk students is flagged. Class imbalance is handled here,
    through the threshold, instead of through ``class_weight``.
@@ -20,6 +20,7 @@ calibrated probability of mastery; a student is flagged at risk when it is below
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import joblib
 import numpy as np
@@ -34,7 +35,10 @@ from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .config import DEFAULT_TARGET_AT_RISK_RECALL, ModelName
+from .config import ALL_MODELS, DEFAULT_TARGET_AT_RISK_RECALL, ModelName
+
+if TYPE_CHECKING:
+    from .settings import Settings
 
 # Output space of each classifier's raw score, which is also the space that
 # shap.TreeExplainer / shap.LinearExplainer explain exactly.
@@ -49,10 +53,30 @@ SCORE_SPACE = {
 @dataclass
 class TrainedModel:
     name: ModelName
-    pipeline: "CalibratedModel | Pipeline"
+    pipeline: CalibratedModel | Pipeline
 
 
-def build_model(model_name: ModelName, y_train=None) -> Pipeline:
+def _import_booster(module: str, cls: str) -> Any:
+    """Import XGBoost / LightGBM with a clear message when their OpenMP runtime is missing."""
+    import importlib
+
+    try:
+        return getattr(importlib.import_module(module), cls)
+    except Exception as exc:  # XGBoostError / OSError when libomp cannot be loaded
+        hint = " On macOS run `brew install libomp`." if "libomp" in str(exc) else ""
+        first = next((ln.strip() for ln in str(exc).splitlines() if ln.strip()), type(exc).__name__)
+        raise RuntimeError(
+            f"Cannot load {module} ({first[:160]}).{hint} "
+            f'Or train without it, e.g. XAI_ED_MODELS=\'["logreg","rf"]\'.'
+        ) from exc
+
+
+def build_model(
+    model_name: ModelName,
+    y_train=None,
+    params: dict[str, Any] | None = None,
+    random_state: int = 42,
+) -> Pipeline:
     """
     Build the (uncalibrated) base Pipeline for a model name.
 
@@ -60,73 +84,51 @@ def build_model(model_name: ModelName, y_train=None) -> Pipeline:
     because they are invariant to feature scaling. No model uses class weights:
     imbalance is handled by the decision threshold of ``CalibratedModel``.
 
-    ``y_train`` is accepted for backward compatibility and ignored.
+    ``params`` are the classifier's hyperparameters; by default they come from
+    ``Settings().hyperparameters`` (see ``xai_ed/settings.py``). ``y_train`` is
+    accepted for backward compatibility and ignored.
     """
+    if model_name not in ALL_MODELS:
+        raise ValueError(
+            f"Unknown model_name: {model_name!r}. Choose from: {', '.join(ALL_MODELS)}"
+        )
+    if params is None:
+        from .settings import Hyperparameters
+
+        params = Hyperparameters().for_model(model_name)
+    params = dict(params)
+
     if model_name == "logreg":
         preprocessor = ColumnTransformer(
             transformers=[("num", StandardScaler(), slice(0, None))],
             remainder="drop",
         )
-        clf = LogisticRegression(max_iter=2000, solver="lbfgs", random_state=42)
-
-    elif model_name == "rf":
-        preprocessor = ColumnTransformer(
-            transformers=[("passthrough", "passthrough", slice(0, None))],
-            remainder="drop",
-        )
-        clf = RandomForestClassifier(
-            n_estimators=300,
-            max_depth=None,
-            min_samples_split=4,
-            min_samples_leaf=2,
-            random_state=42,
-            n_jobs=-1,
+        return Pipeline(
+            steps=[
+                ("preprocess", preprocessor),
+                ("clf", LogisticRegression(random_state=random_state, **params)),
+            ]
         )
 
+    preprocessor = ColumnTransformer(
+        transformers=[("passthrough", "passthrough", slice(0, None))],
+        remainder="drop",
+    )
+    clf: Any
+    if model_name == "rf":
+        clf = RandomForestClassifier(random_state=random_state, **params)
     elif model_name == "xgb":
-        from xgboost import XGBClassifier
-
-        preprocessor = ColumnTransformer(
-            transformers=[("passthrough", "passthrough", slice(0, None))],
-            remainder="drop",
-        )
-        clf = XGBClassifier(
-            n_estimators=300,
-            max_depth=6,
-            learning_rate=0.05,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            eval_metric="logloss",
-            random_state=42,
-            n_jobs=-1,
-            verbosity=0,
-        )
-
-    elif model_name == "lgbm":
-        from lightgbm import LGBMClassifier
-
-        preprocessor = ColumnTransformer(
-            transformers=[("passthrough", "passthrough", slice(0, None))],
-            remainder="drop",
-        )
-        clf = LGBMClassifier(
-            n_estimators=300,
-            max_depth=6,
-            learning_rate=0.05,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            random_state=42,
-            n_jobs=-1,
-            verbose=-1,
-        )
-
-    else:
-        raise ValueError(f"Unknown model_name: {model_name!r}. Choose from: logreg, rf, xgb, lgbm")
+        XGBClassifier = _import_booster("xgboost", "XGBClassifier")
+        clf = XGBClassifier(eval_metric="logloss", verbosity=0, random_state=random_state, **params)
+    else:  # lgbm
+        LGBMClassifier = _import_booster("lightgbm", "LGBMClassifier")
+        clf = LGBMClassifier(verbose=-1, random_state=random_state, **params)
 
     return Pipeline(steps=[("preprocess", preprocessor), ("clf", clf)])
 
 
 # ── Scores ────────────────────────────────────────────────────────────────────
+
 
 def score_space(pipeline: Pipeline) -> str:
     name = pipeline.named_steps["clf"].__class__.__name__
@@ -148,6 +150,23 @@ def base_score(pipeline: Pipeline, X) -> np.ndarray:
             return np.asarray(clf.predict(Xt, output_margin=True), dtype=float)
         return np.asarray(clf.predict(Xt, raw_score=True), dtype=float)
     return np.asarray(pipeline.predict_proba(X)[:, 1], dtype=float)
+
+
+def predict_in_tree_order(pipeline: Pipeline) -> Pipeline:
+    """
+    Make a fitted Random Forest add up its trees in a fixed order, and return it.
+
+    With ``n_jobs != 1`` the forest's ``predict_proba`` sums tree outputs in the order
+    threads finish. Float addition is not associative, so students with near-equal
+    scores could swap ranks from run to run, moving ROC-AUC in the fifth digit.
+    Fitting stays parallel (each tree has its own seed); predicting 300 trees on one
+    thread takes milliseconds. Set once after fitting rather than toggled per call,
+    because the API predicts from several threads at once.
+    """
+    clf = pipeline.named_steps["clf"]
+    if isinstance(clf, RandomForestClassifier):
+        clf.set_params(n_jobs=1)
+    return pipeline
 
 
 def choose_threshold(y_true, p_mastery, target_at_risk_recall: float) -> float:
@@ -189,6 +208,7 @@ def fit_platt(scores, y) -> tuple[float, float]:
 
 # ── Calibrated model ──────────────────────────────────────────────────────────
 
+
 class CalibratedModel(ClassifierMixin, BaseEstimator):
     """
     Base pipeline + Platt scaling on out-of-fold scores + an at-risk decision threshold.
@@ -224,7 +244,7 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
         skf = StratifiedKFold(n_splits=self.cv, shuffle=True, random_state=self.random_state)
         oof_score = np.empty(len(X), dtype=float)
         for tr, va in skf.split(X, y):
-            fold_model = clone(self.base).fit(X.iloc[tr], y.iloc[tr])
+            fold_model = predict_in_tree_order(clone(self.base).fit(X.iloc[tr], y.iloc[tr]))
             oof_score[va] = base_score(fold_model, X.iloc[va])
 
         self.platt_a_, self.platt_b_ = fit_platt(oof_score, y.to_numpy())
@@ -243,7 +263,7 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
             "mastery_rate": float(y.mean()),
         }
 
-        self.base_ = clone(self.base).fit(X, y)
+        self.base_ = predict_in_tree_order(clone(self.base).fit(X, y))
         self.score_space_ = score_space(self.base_)
         self.background_ = X.sample(
             n=min(self.background_size, len(X)), random_state=self.random_state
@@ -273,9 +293,22 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
 def build_calibrated_model(
     model_name: ModelName,
     target_at_risk_recall: float = DEFAULT_TARGET_AT_RISK_RECALL,
+    settings: Settings | None = None,
 ) -> CalibratedModel:
+    """A ``CalibratedModel`` configured from ``settings`` (the environment by default)."""
+    from .settings import Settings
+
+    cfg = settings if settings is not None else Settings()
     return CalibratedModel(
-        base=build_model(model_name), target_at_risk_recall=target_at_risk_recall
+        base=build_model(
+            model_name,
+            params=cfg.hyperparameters.for_model(model_name),
+            random_state=cfg.random_state,
+        ),
+        cv=cfg.calibration_folds,
+        target_at_risk_recall=target_at_risk_recall,
+        background_size=cfg.background_size,
+        random_state=cfg.random_state,
     )
 
 
@@ -284,8 +317,9 @@ def train(
     X_train,
     y_train,
     target_at_risk_recall: float = DEFAULT_TARGET_AT_RISK_RECALL,
+    settings: Settings | None = None,
 ) -> TrainedModel:
-    model = build_calibrated_model(model_name, target_at_risk_recall)
+    model = build_calibrated_model(model_name, target_at_risk_recall, settings=settings)
     model.fit(X_train, y_train)
     return TrainedModel(name=model_name, pipeline=model)
 

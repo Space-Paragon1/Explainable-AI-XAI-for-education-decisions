@@ -1,0 +1,16 @@
+=== INSTRUCTOR REPORT (Model: RF) ===
+Risk tier    : On track
+P(mastery)   : 0.940 (calibrated; flagged below 0.800)
+SHAP units   : calibrated log-odds of mastery (+ = toward on track)
+
+Top 5 influential features (SHAP):
+  1. average quiz score          value=88.00 /100      SHAP=+0.6100  (raises the estimate)
+  2. study time                  value=420.00 min/wk    SHAP=+0.4200  (raises the estimate)
+  3. practice completion         value=0.90           SHAP=+0.3500  (raises the estimate)
+  4. attendance                  value=0.95           SHAP=+0.3000  (raises the estimate)
+  5. prerequisite mastery        value=0.41           SHAP=+0.2200  (raises the estimate)
+
+Structural factors (circumstances, not student choices):
+  - None of them lowers this estimate.
+
+Recommended action: No action needed; acknowledge the student's progress.

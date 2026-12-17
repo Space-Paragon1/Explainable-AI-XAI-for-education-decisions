@@ -1,0 +1,143 @@
+"""
+settings.py — One typed configuration for XAI-ED.
+
+Every value can be overridden with an environment variable prefixed ``XAI_ED_``
+(nested fields use ``__``), or in a ``.env`` file in the working directory:
+
+    XAI_ED_OUTPUTS_DIR=/tmp/run1
+    XAI_ED_TARGET_AT_RISK_RECALL=0.85
+    XAI_ED_MODELS='["logreg","rf"]'
+    XAI_ED_FAIRNESS__DISPARATE_IMPACT_MIN=0.75
+    XAI_ED_HYPERPARAMETERS__RF__N_ESTIMATORS=500
+
+``Settings()`` reads the environment each time it is built, so tests and
+alternative runs can change it per process.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from .config import (
+    ALL_MODELS,
+    DEFAULT_TARGET_AT_RISK_RECALL,
+    PROJECT_ROOT,
+    SPLIT_SEED,
+    TEST_SIZE,
+    ModelName,
+)
+
+
+class FairnessTolerances(BaseModel):
+    """Thresholds behind the pass/fail flags of the fairness report."""
+
+    disparate_impact_min: float = Field(0.80, ge=0, le=1, description="80% rule")
+    equal_opportunity_max_gap: float = Field(0.10, ge=0, le=1)
+    demographic_parity_max_gap: float = Field(0.10, ge=0, le=1)
+
+
+class LogRegParams(BaseModel):
+    max_iter: int = 2000
+    solver: str = "lbfgs"
+
+
+class RandomForestParams(BaseModel):
+    n_estimators: int = 300
+    max_depth: int | None = None
+    min_samples_split: int = 4
+    min_samples_leaf: int = 2
+    n_jobs: int = -1
+
+
+class BoostingParams(BaseModel):
+    n_estimators: int = 300
+    max_depth: int = 6
+    learning_rate: float = 0.05
+    subsample: float = 0.8
+    colsample_bytree: float = 0.8
+    n_jobs: int = -1
+
+
+class Hyperparameters(BaseModel):
+    logreg: LogRegParams = LogRegParams()
+    rf: RandomForestParams = RandomForestParams()
+    xgb: BoostingParams = BoostingParams()
+    lgbm: BoostingParams = BoostingParams()
+
+    def for_model(self, name: str) -> dict[str, Any]:
+        params: BaseModel = getattr(self, name)
+        return params.model_dump()
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="XAI_ED_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        extra="ignore",
+    )
+
+    # Paths
+    data_dir: Path = PROJECT_ROOT / "data"
+    outputs_dir: Path = PROJECT_ROOT / "outputs"
+
+    # Data and split
+    n_students: int = Field(3000, ge=50)
+    data_seed: int = 42
+    split_seed: int = SPLIT_SEED
+    test_size: float = Field(TEST_SIZE, gt=0, lt=1)
+
+    # Models and the decision rule
+    models: list[ModelName] = Field(default_factory=lambda: list(ALL_MODELS))
+    random_state: int = 42
+    calibration_folds: int = Field(5, ge=2)
+    target_at_risk_recall: float = Field(DEFAULT_TARGET_AT_RISK_RECALL, gt=0, le=1)
+    background_size: int = Field(200, ge=10)
+    hyperparameters: Hyperparameters = Hyperparameters()
+
+    # Evaluation and explanations
+    cv_folds: int = Field(5, ge=2)
+    run_cv: bool = True
+    run_lime: bool = True
+    lime_n: int = Field(100, ge=0)
+    lime_num_samples: int = Field(1000, ge=50)
+    fairness: FairnessTolerances = FairnessTolerances()
+
+    # Logging
+    log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
+
+    @field_validator("data_dir", "outputs_dir")
+    @classmethod
+    def _absolute(cls, value: Path) -> Path:
+        return value.expanduser().resolve()
+
+    # Derived paths
+    @property
+    def dataset_path(self) -> Path:
+        return self.data_dir / "student_data.csv"
+
+    @property
+    def models_dir(self) -> Path:
+        return self.outputs_dir / "models"
+
+    @property
+    def metrics_dir(self) -> Path:
+        return self.outputs_dir / "metrics"
+
+    @property
+    def explanations_dir(self) -> Path:
+        return self.outputs_dir / "explanations"
+
+    @property
+    def splits_path(self) -> Path:
+        return self.outputs_dir / "splits.json"
+
+
+def get_settings(**overrides: Any) -> Settings:
+    """Settings from the environment, with keyword overrides on top."""
+    return Settings(**overrides)

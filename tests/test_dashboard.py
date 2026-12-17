@@ -1,9 +1,10 @@
 """
-test_dashboard.py — Headless smoke test of the Streamlit dashboard.
+test_dashboard.py — Headless smoke test of the multipage Streamlit dashboard.
 
-Renders every tab against a fresh pipeline run, for each model and a few students,
+Renders every page against a fresh pipeline run, for each model and a few students,
 and checks that the explanations shown come from the stored SHAP rows.
 """
+
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,11 @@ import pytest
 st = pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard.py"
+ROOT = Path(__file__).resolve().parents[1]
+DASHBOARD = ROOT / "dashboard.py"
+PAGES = sorted(p.name for p in (ROOT / "ui" / "pages").glob("*.py") if p.name != "__init__.py")
+# Pages that show a SHAP caption for the selected student
+SHAP_PAGES = ["student_overview.py", "shap_explanations.py", "instructor_report.py"]
 
 
 @pytest.fixture
@@ -34,6 +39,11 @@ def _shap_captions(at):
     return [c.value for c in at.caption if "SHAP" in c.value or "features," in c.value]
 
 
+def _open(at, page):
+    at.switch_page(f"ui/pages/{page}")
+    return at.run()
+
+
 def test_dashboard_renders_without_errors(dashboard):
     assert not _errors(dashboard)
     model_box, student_box = dashboard.sidebar.selectbox[0], dashboard.sidebar.selectbox[1]
@@ -42,16 +52,36 @@ def test_dashboard_renders_without_errors(dashboard):
     assert all(str(o).startswith("S") for o in student_box.options)
 
 
+def test_every_page_renders(dashboard):
+    assert len(PAGES) == 9
+    for page in PAGES:
+        at = _open(dashboard, page)
+        assert not _errors(at), (page, _errors(at))
+
+
 def test_every_model_and_student_renders_with_stored_shap(dashboard, pipeline_run):
     at = dashboard
     students = list(at.sidebar.selectbox[1].options)
-    for model in pipeline_run.models:
-        for sid in (students[0], students[len(students) // 2], students[-1]):
-            at.sidebar.selectbox[0].set_value(model)
-            at.sidebar.selectbox[1].set_value(sid)
-            at.run()
-            assert not _errors(at), (model, sid, _errors(at))
-            captions = _shap_captions(at)
-            assert captions, "no SHAP caption rendered"
-            assert all("live" not in c for c in captions), captions
-            assert any("stored" in c for c in captions), captions
+    for page in SHAP_PAGES:
+        at = _open(at, page)
+        for model in pipeline_run.models:
+            for sid in (students[0], students[len(students) // 2], students[-1]):
+                at.sidebar.selectbox[0].set_value(model)
+                at.sidebar.selectbox[1].set_value(sid)
+                at.run()
+                assert not _errors(at), (page, model, sid, _errors(at))
+                captions = _shap_captions(at)
+                assert captions, f"no SHAP caption rendered on {page}"
+                assert all("live" not in c for c in captions), captions
+                assert any("stored" in c for c in captions), captions
+
+
+def test_selection_is_shared_across_pages(dashboard, pipeline_run):
+    at = dashboard
+    students = list(at.sidebar.selectbox[1].options)
+    at.sidebar.selectbox[0].set_value(pipeline_run.models[-1])
+    at.sidebar.selectbox[1].set_value(students[5])
+    at.run()
+    at = _open(at, "instructor_report.py")
+    assert at.sidebar.selectbox[0].value == pipeline_run.models[-1]
+    assert at.sidebar.selectbox[1].value == students[5]

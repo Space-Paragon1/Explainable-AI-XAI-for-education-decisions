@@ -48,96 +48,135 @@ The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
 
-- **Python ≥ 3.10**
+- **Python 3.11 or newer**
+- **[uv](https://docs.astral.sh/uv/)** (recommended): installs the exact versions pinned in
+  `uv.lock`
 - **macOS only:** XGBoost and LightGBM need the OpenMP runtime:
 
   ```bash
   brew install libomp
   ```
 
+- **Docker** (optional): runs the pipeline, API and dashboard with no local Python setup
+
 ---
 
 ## Quick Start
 
-### 1. Install dependencies
+### 1. Install
 
 ```bash
-pip install -r requirements.txt
+make install
 ```
 
-### 2. Run the full pipeline (train + calibrate + evaluate + explain)
+This creates `.venv/` from `uv.lock` with the API, the dashboard and the dev tools, and
+installs the pre-commit hooks. Without uv, `pip install -e ".[all]"` installs the package
+with the newest compatible versions instead of the locked ones.
+
+### 2. Run the pipeline
 
 ```bash
-python scripts/run_all.py
+make all
 ```
 
-This will:
-- Generate `data/student_data.csv` if it doesn't exist
-- Split the students once (stratified, seed 42) and save the split to `outputs/splits.json`
-- Train, calibrate and choose a decision threshold for all 4 models (`outputs/models/`)
-- Evaluate on the test set, run 5-fold CV and pairwise McNemar tests
-- Store SHAP values for **every** test student, keyed by `student_id`
-  (`outputs/explanations/{model}_shap_values.parquet`), plus a summary plot
-- Store LIME weights for the first 100 test students (`{model}_lime_values.parquet`)
-- Save `outputs/metrics/metrics.json`
+| Stage | Make target | Writes |
+|-------|-------------|--------|
+| Data | `make data` | `data/student_data.csv`, left as is if it already matches the settings |
+| Train | `make train` | `outputs/splits.json`, `outputs/models/{model}.joblib` and `{model}.manifest.json` |
+| Explain | `make explain` | SHAP for every test student and LIME for 100, keyed by `student_id`, in `outputs/explanations/` |
+| Evaluate | `make evaluate` | `outputs/metrics/metrics.json`: test metrics, 5-fold CV, calibration, McNemar tests |
+| Fairness | `make fairness` | `outputs/metrics/fairness.json`: group metrics per model, with the tolerances used |
+| Report | `make report` | `outputs/report.md`: a readable summary of the run |
 
-**Options:**
-```bash
-python scripts/run_all.py --skip-lime          # Skip LIME (much faster)
-python scripts/run_all.py --skip-cv            # Skip cross-validation
-python scripts/run_all.py --models logreg,rf   # Train specific models only
-python scripts/run_all.py --regen-data         # Re-generate student_data.csv first
-python scripts/run_all.py --target-recall 0.85 # Flag more at-risk students
-python scripts/run_all.py --lime-n 300         # LIME for more test students
-```
+Make runs only what is out of date. A second `make all` does nothing; editing
+`src/xai_ed/fairness.py` reruns fairness and the report; changing a setting that affects
+training retrains; changing the log level does nothing. `make verify` then checks the run's
+artifacts, including the quality bars (ROC-AUC above 0.70, calibration error below 0.05).
 
-The dashboard, the API, the notebooks and the helper scripts all read the same
+The dashboard, the API, the notebooks and the scripts all read the same
 `outputs/splits.json`, so a student is the same student everywhere.
 
-### 3. Launch the dashboard
+### 3. The `xai-ed` command
+
+Make calls the `xai-ed` command line, which also runs on its own:
 
 ```bash
-streamlit run dashboard.py
+uv run xai-ed run                          # every stage, uncached
+uv run xai-ed train --models logreg,rf     # one stage, some models
+uv run xai-ed explain --skip-lime          # SHAP only (much faster)
+uv run xai-ed evaluate --skip-cv
+uv run xai-ed data --n 5000 --seed 7 --regen
+uv run xai-ed config                       # the effective settings, as JSON
 ```
 
-### 4. Launch the API
+Every command takes `--data-dir`, `--outputs-dir`, `--models`, `--log-level` and
+`--log-format json`. `python scripts/run_all.py` is the same as `xai-ed run`.
+
+### 4. Configuration
+
+Every setting lives in one place, `xai_ed.settings.Settings`: dataset size and seeds, the
+split, the models and their hyperparameters, the at-risk recall target, cross-validation,
+LIME sample sizes, fairness tolerances and logging. Highest priority first, a setting comes
+from:
+
+1. a command-line option (`--target-recall 0.85`);
+2. an environment variable `XAI_ED_<FIELD>`, with `__` for nested fields
+   (`XAI_ED_HYPERPARAMETERS__RF__N_ESTIMATORS=500`);
+3. a `.env` file (copy [`.env.example`](.env.example), which lists every setting);
+4. the default.
+
+`xai-ed config` prints the values in effect.
+
+### 5. Dashboard and API
 
 ```bash
-uvicorn app:app --reload
-```
-
-Interactive docs: http://127.0.0.1:8000/docs
-
-### 5. Run the tests
-
-```bash
-python -m pytest tests/ -v
-```
-
-To check the artifacts written by `run_all.py` (split, models, thresholds, stored SHAP
-equal to live SHAP, metrics):
-
-```bash
-python scripts/test_project.py
-```
-
-### 6. Explain one student from the command line
-
-```bash
-python scripts/explain_student.py --list
+make dashboard     # http://localhost:8501
 ```
 
 ```bash
-python scripts/explain_student.py --student-id S00042 --model xgb
+make api           # http://localhost:8000/docs
 ```
 
-### 7. Run the research notebooks
+### 6. Docker
 
-Open any notebook in `notebooks/` with Jupyter or VS Code and run the cells top to bottom
-after `run_all.py`. Figures are saved to `outputs/figures/`.
+```bash
+make docker-up
+```
 
-`XAI_ED_DATA_DIR` and `XAI_ED_OUTPUTS_DIR` point the dashboard, API, notebooks and scripts
-at a different data or outputs folder.
+This builds one image from `uv.lock`, runs the pipeline once into a named volume (later
+starts reuse it), then serves the API on :8000 and the dashboard on :8501. Settings come
+from `.env`. `make docker-down` stops it.
+
+### 7. Tests and checks
+
+```bash
+make test          # the test suite
+```
+
+```bash
+make check         # ruff, mypy, and the tests with an 85% coverage gate
+```
+
+### 8. Explain one student from the command line
+
+```bash
+uv run python scripts/explain_student.py --list
+```
+
+```bash
+uv run python scripts/explain_student.py --student-id S00042 --model xgb
+```
+
+### 9. The research notebooks
+
+The four notebooks, rendered with every table and figure, are in
+[`docs/notebooks/`](docs/notebooks/) and can be read on GitHub without running anything.
+To run them yourself, open `notebooks/` in Jupyter or VS Code after `make all`.
+`make notebooks` executes all four against a small fresh run (as CI does), and
+`make notebooks-render` refreshes `docs/notebooks/` from the full run.
+
+`XAI_ED_DATA_DIR` and `XAI_ED_OUTPUTS_DIR` point the pipeline, dashboard, API, notebooks and
+scripts at other folders.
 
 ---
 
@@ -146,7 +185,7 @@ at a different data or outputs folder.
 ### Student IDs and the split
 
 Every student has a stable `student_id` (`S00000`–`S02999`). The train/test split is made
-once by `run_all.py` and saved to `outputs/splits.json` with the dataset's SHA-256. Every
+once by the train stage and saved to `outputs/splits.json` with the dataset's SHA-256. Every
 stored artifact is keyed by `student_id`, never by row position. If the dataset changes
 after the split was written, loading it warns you to re-run the pipeline.
 
@@ -186,44 +225,76 @@ The dashboard and scripts look a student up by ID and use the stored SHAP row on
 `model_output` matches the live model's to within 1e-6; otherwise they recompute it. The
 API always computes SHAP live (it takes milliseconds).
 
+### Provenance and reproducibility
+
+Each trained model is saved with a manifest, `{model}.manifest.json`, recording the model
+file's SHA-256, the dataset's SHA-256, the git commit and whether the working tree had
+uncommitted changes, the settings used, library versions, the platform, the calibration
+and the test metrics. Before unpickling a model, the API and the dashboard check its
+SHA-256 against the manifest and refuse a file that does not match; the reason appears in
+`model_load_errors` at `GET /`, and `GET /models/{name}/manifest` returns the manifest.
+
+Metrics are rounded to 10 significant digits before they are written, so two runs on the
+same machine produce byte-identical files. The nightly CI job checks this by running the
+full pipeline twice from scratch and comparing the outputs. Across operating systems,
+Logistic Regression and LightGBM give identical results. Random Forest and XGBoost differ
+slightly between the macOS and Linux builds of the same library versions (ROC-AUC within
+0.003, calibration error within 0.01), so compare runs made on the same platform.
+
 ---
 
 ## Project Structure
 
 ```
 XAI-ED/
-├── src/
-│   ├── config.py           Paths (env-overridable), feature lists, constants
-│   ├── data_gen.py         Synthetic dataset generator (stable IDs, equity gaps)
-│   ├── data_loader.py      CSV loading, student IDs, the stored train/test split
-│   ├── train_model.py      4 base pipelines + CalibratedModel (Platt + threshold)
-│   ├── decision.py         One decision rule: threshold, P(mastery), flag
-│   ├── evaluate.py         At-risk metrics, ECE, CV, McNemar, calibration curves
-│   ├── explain.py          Exact SHAP (Tree/Linear), per-student Parquet store
-│   ├── lime_explain.py     LIME explanations and their Parquet store
-│   ├── counterfactual.py   Greedy hill-climbing over 6 controllable behaviours
-│   ├── translator.py       Student view + instructor view text, risk tiers
-│   ├── fairness.py         Group-level fairness metrics + SES auto-binning
-│   └── pipeline.py         The full training/evaluation/explanation pipeline
+├── src/xai_ed/              The installable package
+│   ├── settings.py          Every setting, from defaults, .env, environment or CLI
+│   ├── config.py            Paths, feature lists, model names
+│   ├── cli.py               `xai-ed`: one pipeline stage or all of them
+│   ├── pipeline.py          Stages: data → train → explain → evaluate → fairness → report
+│   ├── service.py           XaiService: verified models, data and explanations for the apps
+│   ├── manifest.py          Model manifests and SHA-256 verification
+│   ├── logs.py              Structured logging (text or JSON lines)
+│   ├── data_gen.py          Synthetic dataset generator (stable IDs, equity gaps)
+│   ├── data_loader.py       CSV loading, student IDs, the stored train/test split
+│   ├── train_model.py       4 base pipelines + CalibratedModel (Platt + threshold)
+│   ├── decision.py          One decision rule: threshold, P(mastery), flag
+│   ├── evaluate.py          At-risk metrics, ECE, CV, McNemar, calibration curves
+│   ├── explain.py           Exact SHAP (Tree/Linear), per-student Parquet store
+│   ├── lime_explain.py      LIME explanations and their Parquet store
+│   ├── counterfactual.py    Greedy hill-climbing over 6 controllable behaviours
+│   ├── translator.py        Student view + instructor view text, risk tiers
+│   └── fairness.py          Group-level fairness metrics + SES auto-binning
+├── app.py                   FastAPI REST API
+├── dashboard.py             Streamlit entry point: navigation and sidebar
+├── ui/                      Dashboard context, shared components and charts
+│   └── pages/               One module per page
 ├── scripts/
-│   ├── run_all.py          CLI for src/pipeline.py
-│   ├── test_project.py     End-to-end check of the written artifacts
-│   └── explain_student.py  Full report for one student, by ID
-├── notebooks/              01 data · 02 models · 03 XAI · 04 case studies
-├── tests/                  pytest suite (see below)
+│   ├── run_all.py           Same as `xai-ed run`
+│   ├── explain_student.py   Full report for one student, by ID
+│   └── render_notebooks.py  Execute the notebooks into docs/notebooks/
+├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
+├── docs/
+│   ├── notebooks/           The same notebooks, rendered with their outputs
+│   └── images/              Dashboard screenshots
+├── tests/                   pytest suite; golden texts in tests/golden/
 ├── data/
-│   └── student_data.csv    3,000 synthetic students with IDs and demographics
-├── outputs/                Generated by run_all.py (gitignored)
-│   ├── splits.json         Train/test student IDs, seed, dataset SHA-256
-│   ├── models/             {model}.joblib (calibrated model + threshold)
-│   ├── metrics/            metrics.json (test metrics, CV, calibration, McNemar)
-│   ├── explanations/       SHAP/LIME Parquet stores and summary PNGs
-│   └── figures/            Figures saved by the notebooks
-├── docs/images/            Dashboard screenshots
-├── dashboard.py            Streamlit dashboard (9 tabs)
-├── app.py                  FastAPI REST API
-├── ROADMAP.md              Phased plan
-└── requirements.txt
+│   └── student_data.csv     3,000 synthetic students with IDs and demographics
+├── outputs/                 Written by the pipeline (gitignored)
+│   ├── splits.json          Train/test student IDs, seed, dataset SHA-256
+│   ├── models/              {model}.joblib + {model}.manifest.json
+│   ├── metrics/             metrics.json (test, CV, calibration, McNemar), fairness.json
+│   ├── explanations/        SHAP/LIME Parquet stores, index.json, summary PNGs
+│   ├── figures/             Figures saved by the notebooks
+│   └── report.md            Summary of the run
+├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility)
+├── Makefile                 Cached pipeline and dev tasks (`make help`)
+├── pyproject.toml           Package, dependencies, ruff/mypy/pytest settings
+├── uv.lock                  Exact versions of every dependency
+├── Dockerfile               One image for the pipeline, API and dashboard
+├── docker-compose.yml       pipeline → api (:8000) + dashboard (:8501)
+├── .env.example             Every setting, documented
+└── ROADMAP.md               Phased plan
 ```
 
 ---
@@ -268,7 +339,8 @@ values scaled by the Platt slope), so they are comparable across models.
 ### Results
 
 Test set: 600 students, 23.5% at risk. Thresholds were chosen on training data only.
-From `python scripts/run_all.py` (seed 42):
+From `make all` (seed 42) on macOS; on Linux the Random Forest and XGBoost figures differ
+slightly (see [Provenance and reproducibility](#provenance-and-reproducibility)):
 
 | Model | Threshold | At-risk recall | At-risk precision | At-risk PR-AUC | Flag rate | ROC-AUC | ECE | Mean P(mastery) | CV at-risk recall | CV ROC-AUC |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -301,10 +373,21 @@ Computed per group, with "positive" meaning *predicted on track*:
 - **Demographic Parity Gap** — max − min positive prediction rate (≤ 0.10)
 - **Disparate Impact Ratio** — min / max positive prediction rate (80% rule: ≥ 0.80)
 
-### Dashboard (9 tabs)
+The tolerances are settings (`XAI_ED_FAIRNESS__DISPARATE_IMPACT_MIN` and so on), and
+`outputs/metrics/fairness.json` records the ones used next to each result. In the current
+run every model passes on gender and first-generation status and fails on SES: disparate
+impact is 0.51–0.58, because the structural gaps built into the data (less study time,
+attendance and device reliability for low-SES students) carry through to the predictions.
+Mitigation is Phase 4 of the [roadmap](ROADMAP.md).
 
-| Tab | Contents |
-|-----|----------|
+### Dashboard (9 pages)
+
+Each page is its own module in `ui/pages/` with its own URL. The model and student chosen
+in the sidebar stay selected as you move between pages, and every page reads models,
+data and stored explanations through the same verified service as the API.
+
+| Page | Contents |
+|------|----------|
 | Home | Project abstract, architecture, quick metrics |
 | Student Overview | Student picked by ID, "flagged for support" badge, calibrated probability, student-friendly explanation |
 | SHAP Explanations | Global SHAP and LIME, full 10-feature local SHAP, LIME for the selected student, agreement |
@@ -324,8 +407,9 @@ replaced.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/` | Health check, model list, endpoint index |
+| GET | `/` | Health check, model list, any model that failed to load and why, endpoint index |
 | GET | `/models/metrics` | All model metrics on the test set |
+| GET | `/models/{name}/manifest` | Provenance of a trained model: hashes, commit, settings, library versions |
 | POST | `/predict` | Calibrated P(mastery), threshold, flag and risk tier |
 | POST | `/explain/shap` | Exact SHAP explanation, computed live |
 | POST | `/explain/counterfactual` | Minimal edits to reach the threshold |
@@ -347,6 +431,10 @@ replaced.
 `/explain/shap` also returns `shap_values` (all 10 features), `base_value`, `output_space`,
 `top_features`, `top_contributions` and `student_explanation`. A legacy `student_index`
 field in the request is ignored.
+
+An unknown model name returns 404 with the list of available models. Endpoints that need
+the dataset (metrics, fairness, McNemar) return 503 with the command to run when the
+pipeline has not been run yet.
 
 ### Example: Predict
 
@@ -450,28 +538,52 @@ says structural support is likely needed.
 | `03_xai_deep_dive.ipynb` | SHAP global/local (with additivity check), SHAP–LIME agreement by `student_id`, counterfactual flip rates by tier, fairness on all 3 axes |
 | `04_case_studies.ipynb` | Four students chosen by rule (strong, near the threshold, elevated risk, high risk): profiles, SHAP, counterfactuals, student and instructor text, radar chart |
 
+Rendered copies with every output are in [`docs/notebooks/`](docs/notebooks/). The
+sources in `notebooks/` are committed without outputs (a pre-commit hook strips them), so
+diffs show code changes only.
+
 ---
 
 ## Test Suite
 
-184 tests across 10 modules (about 20 seconds). XGBoost and LightGBM cases are left out
-automatically when those libraries cannot load.
+244 tests across 14 modules, about 75 seconds with coverage (91%). CI fails below 85%.
+XGBoost and LightGBM cases are left out automatically when those libraries cannot load.
 
-| File | Coverage |
-|------|----------|
-| `test_data_gen.py` | Shape, ranges, target balance, SES gap, first-gen gap, reproducibility |
-| `test_data_loader.py` | Stable IDs, split round-trip, stratification, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
-| `test_calibration.py` | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE) |
-| `test_explain.py` | Exact SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
-| `test_translator.py` | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
-| `test_evaluate.py` | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, McNemar, calibration |
-| `test_fairness.py` | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
-| `test_counterfactual.py` | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
-| `test_api.py` | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; 404/422 handling |
-| `test_dashboard.py` | Headless render of every tab for each model and several students, with SHAP shown from the stored rows |
+| File | Tests | Coverage |
+|------|------:|----------|
+| `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
+| `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
+| `test_foundation.py` | 28 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, the CLI |
+| `test_api.py` | 24 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; 404/422 handling |
+| `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
+| `test_explain.py` | 18 | Exact SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
+| `test_counterfactual.py` | 15 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
+| `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
+| `test_artifacts.py` | 14 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, portable metrics files |
+| `test_fairness.py` | 11 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
+| `test_data_loader.py` | 11 | Stable IDs, split round-trip, stratification, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
+| `test_data_gen.py` | 10 | Shape, ranges, target balance, SES gap, first-gen gap, reproducibility |
+| `test_evaluate.py` | 10 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, McNemar, calibration |
+| `test_dashboard.py` | 4 | Headless render of every page for each model and several students, with SHAP shown from the stored rows |
 
-The API and dashboard tests run the full pipeline on a 600-student dataset in a temporary
-folder first.
+The API, dashboard and artifact tests first run the whole pipeline on a 600-student
+dataset in a temporary folder. `make verify` runs `test_artifacts.py` against your own run
+instead, with the quality bars switched on. After an intended wording change,
+`pytest tests/test_translator_golden.py --update-golden` rewrites the golden files; review
+the diff before committing.
+
+---
+
+## Continuous Integration
+
+| Workflow | When | What it does |
+|----------|------|--------------|
+| [`ci.yml`](.github/workflows/ci.yml) | Every push and pull request | Ruff and mypy; the tests with the 85% coverage gate on Ubuntu and macOS with Python 3.11 and 3.12; the four notebooks against a small run; a Docker build |
+| [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts |
+
+Both install from `uv.lock` and fail if it is out of date with `pyproject.toml`.
+`make install` also sets up the pre-commit hooks (ruff, formatting, notebook output
+stripping, mypy), so most problems are caught before a commit.
 
 ---
 
@@ -481,11 +593,14 @@ folder first.
 |-------|---------|
 | ML models | scikit-learn, XGBoost ≥ 2.0, LightGBM ≥ 4.0 |
 | XAI | SHAP ≥ 0.51, LIME ≥ 0.2 |
-| Dashboard | Streamlit ≥ 1.35, Plotly ≥ 5.22 |
-| API | FastAPI ≥ 0.111, Pydantic v2, uvicorn |
-| Data | pandas ≥ 2.2, numpy ≥ 2.1, pyarrow ≥ 15 (Parquet stores) |
-| Statistics | scipy ≥ 1.13 (Platt scaling, McNemar) |
-| Testing | pytest ≥ 9.0, httpx (API tests) |
+| Dashboard | Streamlit (multipage), Plotly |
+| API | FastAPI, Pydantic v2, uvicorn |
+| Configuration | pydantic-settings (defaults, `.env`, environment, CLI) |
+| Data | pandas ≥ 2.2, numpy ≥ 2.1, pyarrow (Parquet stores) |
+| Statistics | SciPy (Platt scaling, McNemar) |
+| Testing | pytest, Hypothesis, pytest-cov, nbmake, httpx |
+| Tooling | uv (locked installs), ruff, mypy, pre-commit, nbstripout, Make |
+| Delivery | Docker, Docker Compose, GitHub Actions |
 
 ---
 
