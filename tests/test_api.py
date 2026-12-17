@@ -81,6 +81,11 @@ def test_prediction_fields_are_consistent(client, features):
     assert body["prediction"] == ("at-risk" if p < t else "on-track")
     assert body["risk_tier"] == risk_tier(p, t)
     assert body["at_risk_probability"] == pytest.approx(1 - p, abs=1e-4)
+    c = body["conformal"]
+    assert c["level"] == pytest.approx(0.9)
+    assert c["refer_to_human"] == (len(c["prediction_set"]) != 1)
+    lo, hi = c["refer_band"]
+    assert c["refer_to_human"] == (lo <= p <= hi)
 
 
 def test_predictions_cover_both_outcomes(client):
@@ -140,6 +145,9 @@ def test_metrics_report_at_risk_fields(client, pipeline_run):
     assert body["glass_boxes"]["scorecard"]["kind"] == "PointsScorecard"
     assert body["glass_boxes"]["scorecard"]["points"]
     assert body["glass_vs_black"]["black_box"] == "rf"
+    assert set(body["conformal"]) == set(pipeline_run.models)
+    for c in body["conformal"].values():
+        assert 0.0 <= c["metrics"]["refer_rate"] <= 1.0
 
 
 def test_compare_runs_delong_and_matched_mcnemar(client, pipeline_run):

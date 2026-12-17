@@ -71,6 +71,12 @@ EBM, matches the best black box (ROC-AUC difference +0.006 [−0.013, 0.024]) an
 of all seven models to the true probabilities (mean error 0.035). A scorecard with 5 features
 and whole points costs about 0.04 ROC-AUC.
 
+**After the fourth Phase 2 milestone (17 Dec 2026):** every prediction carries a conformal
+prediction set, and a student whose set holds both outcomes is referred to an advisor. At 90%
+for each outcome the sets keep their promise on the test set, and they show how much the ten
+features can settle: about half the students fall in the refer band (45–57%), and asking for
+80% instead refers 11–24%.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -319,6 +325,27 @@ The third milestone, glass-box baselines (part of 2c), is done (17 Dec 2026):
 - Still open from the EBM: its three pairwise terms are not the simulator's one interaction
   (practice × prerequisite mastery). Phase 3's faithfulness benchmark should measure this.
 
+The fourth milestone, uncertainty (the last 2c item), is done (17 Dec 2026):
+- `xai_ed.conformal`: class-conditional (Mondrian) prediction sets, so at-risk students are
+  covered at the level on their own. Calibration scores are the out-of-fold training
+  predictions the threshold already uses; no data is set aside. Written directly rather than
+  with MAPIE: the method is a few lines of numpy, and MAPIE would refit models the pipeline
+  has already fitted.
+- A student whose set holds both outcomes (or none) is referred to a human: `/predict` returns
+  the set and `refer_to_human` (API 3.2.0), the student overview shows a warning and the
+  instructor report recommends an advisor before any automatic action.
+- The evaluate stage tests each model's sets on the test set (coverage for each outcome, the
+  share referred, accuracy when the set is one outcome, all with intervals), the share
+  referred at 95–70%, and whether the flag threshold lies inside the band (then the sets never
+  contradict the flag). Report section, notebook 02 and the Model Comparison page.
+- Finding: at 90% the sets cover 90–94% of at-risk and 88–91% of on-track test students. The
+  refer band runs from about 0.62 to 0.91 and holds 45–57% of students; the glass boxes refer
+  the fewest. Sets with one outcome are right 79–81% of the time: coverage is not accuracy,
+  because every student a set misses has a set with one outcome.
+- Open: the guarantee is marginal over students; Phase 4 should check coverage within each
+  group (SES, first-generation), where a model can be overconfident for exactly the students
+  fairness is about.
+
 ### 2a. Simulator 2.0: a structural causal model
 - [x] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
 - [x] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds) and label noise.
@@ -345,7 +372,10 @@ The third milestone, glass-box baselines (part of 2c), is done (17 Dec 2026):
 - [x] **Glass-box baselines:** Explainable Boosting Machine (InterpretML), a sparse GAM and a point-based scoring system. If one matches the black boxes, say so; for high-stakes decisions that is the result that matters (Rudin, 2019).
   One matches: the EBM, against the best black box, on a test of champions chosen on training
   data. Reported in `report.md`, notebook 02, the API (`glass_vs_black`) and the dashboard.
-- [ ] **Uncertainty:** conformal prediction (MAPIE) with coverage guarantees, plus an "uncertain: refer to a human" band.
+- [x] **Uncertainty:** conformal prediction (MAPIE) with coverage guarantees, plus an "uncertain: refer to a human" band.
+  Class-conditional sets from the out-of-fold predictions (written directly; no MAPIE needed),
+  tested on the test set. A student the sets cannot decide is referred to an advisor in the
+  API, the dashboard and the instructor report.
 
 **Exit criteria:** every reported metric has a CI; a leaderboard covers synthetic and OULAD data; the operating point is chosen by a stated policy; the glass-box vs black-box comparison is published.
 
@@ -508,6 +538,9 @@ Measured on 16 Dec 2026, Python 3.12, scikit-learn 1.10, SHAP 0.54, NumPy 2.5, o
 ### References
 
 - Rudin, C. (2019). Stop explaining black box machine learning models for high stakes decisions and use interpretable models instead. *Nature Machine Intelligence*.
+- Vovk, V., Gammerman, A., Shafer, G. (2005). *Algorithmic Learning in a Random World*. Springer.
+- Vovk, V. (2015). Cross-conformal predictors. *Annals of Mathematics and Artificial Intelligence*.
+- Barber, R. F., Candès, E. J., Ramdas, A., Tibshirani, R. J. (2021). Predictive inference with the jackknife+. *Annals of Statistics*.
 - Krishna, S. et al. (2022). The disagreement problem in explainable machine learning: A practitioner's perspective.
 - Karimi, A.-H., Schölkopf, B., Valera, I. (2021). Algorithmic recourse: from counterfactual explanations to interventions. *FAccT*.
 - Mothilal, R. K., Sharma, A., Tan, C. (2020). Explaining machine learning classifiers through diverse counterfactual explanations (DiCE). *FAT\**.

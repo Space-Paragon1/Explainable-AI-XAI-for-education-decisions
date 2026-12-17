@@ -26,6 +26,7 @@ from xai_ed.config import (
     TARGET_COLUMN,
     TRUE_P_COLUMN,
 )
+from xai_ed.conformal import conformal_rule, set_metrics
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.data_loader import file_sha256, load_frame, load_split, load_split_frames
 from xai_ed.decision import decision_threshold
@@ -270,6 +271,42 @@ def test_report_lists_every_model(run):
     report = (run.settings.outputs_dir / "report.md").read_text()
     for name in run.models:
         assert f"| {name} |" in report
+
+
+def test_conformal_sets_are_tested_and_reported(run):
+    """Each model's sets come from its out-of-fold predictions and are scored on the test set."""
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    report = (run.settings.outputs_dir / "report.md").read_text()
+    alpha = metrics["evaluation"]["conformal_alpha"]
+    y = run.y_test.to_numpy()
+    for name, model in run.models.items():
+        c = metrics[name]["conformal"]
+        rule = conformal_rule(model, alpha)
+        assert c["rule"]["alpha"] == alpha and c["rule"]["band"] == pytest.approx(
+            list(rule.band) if rule.band else None
+        )
+        expected = set_metrics(y, model.predict_proba(run.X_test)[:, 1], rule)
+        for key, value in expected.items():
+            assert c["metrics"][key] == pytest.approx(value, abs=1e-9, nan_ok=True), (name, key)
+            lo, hi = c["confidence_intervals"][key]
+            assert lo <= hi
+        assert [r["alpha"] for r in c["by_alpha"]] == run.settings.conformal_alphas_report
+        p_all = model.predict_proba(run.X_test)[:, 1]
+        at_risk, on_track = rule.contains(p_all)
+        single = at_risk != on_track
+        flagged = p_all < decision_threshold(model)
+        if c["threshold_in_band"]:  # then a decided set never contradicts the flag
+            np.testing.assert_array_equal(at_risk[single], flagged[single])
+        if run.full:
+            # 600 test students: each outcome within sampling error of the level
+            assert c["metrics"]["coverage_at_risk"] > 1 - alpha - 0.07, name
+            assert c["metrics"]["coverage_on_track"] > 1 - alpha - 0.05, name
+        # the API gives each student the same set
+        sid = run.X_test.index[0]
+        p = float(model.predict_proba(run.X_test.loc[[sid]])[:, 1][0])
+        api = run.svc.prediction(name, run.X_test.loc[[sid]])["conformal"]
+        assert api == rule.for_student(p)
+    assert "## When to refer to a human" in report
 
 
 def test_glass_boxes_are_published_and_compared(run):

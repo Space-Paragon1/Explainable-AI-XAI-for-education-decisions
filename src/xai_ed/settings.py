@@ -138,6 +138,13 @@ class Settings(BaseSettings):
     cost_unneeded_outreach: float = Field(1.0, gt=0)
     outreach_capacity: float = Field(0.2, gt=0, le=1)  # share of students advisors can reach
 
+    # Conformal prediction sets (see xai_ed.conformal): at level 1 - alpha for each outcome,
+    # a student whose set holds both outcomes is referred to a human
+    conformal_alpha: float = Field(0.10, gt=0, lt=1)
+    conformal_alphas_report: list[float] = Field(
+        default_factory=lambda: [0.05, 0.1, 0.15, 0.2, 0.3]
+    )
+
     # Evaluation and explanations
     bootstrap_samples: int = Field(2000, ge=100)
     ci_level: float = Field(0.95, gt=0.5, lt=1)
@@ -164,6 +171,13 @@ class Settings(BaseSettings):
     def _fractions(cls, value: list[float]) -> list[float]:
         if not value or any(not 0 < f <= 1 for f in value):
             raise ValueError("capacity_report needs fractions in (0, 1], e.g. [0.05, 0.1, 0.2]")
+        return sorted(set(value))
+
+    @field_validator("conformal_alphas_report")
+    @classmethod
+    def _alphas(cls, value: list[float]) -> list[float]:
+        if not value or any(not 0 < a < 1 for a in value):
+            raise ValueError("conformal_alphas_report needs values in (0, 1), e.g. [0.1, 0.2]")
         return sorted(set(value))
 
     # Derived paths

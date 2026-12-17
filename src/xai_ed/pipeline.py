@@ -44,6 +44,7 @@ from .config import (
     TRUE_P_COLUMN,
     ModelName,
 )
+from .conformal import conformal_rule, coverage_curve, set_metrics
 from .data_gen import generate_student_dataset
 from .data_loader import file_sha256, load_frame, load_split_frames, make_split, save_split
 from .decision import decision_threshold, mastery_proba
@@ -304,6 +305,7 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
             "ci_method": f"percentile bootstrap, {cfg.bootstrap_samples} resamples of test students",
             "bootstrap_seed": cfg.random_state,
             "matched_flag_rate": flag_rate,
+            "conformal_alpha": cfg.conformal_alpha,
             "multiple_comparisons": "Holm–Bonferroni within each family of pairwise tests",
         },
         "decision_curve": {
@@ -376,6 +378,8 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
             results[name]["vs_truth"] = _versus_truth(y, p, p_true, cfg)
         if _additive(model):
             results[name]["glass_box"] = describe(model, FEATURE_COLUMNS)
+        if isinstance(model, CalibratedModel):
+            results[name]["conformal"] = _conformal(model, y, p, cfg)
         update_manifest_metrics(cfg.models_dir / f"{name}.joblib", metrics)
 
     head_to_head = _glass_versus_black(models, y, p_test, cfg)
@@ -408,6 +412,31 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
     save_metrics(results, cfg.metrics_dir / "metrics.json")
     logger.info("metrics_saved", extra={"path": str(cfg.metrics_dir / "metrics.json")})
     return results
+
+
+def _conformal(model: CalibratedModel, y: np.ndarray, p: np.ndarray, cfg: Settings) -> dict:
+    """Prediction sets at the configured level, tested on the test set, and the trade-off."""
+    rule = conformal_rule(model, cfg.conformal_alpha)
+    band = rule.band
+    threshold = decision_threshold(model)
+
+    def metric_fn(yy: np.ndarray, pp: np.ndarray) -> dict[str, float]:
+        return set_metrics(yy, pp, rule)
+
+    return {
+        "method": "class-conditional cross-conformal on out-of-fold training predictions",
+        "rule": rule.to_dict(),
+        # Inside the band, a single-outcome set always agrees with the flag
+        "threshold_in_band": bool(band is not None and band[0] <= threshold <= band[1]),
+        "metrics": metric_fn(y, p),
+        "confidence_intervals": {
+            k: list(v)
+            for k, v in bootstrap_intervals(
+                y, p, metric_fn, cfg.bootstrap_samples, cfg.ci_level, cfg.random_state
+            ).items()
+        },
+        "by_alpha": coverage_curve(model, y, p, cfg.conformal_alphas_report),
+    }
 
 
 def _glass_versus_black(
@@ -618,6 +647,62 @@ def _report_truth(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
     return lines
 
 
+def _report_conformal(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
+    """The report section on prediction sets and the refer-to-a-human band."""
+    rows = [n for n in model_names if "conformal" in metrics[n]]
+    if not rows:
+        return []
+    level = 1.0 - metrics[rows[0]]["conformal"]["rule"]["alpha"]
+    lines = [
+        "",
+        "## When to refer to a human",
+        "",
+        f"Conformal prediction sets at {level:.0%} for each outcome (class-conditional, "
+        "calibrated on out-of-fold training predictions). A student whose set holds both "
+        "outcomes falls in the band below: the model cannot tell at this level, so an "
+        "advisor should decide. Coverage is measured on the test set.",
+        "",
+        "| Model | Refer band (P(mastery)) | Referred | Coverage, at risk | Coverage, on track "
+        "| Accuracy when decided |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name in rows:
+        c = metrics[name]["conformal"]
+        band = c["rule"]["band"]
+        band_txt = f"{band[0]:.2f}–{band[1]:.2f}" if band else "none"
+        lines.append(
+            f"| {name} | {band_txt} | {_with_ci(c, 'refer_rate')} | "
+            f"{_with_ci(c, 'coverage_at_risk')} | {_with_ci(c, 'coverage_on_track')} | "
+            f"{_with_ci(c, 'decided_accuracy')} |"
+        )
+    outside = [n for n in rows if not metrics[n]["conformal"].get("threshold_in_band", True)]
+    lines.append("")
+    if outside:
+        lines.append(
+            f"The flag threshold lies outside the band for {', '.join(outside)}: some students "
+            "whose set is a single outcome are flagged the other way."
+        )
+    else:
+        lines.append(
+            "Every model's flag threshold lies inside its band, so a set with a single "
+            "outcome always agrees with the flag."
+        )
+    alphas = [r["alpha"] for r in metrics[rows[0]]["conformal"]["by_alpha"]]
+    lines += [
+        "",
+        "Share of students referred at each level. Lower confidence narrows the band; once "
+        "it closes, students between the two cut-offs get an empty set (neither outcome is "
+        "typical enough) and are referred too.",
+        "",
+        "| Model | " + " | ".join(f"{1 - a:.0%}" for a in alphas) + " |",
+        "|---" * (1 + len(alphas)) + "|",
+    ]
+    for name in rows:
+        cells = [f"{r['refer_rate']:.0%}" for r in metrics[name]["conformal"]["by_alpha"]]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return lines
+
+
 def _report_glass_box(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
     """The report section on the glass boxes: the head-to-head test and what they contain."""
     hh = metrics.get("glass_vs_black")
@@ -738,6 +823,7 @@ def stage_report(cfg: Settings) -> Path:
 
     lines += _report_truth(metrics, model_names)
     lines += _report_glass_box(metrics, model_names)
+    lines += _report_conformal(metrics, model_names)
 
     decided = [n for n in model_names if metrics[n].get("decision", {}).get("alternatives")]
     if decided:

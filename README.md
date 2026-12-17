@@ -55,6 +55,10 @@ counterfactual recommendations and group-level fairness auditing.
    points scorecard someone can add up on paper are trained, calibrated and audited exactly
    like the black boxes. The best glass box and the best black box, each chosen on training
    data, are tested head to head (Rudin, 2019: if a readable model does as well, use it).
+9. **Knowing when not to decide** — conformal prediction sets with a coverage guarantee for
+   each outcome separately. A student whose set holds both outcomes is one the model cannot
+   decide at the chosen confidence: the API, the dashboard and the instructor report send
+   them to an advisor instead of acting on the flag.
 
 The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
 
@@ -240,6 +244,27 @@ model.
 
 Tiers always agree with the flag.
 
+### When to refer to a human
+
+A probability of 0.75 does not say whether the model can tell this student apart from
+students who reached mastery. A conformal prediction set does: at 90% for each outcome
+(`XAI_ED_CONFORMAL_ALPHA=0.1`) it holds every outcome the model cannot rule out.
+
+| Set | Meaning | What the system does |
+|-----|---------|----------------------|
+| {at-risk} | Only at risk is plausible | Act on the flag |
+| {on-track} | Only on track is plausible | No action |
+| {at-risk, on-track} | The model cannot tell | Refer to an advisor |
+
+The students whose set holds both outcomes form one band of P(mastery), the refer band. The
+sets are class-conditional (Vovk et al., 2005): at-risk students, the minority the system
+exists for, are covered at 90% on their own rather than on average with everyone else. They
+are calibrated on each model's out-of-fold training predictions, which the threshold already
+uses, so no training data is set aside. That is a cross-validation variant of split
+conformal (Vovk, 2015; Barber et al., 2021) whose guarantee holds only approximately, so the
+evaluate stage tests coverage on the test set with confidence intervals. When the flag threshold lies inside the refer band, a set with
+one outcome always agrees with the flag; the report checks this for every model.
+
 ### Explanation stores
 
 | File | Contents |
@@ -286,6 +311,7 @@ XAI-ED/
 │   ├── train_model.py       7 base pipelines + CalibratedModel (Platt + threshold)
 │   ├── glassbox.py          Sparse GAM, points scorecard, exact SHAP for additive models
 │   ├── decision.py          One decision rule: threshold, P(mastery), flag
+│   ├── conformal.py         Class-conditional prediction sets, the refer-to-a-human band
 │   ├── evaluate.py          Metrics (vectorized), Brier decomposition, CV, model comparison
 │   ├── inference.py         Bootstrap intervals, DeLong, matched McNemar, Holm
 │   ├── policy.py            Decision policies, cost, capacity metrics, decision curves
@@ -386,6 +412,7 @@ same Platt calibration as every other model.
 | McNemar's test | Exact test of who is flagged, with both models flagging the same share of students |
 | Holm correction | Across all model pairs (21 for seven models), separately for each test |
 | Glass box vs black box | The best of each kind, chosen on out-of-fold training ROC-AUC, compared once by DeLong's test |
+| Conformal sets | Coverage for each outcome, the share referred to a human, and accuracy when the set is one outcome, with 95% intervals; the share referred at 95, 90, 85, 80 and 70% |
 | Calibration curves | Reliability diagrams |
 
 ### Results
@@ -449,6 +476,18 @@ instead (`--policy cost`) gives thresholds of 0.78–0.85 and flags 33–47% of 
 advisors can reach only the highest-risk 10% of students (60 of 600), two in three or more
 of them are at risk (precision 0.67–0.73; the scorecard 0.58), but they are only 30–33% of
 all at-risk students.
+**When can the model decide?** At 90% for each outcome, the sets cover 90–94% of at-risk
+and 88–91% of on-track test students, as promised within sampling error. The price is that
+45–57% of students land in the refer band (P(mastery) between about 0.62 and 0.91): with
+these ten features the models cannot tell half the cohort apart at that confidence. The
+glass boxes refer the fewest (the GAM and the scorecard 45%, logistic regression 47%) and
+LightGBM the most (57%). Asking for 80% instead refers 11–24%; below about 75% the band
+closes and students between the two cut-offs get empty sets, so referrals rise again.
+Coverage is not accuracy:
+every student the sets miss is one with a single-outcome set, so those sets are right
+79–81% of the time, not 90%. Every model's flag threshold lies inside its band, so the sets
+never contradict the flag.
+
 `outputs/report.md` has the full tables, and the Model Comparison page lets you try other
 costs and capacities.
 
@@ -486,14 +525,14 @@ data and stored explanations through the same verified service as the API.
 | Page | Contents |
 |------|----------|
 | Home | Project abstract, architecture, quick metrics |
-| Student Overview | Student picked by ID, "flagged for support" badge, calibrated probability, student-friendly explanation |
+| Student Overview | Student picked by ID, "flagged for support" badge, calibrated probability, a "refer to an advisor" warning when the model cannot decide, student-friendly explanation |
 | SHAP Explanations | Global SHAP and LIME, full 10-feature local SHAP, LIME for the selected student, agreement |
 | Counterfactual | Smallest set of behaviour changes that reaches the threshold |
 | What-If Simulator | 10 sliders with live prediction |
-| Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), the best glass box against the best black box and the points scorecard, every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
+| Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), the best glass box against the best black box and the points scorecard, each model's refer band and coverage, every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
 | Fairness Analysis | Gender / first-gen / SES group metrics with pass/fail indicators |
 | Research Metrics | CV stability, Brier decomposition, SHAP–LIME agreement (joined on `student_id`), counterfactual flip rates by tier |
-| Instructor Report | Technical report with structural factors, downloadable JSON with the full SHAP vector |
+| Instructor Report | Technical report with the conformal set, structural factors and a recommended action (an advisor first when the model cannot decide), downloadable JSON with the full SHAP vector |
 
 The screenshots in `docs/images/` were taken before the Phase 0 changes and will be
 replaced.
@@ -507,7 +546,7 @@ replaced.
 | GET | `/` | Health check, model list, any model that failed to load and why, endpoint index |
 | GET | `/models/metrics` | All model metrics on the test set, with the 95% intervals saved by the evaluate stage |
 | GET | `/models/{name}/manifest` | Provenance of a trained model: hashes, commit, settings, library versions |
-| POST | `/predict` | Calibrated P(mastery), threshold, flag and risk tier |
+| POST | `/predict` | Calibrated P(mastery), threshold, flag, risk tier and conformal set (refer to a human?) |
 | POST | `/explain/shap` | Exact SHAP explanation, computed live |
 | POST | `/explain/counterfactual` | Minimal edits to reach the threshold |
 | POST | `/explain/lime` | LIME local explanation |
@@ -524,6 +563,7 @@ replaced.
 | `at_risk_probability` | 1 − `mastery_probability` |
 | `decision_threshold` | The model's threshold |
 | `risk_tier` | `High risk`, `Elevated risk` or `On track` |
+| `conformal` | `level`, `prediction_set`, `refer_to_human` and the model's `refer_band` |
 
 `/explain/shap` also returns `shap_values` (all 10 features), `base_value`, `output_space`,
 `top_features`, `top_contributions` and `student_explanation`. A legacy `student_index`
@@ -571,7 +611,8 @@ at-risk rate): `n01` students model A gets wrong and B gets right, `n10` the rev
 the adjusted p-values for all pairs. API version 3.0.0 changed this response: version 2
 returned one McNemar test with each model at its own threshold. Since 3.1.0,
 `GET /models/metrics` also returns `glass_boxes` (what each glass box contains, such as the
-scorecard's points) and `glass_vs_black` (the head-to-head test).
+scorecard's points) and `glass_vs_black` (the head-to-head test). Since 3.2.0, predictions
+carry `conformal` and `GET /models/metrics` returns each model's tested `conformal` sets.
 
 ---
 
@@ -681,7 +722,7 @@ says structural support is likely needed.
 | Notebook | Contents |
 |----------|----------|
 | `01_data_exploration.ipynb` | Feature distributions by class, correlation heatmap, equity gaps, feature–mastery correlations |
-| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics with bootstrap intervals, 5-fold CV, ROC + at-risk precision–recall + calibration curves, DeLong and matched McNemar tests with Holm correction, decision policies, capacity metrics and decision curves, learning curves |
+| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics with bootstrap intervals, 5-fold CV, ROC + at-risk precision–recall + calibration curves, DeLong and matched McNemar tests with Holm correction, decision policies, capacity metrics and decision curves, the truth comparison, glass box against black box, conformal sets and referrals by confidence level, learning curves |
 | `03_xai_deep_dive.ipynb` | SHAP global/local (with additivity check), SHAP–LIME agreement by `student_id`, counterfactual flip rates by tier, fairness on all 3 axes |
 | `04_case_studies.ipynb` | Four students chosen by rule (strong, near the threshold, elevated risk, high risk): profiles, SHAP, counterfactuals, student and instructor text, radar chart |
 
@@ -693,7 +734,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-370 tests across 18 modules, about two minutes with coverage (93%). CI fails below 85%.
+390 tests across 19 modules, about three minutes with coverage (94%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -701,21 +742,22 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
 | `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
 | `test_foundation.py` | 29 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, the CLI |
-| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison and the glass boxes are served; model comparison matches `metrics.json`; 404/422 handling |
+| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison, the glass boxes and the conformal sets are served; each prediction's set agrees with the refer band; model comparison matches `metrics.json`; 404/422 handling |
 | `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
 | `test_explain.py` | 30 | Each model gets its exact explainer; SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
 | `test_counterfactual.py` | 15 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
 | `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
 | `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
-| `test_artifacts.py` | 17 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, portable metrics files |
+| `test_artifacts.py` | 18 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, portable metrics files |
 | `test_fairness.py` | 11 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
 | `test_data_loader.py` | 11 | Stable IDs, split round-trip, stratification, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
 | `test_glassbox.py` | 25 | Closed-form SHAP equals brute-force Shapley values (all 1,024 coalitions) for the GAM, the scorecard and the EBM with its pairwise terms; terms add up; refits are identical; the GAM drops a noise feature and recovers a U shape and a line; its penalty comes from cross-validation; the scorecard's points are whole numbers from 0 to 5, its cut points round, its features capped; settings and a missing InterpretML; the report's verdicts |
+| `test_conformal.py` | 17 | The finite-sample quantile; each outcome covered at the level over 300 random calibration sets; a model that cannot rank refers almost everyone and a perfect one no one; sets follow the band, empty sets are referred; more confidence refers more; metrics by hand; settings; the instructor report's referral |
 | `test_simulator.py` | 20 | The graph is acyclic and each equation sees only its parents; gender and device reliability have no direct effect; labels follow the true probability; true effects equal brute-force Shapley values and add up; the device loan changes only low-SES students and their descendants and never lowers anyone's chances; the new cohort shifts students, not mechanisms |
 | `test_data_gen.py` | 41 | Shape, ranges, target balance, SES and first-gen gaps and reproducibility in every scenario; the legacy scenario reproduces the first simulator byte for byte |
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
-| `test_dashboard.py` | 5 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison and scorecard on the Model Comparison page |
+| `test_dashboard.py` | 7 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report |
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
 dataset in a temporary folder. `make verify` runs `test_artifacts.py` against your own run

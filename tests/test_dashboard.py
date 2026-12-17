@@ -87,6 +87,40 @@ def test_selection_is_shared_across_pages(dashboard, pipeline_run):
     assert at.sidebar.selectbox[1].value == students[5]
 
 
+def test_a_student_the_model_cannot_decide_is_referred(dashboard, pipeline_run):
+    """The overview warns, and the instructor report recommends an advisor."""
+    from xai_ed.service import XaiService
+
+    svc = XaiService(pipeline_run.settings)
+    X = svc.require_data().X_test
+    model = pipeline_run.models[0]
+    referred = [
+        sid
+        for sid in dashboard.sidebar.selectbox[1].options
+        if svc.prediction(model, X.loc[[sid]])["conformal"]["refer_to_human"]
+    ]
+    decided = [sid for sid in dashboard.sidebar.selectbox[1].options if sid not in referred]
+    assert referred and decided
+    at = _open(dashboard, "student_overview.py")
+    at.sidebar.selectbox[0].set_value(model)
+    for sid, expect in ((referred[0], True), (decided[0], False)):
+        at.sidebar.selectbox[1].set_value(sid)
+        at.run()
+        assert not _errors(at)
+        assert any("Refer to an advisor" in w.value for w in at.warning) == expect, sid
+    at = _open(at, "instructor_report.py")
+    at.sidebar.selectbox[1].set_value(referred[0])
+    at.run()
+    assert any("Recommended action: Refer to an advisor" in c.value for c in at.code)
+
+
+def test_comparison_page_shows_when_to_refer(dashboard):
+    at = _open(dashboard, "model_comparison.py")
+    text = " ".join(m.value for m in at.markdown)
+    assert "When to refer to a human" in text
+    assert any("Refer band (P(mastery))" in df.value.columns for df in at.dataframe)
+
+
 def test_comparison_page_shows_the_glass_box_head_to_head(dashboard):
     """The fixture trains a scorecard, so the page shows the test and the points table."""
     at = _open(dashboard, "model_comparison.py")

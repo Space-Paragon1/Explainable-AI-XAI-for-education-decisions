@@ -119,6 +119,11 @@ class Context:
     def student_tier(self) -> str:
         return risk_tier(self.student_prob, self.threshold)
 
+    @property
+    def student_conformal(self) -> dict[str, Any] | None:
+        """The student's conformal prediction set and referral, as ``/predict`` returns it."""
+        return get_service().prediction(self.model_name, self.student_df).get("conformal")
+
 
 def render_sidebar() -> Context:
     """Model and student pickers; stops the page when there is nothing to show."""

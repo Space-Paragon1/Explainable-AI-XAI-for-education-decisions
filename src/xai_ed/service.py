@@ -29,6 +29,7 @@ from .config import (
     TARGET_COLUMN,
     Paths,
 )
+from .conformal import ConformalRule, conformal_rule
 from .data_loader import load_split_frames
 from .decision import decision_threshold
 from .explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
@@ -95,6 +96,7 @@ class XaiService:
         self._lime_stores: dict[str, pd.DataFrame | None] = {}
         self._shap_explainers: dict[str, ShapExplainer] = {}
         self._lime_explainer: Any = None
+        self._conformal: dict[str, ConformalRule | None] = {}
 
     # ── Models ────────────────────────────────────────────────────────────────
 
@@ -260,13 +262,31 @@ class XaiService:
 
     # ── Decisions ─────────────────────────────────────────────────────────────
 
+    def conformal(self, name: str) -> ConformalRule | None:
+        """
+        The model's conformal rule at ``settings.conformal_alpha``, from its out-of-fold
+        training predictions; None for a (legacy) model without them.
+        """
+        if name not in self._conformal:
+            try:
+                rule: ConformalRule | None = conformal_rule(
+                    self.model(name).pipeline, self.settings.conformal_alpha
+                )
+            except ValueError:
+                rule = None
+            self._conformal[name] = rule
+        return self._conformal[name]
+
     def prediction(self, name: str, X: pd.DataFrame) -> dict[str, Any]:
-        """Calibrated probability, threshold and decision for the first row of ``X``."""
+        """
+        Calibrated probability, threshold and decision for the first row of ``X``, with
+        the conformal prediction set and whether to refer the student to a human.
+        """
         model = self.model(name).pipeline
         prob = float(model.predict_proba(X)[:, 1][0])
         threshold = decision_threshold(model)
         flagged = prob < threshold
-        return {
+        out: dict[str, Any] = {
             "prediction": "at-risk" if flagged else "on-track",
             "flagged_at_risk": flagged,
             "mastery_probability": round(prob, 4),
@@ -274,3 +294,7 @@ class XaiService:
             "decision_threshold": round(threshold, 4),
             "risk_tier": risk_tier(prob, threshold),
         }
+        rule = self.conformal(name)
+        if rule is not None:
+            out["conformal"] = rule.for_student(prob)
+        return out

@@ -179,6 +179,45 @@ for card in scorecards:
     if card.get("flag_at_points") is not None:
         st.caption(f"Flag a student at {card['flag_at_points']} points or more.")
 
+# ── When to refer to a human ──────────────────────────────────────────────────
+
+conformal_rows = []
+conformal_level = None
+for n in all_models:
+    c = saved.get(n, {}).get("conformal")
+    if not c:
+        continue
+    m, band = c["metrics"], c["rule"]["band"]
+    conformal_level = 1.0 - c["rule"]["alpha"]
+    conformal_rows.append(
+        {
+            "Model": label(n),
+            "Refer band (P(mastery))": f"{band[0]:.2f}–{band[1]:.2f}" if band else "none",
+            "Referred": m["refer_rate"],
+            "Coverage, at risk": m["coverage_at_risk"],
+            "Coverage, on track": m["coverage_on_track"],
+            "Accuracy when decided": m["decided_accuracy"],
+        }
+    )
+if conformal_rows and conformal_level is not None:
+    st.markdown("#### When to refer to a human")
+    st.dataframe(
+        pd.DataFrame(conformal_rows).style.format(
+            dict.fromkeys(
+                ("Referred", "Coverage, at risk", "Coverage, on track", "Accuracy when decided"),
+                "{:.0%}",
+            )
+        ),
+        width="stretch",
+        hide_index=True,
+    )
+    st.caption(
+        f"Conformal prediction sets at {conformal_level:.0%} for each outcome, calibrated on "
+        "out-of-fold training predictions and tested here. A student in the band could be "
+        "either: the model cannot tell, so an advisor should decide. Coverage is how often "
+        "the set holds the student's real outcome."
+    )
+
 # ── Operating points ──────────────────────────────────────────────────────────
 
 st.markdown("#### Operating points")

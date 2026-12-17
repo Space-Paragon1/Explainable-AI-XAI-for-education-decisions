@@ -73,7 +73,7 @@ $(STAMPS)/explain: $(STAMPS)/train $(PKG)/explain.py $(PKG)/glassbox.py $(PKG)/l
 	$(XAI) explain
 	@touch $@
 
-$(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/decision.py $(PKG)/inference.py
+$(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/decision.py $(PKG)/inference.py $(PKG)/conformal.py
 	$(XAI) evaluate
 
 $(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py

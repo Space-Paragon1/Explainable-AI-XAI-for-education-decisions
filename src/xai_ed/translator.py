@@ -7,14 +7,17 @@ Two audience modes:
                                 mentions circumstances a student does not choose
                                 (stress, device reliability) and never shows a raw score.
   - summarize_for_instructor(): Instructor/advisor view. Calibrated probability, the
-                                decision threshold, SHAP magnitudes, structural factors
-                                with institutional responses, and the counterfactual.
+                                decision threshold, the conformal prediction set (refer
+                                to a human when the model cannot tell), SHAP magnitudes,
+                                structural factors with institutional responses, and the
+                                counterfactual.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -166,6 +169,17 @@ def summarize_shap_to_text(
     return " ".join(parts)
 
 
+def _conformal_lines(conformal: Mapping[str, Any] | None) -> list[str]:
+    """The prediction-set line of the instructor report (none without a conformal rule)."""
+    if not conformal:
+        return []
+    outcomes = list(conformal.get("prediction_set", []))
+    level = float(conformal["level"])
+    shown = "{" + ", ".join(outcomes) + "}"
+    verdict = "the model can decide" if len(outcomes) == 1 else "cannot tell, refer to a human"
+    return [f"Conformal set: {shown} at {level:.0%} ({verdict})"]
+
+
 def summarize_for_instructor(
     feature_names: list[str],
     feature_values: dict[str, float],
@@ -176,13 +190,16 @@ def summarize_for_instructor(
     cfg: ExplanationConfig | None = None,
     threshold: float = 0.5,
     output_space: str = "calibrated log-odds of mastery",
+    conformal: Mapping[str, Any] | None = None,
 ) -> str:
     """
     Technical explanation for instructors / academic advisors.
 
-    Includes the risk tier, calibrated probability and threshold, the top SHAP
-    factors, structural factors with institutional responses, a recommended action,
-    and the counterfactual summary.
+    Includes the risk tier, calibrated probability and threshold, the conformal
+    prediction set when given (``XaiService.prediction(...)["conformal"]``), the top
+    SHAP factors, structural factors with institutional responses, a recommended
+    action, and the counterfactual summary. A student the conformal set cannot decide
+    is referred to an advisor before any automatic action.
     """
     tier = risk_tier(predicted_prob_mastery, threshold)
     flagged = predicted_prob_mastery < threshold
@@ -193,6 +210,7 @@ def summarize_for_instructor(
         f"=== INSTRUCTOR REPORT (Model: {model_name.upper()}) ===",
         f"Risk tier    : {tier}{' (flagged for support)' if flagged else ''}",
         f"P(mastery)   : {predicted_prob_mastery:.3f} (calibrated; flagged below {threshold:.3f})",
+        *_conformal_lines(conformal),
         f"SHAP units   : {output_space} (+ = toward on track)",
         "",
         "Top 5 influential features (SHAP):",
@@ -222,7 +240,12 @@ def summarize_for_instructor(
         lines.append("  - None of them lowers this estimate.")
 
     lines.append("")
-    if tier == "High risk":
+    if conformal and conformal.get("refer_to_human"):
+        rec = (
+            "Refer to an advisor: the model cannot tell this student's outcome at "
+            f"{float(conformal['level']):.0%} confidence, so a person should decide."
+        )
+    elif tier == "High risk":
         rec = "Reach out within 48 hours and offer a 1-on-1 support conversation."
     elif tier == "Elevated risk":
         rec = "Check in this week; review practice and attendance trends together."

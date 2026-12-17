@@ -44,6 +44,7 @@ report = summarize_for_instructor(
     counterfactual=cf,
     threshold=threshold,
     output_space=explainer_r.output_space,
+    conformal=ctx.student_conformal,
 )
 st.code(report, language=None)
 st.caption(f"SHAP values for student {student_id} ({shap_source_r}).")
@@ -54,6 +55,7 @@ report_json = {
     "mastery_probability": student_prob,
     "decision_threshold": threshold,
     "risk_tier": student_tier,
+    "conformal": ctx.student_conformal,
     "predicted": "on-track" if student_pred else "at-risk",
     "true_label": "on-track" if student_true else "at-risk",
     "feature_values": {k: float(v) for k, v in student_row.to_dict().items()},

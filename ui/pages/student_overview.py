@@ -40,6 +40,13 @@ with col_badge:
             '<span class="risk-badge-off">FLAGGED FOR SUPPORT</span>', unsafe_allow_html=True
         )
     st.caption(f"Risk tier: **{student_tier}**")
+    conformal = ctx.student_conformal
+    if conformal and conformal["refer_to_human"]:
+        st.warning(
+            f"**Refer to an advisor.** At {conformal['level']:.0%} confidence the model "
+            "cannot tell whether this student will reach mastery.",
+            icon="🧑‍🏫",
+        )
 with col_prob:
     st.metric(
         "P(mastery), calibrated",

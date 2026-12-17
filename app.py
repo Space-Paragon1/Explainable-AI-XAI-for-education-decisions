@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.1.0"
+API_VERSION = "3.2.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -212,6 +212,10 @@ async def get_metrics() -> dict[str, Any]:
             name: saved[name]["glass_box"] for name in models if "glass_box" in saved.get(name, {})
         },
         "glass_vs_black": saved.get("glass_vs_black", {}),
+        # Conformal prediction sets: the refer-to-a-human band and its tested coverage
+        "conformal": {
+            name: saved[name]["conformal"] for name in models if "conformal" in saved.get(name, {})
+        },
     }
 
 
@@ -227,6 +231,11 @@ async def get_manifest(name: str) -> dict[str, Any]:
 
 @app.post("/predict", summary="Predict mastery probability for a student")
 async def predict(req: PredictRequest) -> dict[str, Any]:
+    """
+    Calibrated P(mastery), the flag and risk tier, and the conformal prediction set:
+    ``conformal.refer_to_human`` is true when the set holds both outcomes (or none) at
+    the configured level, i.e. the model cannot tell and an advisor should decide.
+    """
     X = _validate_features(req.features)
     return {
         "model": req.model,

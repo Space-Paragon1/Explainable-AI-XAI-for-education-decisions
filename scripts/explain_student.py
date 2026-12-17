@@ -19,10 +19,12 @@ from pathlib import Path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src")))
 
 from xai_ed.config import ALL_MODELS, FEATURE_COLUMNS, Paths
+from xai_ed.conformal import conformal_rule
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.data_loader import load_split_frames
 from xai_ed.decision import decision_threshold
 from xai_ed.explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
+from xai_ed.settings import Settings
 from xai_ed.train_model import load_model
 from xai_ed.translator import risk_tier, summarize_for_instructor, summarize_shap_to_text
 
@@ -62,6 +64,10 @@ def main():
     x_row = row[FEATURE_COLUMNS]
     threshold = decision_threshold(model)
     prob = float(model.predict_proba(x_row)[:, 1][0])
+    try:
+        conformal = conformal_rule(model, Settings().conformal_alpha).for_student(prob)
+    except ValueError:  # a legacy model without out-of-fold predictions
+        conformal = None
 
     explainer = ShapExplainer(model)
     store = load_shap_store(shap_store_path(outputs / "explanations", args.model))
@@ -84,6 +90,7 @@ def main():
         counterfactual=cf,
         threshold=threshold,
         output_space=explainer.output_space,
+        conformal=conformal,
     )
 
     report = {
@@ -94,6 +101,7 @@ def main():
         "decision_threshold": threshold,
         "flagged_at_risk": prob < threshold,
         "risk_tier": risk_tier(prob, threshold),
+        "conformal": conformal,
         "feature_values": feature_values,
         "shap": {
             "output_space": explainer.output_space,
