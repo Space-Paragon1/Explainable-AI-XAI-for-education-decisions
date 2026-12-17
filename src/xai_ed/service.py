@@ -64,6 +64,10 @@ class SplitData:
         return self.train_df[FEATURE_COLUMNS]
 
     @property
+    def y_train(self) -> pd.Series:
+        return self.train_df[TARGET_COLUMN]
+
+    @property
     def X_test(self) -> pd.DataFrame:
         return self.test_df[FEATURE_COLUMNS]
 
@@ -165,6 +169,16 @@ class XaiService:
                 f"No dataset at {self.paths.dataset_path}. Run `make data` (or `xai-ed data`)."
             )
         return data
+
+    def matched_flag_rate(self) -> float:
+        """
+        The share of students each model flags when models are compared at one
+        operating point: ``settings.matched_flag_rate``, or else the share of at-risk
+        students in the training data (so the test set does not choose it).
+        """
+        if self.settings.matched_flag_rate is not None:
+            return float(self.settings.matched_flag_rate)
+        return float(np.mean(self.require_data().y_train.to_numpy() == 0))
 
     def metrics(self) -> dict[str, Any]:
         """``metrics/metrics.json`` written by the evaluate stage, or {}."""

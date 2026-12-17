@@ -30,6 +30,7 @@ from .config import (
     TEST_SIZE,
     ModelName,
 )
+from .policy import Policy
 
 
 class FairnessTolerances(BaseModel):
@@ -95,11 +96,23 @@ class Settings(BaseSettings):
     models: list[ModelName] = Field(default_factory=lambda: list(ALL_MODELS))
     random_state: int = 42
     calibration_folds: int = Field(5, ge=2)
-    target_at_risk_recall: float = Field(DEFAULT_TARGET_AT_RISK_RECALL, gt=0, le=1)
     background_size: int = Field(200, ge=10)
     hyperparameters: Hyperparameters = Hyperparameters()
 
+    # The operating point: how each threshold is chosen, on training data only
+    # (see xai_ed.policy). Only the active policy's parameters change the models;
+    # the others are still reported for comparison.
+    decision_policy: Policy = "recall"
+    target_at_risk_recall: float = Field(DEFAULT_TARGET_AT_RISK_RECALL, gt=0, le=1)
+    cost_missed_at_risk: float = Field(5.0, gt=0)  # relative to one unneeded outreach
+    cost_unneeded_outreach: float = Field(1.0, gt=0)
+    outreach_capacity: float = Field(0.2, gt=0, le=1)  # share of students advisors can reach
+
     # Evaluation and explanations
+    bootstrap_samples: int = Field(2000, ge=100)
+    ci_level: float = Field(0.95, gt=0.5, lt=1)
+    capacity_report: list[float] = Field(default_factory=lambda: [0.05, 0.1, 0.2])
+    matched_flag_rate: float | None = Field(None, gt=0, lt=1)  # None: training at-risk rate
     cv_folds: int = Field(5, ge=2)
     run_cv: bool = True
     run_lime: bool = True
@@ -115,6 +128,13 @@ class Settings(BaseSettings):
     @classmethod
     def _absolute(cls, value: Path) -> Path:
         return value.expanduser().resolve()
+
+    @field_validator("capacity_report")
+    @classmethod
+    def _fractions(cls, value: list[float]) -> list[float]:
+        if not value or any(not 0 < f <= 1 for f in value):
+            raise ValueError("capacity_report needs fractions in (0, 1], e.g. [0.05, 0.1, 0.2]")
+        return sorted(set(value))
 
     # Derived paths
     @property

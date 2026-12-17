@@ -194,6 +194,31 @@ def test_metrics_json(run):
             assert m["roc_auc"] > 0.60, (name, m["roc_auc"])
 
 
+def test_metrics_carry_intervals_policies_and_tests(run):
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    ev = metrics["evaluation"]
+    n_pts = len(metrics["decision_curve"]["risk_thresholds"])
+    for name in run.models:
+        r = metrics[name]
+        for key in ("roc_auc", "at_risk_recall", "at_risk_precision", "ece", "expected_cost"):
+            lo, hi = r["confidence_intervals"][key]
+            assert lo <= r["metrics"][key] <= hi, (name, key)
+        assert "threshold" not in r["confidence_intervals"]  # fixed on training data
+        d = r["decision"]
+        assert d["policy"] == ev["decision_policy"]
+        assert d["threshold"] == pytest.approx(r["metrics"]["threshold"])
+        assert set(d["alternatives"]) == {"recall", "cost", "capacity"}
+        assert d["alternatives"][d["policy"]]["threshold"] == pytest.approx(d["threshold"])
+        assert len(r["decision_curve"]) == n_pts
+    n_pairs = len(run.models) * (len(run.models) - 1) // 2
+    for family in ("auc_tests", "mcnemar_tests"):
+        tests = metrics.get(family, [])
+        assert len(tests) == n_pairs
+        assert all(t["p_value"] <= t["p_holm"] <= 1.0 for t in tests)
+    for t in metrics.get("mcnemar_tests", []):
+        assert t["flag_rate"] == pytest.approx(ev["matched_flag_rate"])
+
+
 def test_metrics_files_are_portable(run):
     """No absolute paths: the files are the same wherever the repo is cloned."""
     root = str(run.settings.outputs_dir)

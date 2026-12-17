@@ -39,8 +39,14 @@ counterfactual recommendations and group-level fairness auditing.
 5. **Actionable counterfactuals** — Greedy hill-climbing over **6 behaviours a student
    controls** (practice, study time, attendance, quiz attempts, prerequisite review,
    hint dependence) finds the smallest change that reaches the model's threshold.
-6. **Statistical rigour** — 5-fold cross-validation (threshold chosen inside each fold),
-   McNemar's test for pairwise model comparison, and reliability diagrams.
+6. **Statistical rigour** — 95% bootstrap intervals on every test metric, DeLong's test
+   for differences in ROC-AUC, McNemar's test with both models flagging the same number of
+   students, Holm correction across model pairs, the Brier score decomposition, reliability
+   diagrams, and 5-fold cross-validation (threshold chosen inside each fold).
+7. **Decision-focused evaluation** — the threshold comes from a stated policy (catch a share
+   of at-risk students, minimise a stated cost, or fit advisor capacity); the reports show
+   the cost ratio each threshold implies, precision and recall when advisors can reach only
+   the top 5, 10 or 20%, and decision curves.
 
 The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
 
@@ -84,7 +90,7 @@ make all
 | Data | `make data` | `data/student_data.csv`, left as is if it already matches the settings |
 | Train | `make train` | `outputs/splits.json`, `outputs/models/{model}.joblib` and `{model}.manifest.json` |
 | Explain | `make explain` | SHAP for every test student and LIME for 100, keyed by `student_id`, in `outputs/explanations/` |
-| Evaluate | `make evaluate` | `outputs/metrics/metrics.json`: test metrics, 5-fold CV, calibration, McNemar tests |
+| Evaluate | `make evaluate` | `outputs/metrics/metrics.json`: test metrics with 95% intervals, decision policies and curves, 5-fold CV, calibration, DeLong and McNemar tests |
 | Fairness | `make fairness` | `outputs/metrics/fairness.json`: group metrics per model, with the tolerances used |
 | Report | `make report` | `outputs/report.md`: a readable summary of the run |
 
@@ -103,6 +109,7 @@ Make calls the `xai-ed` command line, which also runs on its own:
 ```bash
 uv run xai-ed run                          # every stage, uncached
 uv run xai-ed train --models logreg,rf     # one stage, some models
+uv run xai-ed train --policy cost          # thresholds from stated costs
 uv run xai-ed explain --skip-lime          # SHAP only (much faster)
 uv run xai-ed evaluate --skip-cv
 uv run xai-ed data --n 5000 --seed 7 --regen
@@ -115,11 +122,11 @@ Every command takes `--data-dir`, `--outputs-dir`, `--models`, `--log-level` and
 ### 4. Configuration
 
 Every setting lives in one place, `xai_ed.settings.Settings`: dataset size and seeds, the
-split, the models and their hyperparameters, the at-risk recall target, cross-validation,
-LIME sample sizes, fairness tolerances and logging. Highest priority first, a setting comes
+split, the models and their hyperparameters, the decision policy and its costs, bootstrap
+intervals, cross-validation, LIME sample sizes, fairness tolerances and logging. Highest priority first, a setting comes
 from:
 
-1. a command-line option (`--target-recall 0.85`);
+1. a command-line option (`--target-recall 0.85`, `--policy cost`);
 2. an environment variable `XAI_ED_<FIELD>`, with `__` for nested fields
    (`XAI_ED_HYPERPARAMETERS__RF__N_ESTIMATORS=500`);
 3. a `.env` file (copy [`.env.example`](.env.example), which lists every setting);
@@ -197,12 +204,23 @@ The label is `mastery` (1 = on track, 0 = at risk). Each model is a `CalibratedM
    from the real base rate.
 2. Platt scaling fitted on 5-fold out-of-fold scores of the base model:
    calibrated log-odds of mastery = `a · base_score + b`.
-3. A decision threshold chosen on the same out-of-fold predictions so that 80% of truly
-   at-risk training students are flagged. Imbalance is handled here, not with
-   `class_weight`.
+3. A decision threshold chosen on the same out-of-fold predictions by a stated policy.
+   Imbalance is handled here, not with `class_weight`.
 
 A student is **flagged for support** when calibrated P(mastery) is below the model's
-threshold. The test set is never used to choose anything.
+threshold. The test set is never used to choose anything. `XAI_ED_DECISION_POLICY` (or
+`--policy`) picks the policy:
+
+| Policy | The threshold… | Settings |
+|---|---|---|
+| `recall` (default) | catches a target share of at-risk students | `TARGET_AT_RISK_RECALL` (0.8) |
+| `cost` | minimises missed at-risk students × their cost + unneeded outreaches × theirs | `COST_MISSED_AT_RISK` (5), `COST_UNNEEDED_OUTREACH` (1) |
+| `capacity` | flags the share of students advisors can reach, highest risk first | `OUTREACH_CAPACITY` (0.2) |
+
+Whatever the policy, a threshold *t* on calibrated probabilities is the best rule exactly
+when a missed at-risk student is worth *t* / (1 − *t*) unneeded outreaches. The report shows
+this implied cost ratio, and what each of the three policies would have chosen, for every
+model.
 
 ### Risk tiers
 
@@ -259,7 +277,9 @@ XAI-ED/
 │   ├── data_loader.py       CSV loading, student IDs, the stored train/test split
 │   ├── train_model.py       4 base pipelines + CalibratedModel (Platt + threshold)
 │   ├── decision.py          One decision rule: threshold, P(mastery), flag
-│   ├── evaluate.py          At-risk metrics, ECE, CV, McNemar, calibration curves
+│   ├── evaluate.py          Metrics (vectorized), Brier decomposition, CV, model comparison
+│   ├── inference.py         Bootstrap intervals, DeLong, matched McNemar, Holm
+│   ├── policy.py            Decision policies, cost, capacity metrics, decision curves
 │   ├── explain.py           Exact SHAP (Tree/Linear), per-student Parquet store
 │   ├── lime_explain.py      LIME explanations and their Parquet store
 │   ├── counterfactual.py    Greedy hill-climbing over 6 controllable behaviours
@@ -283,7 +303,7 @@ XAI-ED/
 ├── outputs/                 Written by the pipeline (gitignored)
 │   ├── splits.json          Train/test student IDs, seed, dataset SHA-256
 │   ├── models/              {model}.joblib + {model}.manifest.json
-│   ├── metrics/             metrics.json (test, CV, calibration, McNemar), fairness.json
+│   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), fairness.json
 │   ├── explanations/        SHAP/LIME Parquet stores, index.json, summary PNGs
 │   ├── figures/             Figures saved by the notebooks
 │   └── report.md            Summary of the run
@@ -332,8 +352,16 @@ values scaled by the Platt slope), so they are comparable across models.
 | ECE | Expected calibration error (10 equal-width bins) |
 | ROC-AUC, Brier, MCC | Discrimination, probability accuracy, balanced correlation |
 | Accuracy / precision / recall / F1 | For the on-track class, kept for continuity |
+| Brier decomposition | Reliability (calibration error), resolution and uncertainty (Murphy, 1973) |
+| Precision and recall at k | When advisors can reach only the highest-risk 5, 10 or 20% of students |
+| Expected cost | Per student, from the stated costs of a miss and of an unneeded outreach |
+| Implied cost ratio | The cost of a miss, in unneeded outreaches, that makes the threshold optimal |
+| Decision curves | Net benefit across risk thresholds, against reaching everyone or no one (Vickers & Elkin, 2006) |
+| 95% intervals | Percentile bootstrap over test students, 2,000 seeded resamples, for every metric above |
 | 5-fold CV (mean ± std) | Threshold chosen inside each training fold |
-| McNemar's test | Pairwise significance of error patterns (χ², continuity-corrected) |
+| DeLong's test | Difference in ROC-AUC between two models on the same students, with its interval |
+| McNemar's test | Exact test of who is flagged, with both models flagging the same share of students |
+| Holm correction | Across the six model pairs, separately for each test |
 | Calibration curves | Reliability diagrams |
 
 ### Results
@@ -353,10 +381,25 @@ Reading the table: every model catches about 77–79% of at-risk test students, 
 4 in 10 flagged students are truly at risk, so roughly 42–47% of students are flagged.
 That is the cost of an 80% recall target on a dataset where about 1 in 4 students is at
 risk; `--target-recall` moves the trade-off. Mean predicted P(mastery) matches the real
-rate (0.765), and calibration error is about 0.03. Logistic Regression is as good as the
-tree ensembles here; McNemar tests find no significant difference between Logistic
-Regression, Random Forest and XGBoost, while LightGBM makes significantly more errors at
-its threshold than each of them (p < 0.05), largely because it flags more students.
+rate (0.765), and calibration error is about 0.03.
+
+**How sure are these numbers?** With 600 test students the 95% intervals are wide: ROC-AUC
+0.804 [0.765, 0.842] for Logistic Regression and at-risk recall 0.773 [0.707, 0.843]; every
+model's recall interval includes the 80% target. The four models cannot be told apart. DeLong's
+test finds no ROC-AUC difference between any pair (the largest is 0.023, LogReg vs
+LightGBM, interval −0.003 to 0.049, Holm p = 0.46), and with every model flagging the same
+23.5% of students, McNemar's test finds no difference in who is flagged (Holm p ≥ 0.36).
+Logistic Regression is as good as the tree ensembles, as expected for a dataset whose label
+is generated linearly. Bootstrap intervals for ECE sit mostly above the estimate, because
+binned ECE is biased upward on resamples that repeat students; read them as a rough range.
+
+**What does a threshold mean?** The 80% recall target implies that one missed at-risk student
+is worth about 4 unneeded outreaches (implied cost ratio 3.8–4.6). Stating a ratio of 5
+instead (`--policy cost`) gives thresholds of 0.81–0.83 and flags 45–54% of students. If
+advisors can reach only the highest-risk 10% of students (60 of 600), about two in three of
+them are at risk (precision 0.63–0.68), but they are only 27–29% of all at-risk students.
+`outputs/report.md` has the full tables, and the Model Comparison page lets you try other
+costs and capacities.
 
 ### Fairness Analysis
 
@@ -393,9 +436,9 @@ data and stored explanations through the same verified service as the API.
 | SHAP Explanations | Global SHAP and LIME, full 10-feature local SHAP, LIME for the selected student, agreement |
 | Counterfactual | Smallest set of behaviour changes that reaches the threshold |
 | What-If Simulator | 10 sliders with live prediction |
-| Model Comparison | At-risk metrics, ECE, thresholds, CV, McNemar, ROC and calibration curves |
+| Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
 | Fairness Analysis | Gender / first-gen / SES group metrics with pass/fail indicators |
-| Research Metrics | CV stability, SHAP–LIME agreement (joined on `student_id`), counterfactual flip rates by tier |
+| Research Metrics | CV stability, Brier decomposition, SHAP–LIME agreement (joined on `student_id`), counterfactual flip rates by tier |
 | Instructor Report | Technical report with structural factors, downloadable JSON with the full SHAP vector |
 
 The screenshots in `docs/images/` were taken before the Phase 0 changes and will be
@@ -408,14 +451,14 @@ replaced.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/` | Health check, model list, any model that failed to load and why, endpoint index |
-| GET | `/models/metrics` | All model metrics on the test set |
+| GET | `/models/metrics` | All model metrics on the test set, with the 95% intervals saved by the evaluate stage |
 | GET | `/models/{name}/manifest` | Provenance of a trained model: hashes, commit, settings, library versions |
 | POST | `/predict` | Calibrated P(mastery), threshold, flag and risk tier |
 | POST | `/explain/shap` | Exact SHAP explanation, computed live |
 | POST | `/explain/counterfactual` | Minimal edits to reach the threshold |
 | POST | `/explain/lime` | LIME local explanation |
 | POST | `/fairness` | Group-level fairness analysis |
-| POST | `/models/compare` | McNemar test between two models |
+| POST | `/models/compare` | DeLong's ROC-AUC test and McNemar's test at a matched flag rate |
 
 `/predict` and `/explain/shap` return:
 
@@ -433,7 +476,7 @@ replaced.
 field in the request is ignored.
 
 An unknown model name returns 404 with the list of available models. Endpoints that need
-the dataset (metrics, fairness, McNemar) return 503 with the command to run when the
+the dataset (metrics, fairness, model comparison) return 503 with the command to run when the
 pipeline has not been run yet.
 
 ### Example: Predict
@@ -458,13 +501,21 @@ curl -X POST http://127.0.0.1:8000/predict \
   }'
 ```
 
-### Example: Compare Models (McNemar)
+### Example: Compare Models
 
 ```bash
 curl -X POST http://127.0.0.1:8000/models/compare \
   -H "Content-Type: application/json" \
-  -d '{"model_a": "rf", "model_b": "logreg"}'
+  -d '{"model_a": "rf", "model_b": "logreg", "flag_rate": 0.1}'
 ```
+
+The answer has two parts. `auc` is DeLong's test: both ROC-AUCs, their `difference` with
+`difference_lower` and `difference_upper`, `z` and `p_value`. `mcnemar` is the exact
+McNemar test with each model flagging `flag_rate` of the students (default: the training
+at-risk rate): `n01` students model A gets wrong and B gets right, `n10` the reverse,
+`p_value` and `significant`. A single comparison is not Holm-adjusted; `metrics.json` has
+the adjusted p-values for all pairs. API version 3.0.0 changed this response: version 2
+returned one McNemar test with each model at its own threshold.
 
 ---
 
@@ -534,7 +585,7 @@ says structural support is likely needed.
 | Notebook | Contents |
 |----------|----------|
 | `01_data_exploration.ipynb` | Feature distributions by class, correlation heatmap, equity gaps, feature–mastery correlations |
-| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics, 5-fold CV, ROC + at-risk precision–recall + calibration curves, McNemar, learning curves |
+| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics with bootstrap intervals, 5-fold CV, ROC + at-risk precision–recall + calibration curves, DeLong and matched McNemar tests with Holm correction, decision policies, capacity metrics and decision curves, learning curves |
 | `03_xai_deep_dive.ipynb` | SHAP global/local (with additivity check), SHAP–LIME agreement by `student_id`, counterfactual flip rates by tier, fairness on all 3 axes |
 | `04_case_studies.ipynb` | Four students chosen by rule (strong, near the threshold, elevated risk, high risk): profiles, SHAP, counterfactuals, student and instructor text, radar chart |
 
@@ -546,24 +597,26 @@ diffs show code changes only.
 
 ## Test Suite
 
-244 tests across 14 modules, about 75 seconds with coverage (91%). CI fails below 85%.
+279 tests across 16 modules, about 80 seconds with coverage (92%). CI fails below 85%.
 XGBoost and LightGBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
 |------|------:|----------|
 | `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
 | `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
-| `test_foundation.py` | 28 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, the CLI |
-| `test_api.py` | 24 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; 404/422 handling |
+| `test_foundation.py` | 29 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, the CLI |
+| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; model comparison matches `metrics.json`; 404/422 handling |
 | `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
 | `test_explain.py` | 18 | Exact SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
 | `test_counterfactual.py` | 15 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
-| `test_artifacts.py` | 14 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, portable metrics files |
+| `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
+| `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
+| `test_artifacts.py` | 15 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, portable metrics files |
 | `test_fairness.py` | 11 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
 | `test_data_loader.py` | 11 | Stable IDs, split round-trip, stratification, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
 | `test_data_gen.py` | 10 | Shape, ranges, target balance, SES gap, first-gen gap, reproducibility |
-| `test_evaluate.py` | 10 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, McNemar, calibration |
+| `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
 | `test_dashboard.py` | 4 | Headless render of every page for each model and several students, with SHAP shown from the stored rows |
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
@@ -597,7 +650,7 @@ stripping, mypy), so most problems are caught before a commit.
 | API | FastAPI, Pydantic v2, uvicorn |
 | Configuration | pydantic-settings (defaults, `.env`, environment, CLI) |
 | Data | pandas ≥ 2.2, numpy ≥ 2.1, pyarrow (Parquet stores) |
-| Statistics | SciPy (Platt scaling, McNemar) |
+| Statistics | NumPy and SciPy (Platt scaling, bootstrap, DeLong, exact McNemar, Holm) |
 | Testing | pytest, Hypothesis, pytest-cov, nbmake, httpx |
 | Tooling | uv (locked installs), ruff, mypy, pre-commit, nbstripout, Make |
 | Delivery | Docker, Docker Compose, GitHub Actions |

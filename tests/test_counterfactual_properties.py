@@ -111,10 +111,10 @@ def test_status_agrees_with_threshold_and_edits_reproduce_new_prob(model, x):
     for feature, value in cf["edits"].items():
         edited[feature] = value
     p_edited = _proba(model, edited)
-    # edits are stored rounded to 4 decimals, so allow a small tolerance
-    assert abs(p_edited - cf["new_prob"]) < 2e-3
+    # The edits are exactly the values that were scored; new_prob is rounded to 4 decimals
+    assert abs(p_edited - cf["new_prob"]) <= 5e-5 + 1e-12
     if cf["status"] == "flipped":
-        assert p_edited >= threshold - 2e-3
+        assert p_edited >= threshold
     else:
         assert cf["status"] == "not_flipped"
         assert cf["new_prob"] < threshold

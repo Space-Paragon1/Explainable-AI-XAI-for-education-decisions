@@ -13,77 +13,183 @@ not a fixed 0.5.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.stats import rankdata
 from sklearn.calibration import calibration_curve
-from sklearn.metrics import (
-    accuracy_score,
-    average_precision_score,
-    brier_score_loss,
-    f1_score,
-    matthews_corrcoef,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-)
 from sklearn.model_selection import StratifiedKFold
 
 from .decision import decision_threshold, mastery_proba, predict_on_track
+from .inference import delong_test, mcnemar_at_flag_rate
+from .policy import capacity_metrics, expected_cost
+
+# ── Metric primitives ─────────────────────────────────────────────────────────
+# Plain NumPy, so the bootstrap can recompute every metric thousands of times in
+# well under a second. tests/test_inference.py checks each against scikit-learn.
+
+ECE_BINS = 10
 
 
-def expected_calibration_error(y_true, proba, n_bins: int = 10) -> float:
+def roc_auc(y_true, score) -> float:
+    """ROC-AUC (Mann–Whitney U with average ranks for ties); NaN if one class is absent."""
+    y = np.asarray(y_true).astype(bool)
+    n_pos = int(y.sum())
+    n_neg = len(y) - n_pos
+    if n_pos == 0 or n_neg == 0:
+        return float("nan")
+    ranks = rankdata(np.asarray(score, dtype=float))
+    return float((ranks[y].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
+
+
+def average_precision(y_true, score) -> float:
+    """
+    Average precision, as ``sklearn.metrics.average_precision_score``: the sum over
+    distinct score thresholds of (recall gained) × precision; NaN without positives.
+    """
+    y = np.asarray(y_true).astype(bool)
+    n_pos = int(y.sum())
+    if n_pos == 0:
+        return float("nan")
+    s = np.asarray(score, dtype=float)
+    order = np.argsort(-s, kind="mergesort")
+    s_sorted, y_sorted = s[order], y[order]
+    last_of_tie = np.r_[np.diff(s_sorted) != 0, True]
+    tps = np.cumsum(y_sorted)[last_of_tie]
+    fps = np.cumsum(~y_sorted)[last_of_tie]
+    precision = tps / (tps + fps)
+    recall = tps / n_pos
+    return float(np.sum(np.diff(np.r_[0.0, recall]) * precision))
+
+
+def _bins(proba: np.ndarray, n_bins: int) -> tuple[np.ndarray, np.ndarray]:
+    """Equal-width bin index per prediction, and the count in each bin."""
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    idx = np.clip(np.digitize(proba, edges[1:-1], right=True), 0, n_bins - 1)
+    return idx, np.bincount(idx, minlength=n_bins)
+
+
+def expected_calibration_error(y_true, proba, n_bins: int = ECE_BINS) -> float:
     """
     Expected calibration error with equal-width bins: the sample-weighted mean gap
     between predicted probability and observed frequency.
     """
-    y_true = np.asarray(y_true, dtype=float)
-    proba = np.asarray(proba, dtype=float)
-    bins = np.linspace(0.0, 1.0, n_bins + 1)
-    idx = np.clip(np.digitize(proba, bins[1:-1], right=True), 0, n_bins - 1)
-    ece = 0.0
-    for b in range(n_bins):
-        mask = idx == b
-        if mask.any():
-            ece += mask.mean() * abs(proba[mask].mean() - y_true[mask].mean())
-    return float(ece)
+    y = np.asarray(y_true, dtype=float)
+    p = np.asarray(proba, dtype=float)
+    idx, _ = _bins(p, n_bins)
+    sum_p = np.bincount(idx, weights=p, minlength=n_bins)
+    sum_y = np.bincount(idx, weights=y, minlength=n_bins)
+    return float(np.abs(sum_p - sum_y).sum() / len(p))
+
+
+def brier_decomposition(y_true, proba, n_bins: int = ECE_BINS) -> dict[str, float]:
+    """
+    Murphy's decomposition of the Brier score over equal-width bins:
+    Brier ≈ reliability − resolution + uncertainty.
+
+    *Reliability* (lower is better) is miscalibration; *resolution* (higher is
+    better) is how far the bins' outcome rates spread from the base rate, i.e. how
+    much the model separates students; *uncertainty* is the base rate's own
+    variance, the Brier score of always predicting it. The identity is exact only
+    when predictions are constant within each bin.
+    """
+    y = np.asarray(y_true, dtype=float)
+    p = np.asarray(proba, dtype=float)
+    n = len(p)
+    idx, counts = _bins(p, n_bins)
+    sum_p = np.bincount(idx, weights=p, minlength=n_bins)
+    sum_y = np.bincount(idx, weights=y, minlength=n_bins)
+    used = counts > 0
+    base_rate = y.mean()
+    reliability = np.sum((sum_p[used] - sum_y[used]) ** 2 / counts[used]) / n
+    resolution = np.sum(counts[used] * (sum_y[used] / counts[used] - base_rate) ** 2) / n
+    return {
+        "brier_reliability": float(reliability),
+        "brier_resolution": float(resolution),
+        "brier_uncertainty": float(base_rate * (1.0 - base_rate)),
+    }
+
+
+def _ratio(num: float, den: float) -> float:
+    return float(num / den) if den else 0.0
+
+
+def binary_metrics(y_true, proba, threshold: float) -> dict[str, float]:
+    """
+    Every test metric for calibrated P(mastery) ``proba`` and decision ``threshold``
+    (flag at risk when ``proba < threshold``).
+    """
+    y = np.asarray(y_true).astype(int)
+    p = np.asarray(proba, dtype=float)
+    on_track_pred = p >= threshold
+    on_track = y == 1
+    tp = int(np.sum(on_track_pred & on_track))
+    fp = int(np.sum(on_track_pred & ~on_track))  # an at-risk student left unflagged
+    fn = int(np.sum(~on_track_pred & on_track))  # an on-track student flagged
+    tn = int(np.sum(~on_track_pred & ~on_track))  # an at-risk student flagged
+    n = len(y)
+    mcc_den = np.sqrt(float(tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
+    return {
+        # Mastery (on-track) class, kept for continuity with earlier reports
+        "accuracy": _ratio(tp + tn, n),
+        "precision": _ratio(tp, tp + fp),
+        "recall": _ratio(tp, tp + fn),
+        "f1": _ratio(2 * tp, 2 * tp + fp + fn),
+        "roc_auc": roc_auc(y, p),
+        "brier_score": float(np.mean((p - y) ** 2)),
+        "mcc": float((tp * tn - fp * fn) / mcc_den) if mcc_den else 0.0,
+        "mastery_rate_test": _ratio(int(on_track.sum()), n),
+        # At-risk class: the students the system exists to find
+        "at_risk_recall": _ratio(tn, tn + fp),
+        "at_risk_precision": _ratio(tn, tn + fn),
+        "at_risk_f1": _ratio(2 * tn, 2 * tn + fp + fn),
+        "at_risk_pr_auc": average_precision(1 - y, 1.0 - p),
+        "at_risk_rate_test": _ratio(int((~on_track).sum()), n),
+        "flag_rate": _ratio(tn + fn, n),
+        # Calibration and the decision rule
+        "ece": expected_calibration_error(y, p),
+        "mean_predicted_mastery": float(p.mean()),
+        "threshold": float(threshold),
+    }
 
 
 def _metrics_from_predictions(y_true, proba, pred, threshold: float) -> dict:
-    y_true = np.asarray(y_true).astype(int)
-    at_risk_true = 1 - y_true
-    at_risk_pred = 1 - pred
-    return {
-        # Mastery (on-track) class, kept for continuity with earlier reports
-        "accuracy": float(accuracy_score(y_true, pred)),
-        "precision": float(precision_score(y_true, pred, zero_division=0)),
-        "recall": float(recall_score(y_true, pred, zero_division=0)),
-        "f1": float(f1_score(y_true, pred, zero_division=0)),
-        "roc_auc": float(roc_auc_score(y_true, proba)),
-        "brier_score": float(brier_score_loss(y_true, proba)),
-        "mcc": float(matthews_corrcoef(y_true, pred)),
-        "mastery_rate_test": float(np.mean(y_true)),
-        # At-risk class: the students the system exists to find
-        "at_risk_recall": float(recall_score(at_risk_true, at_risk_pred, zero_division=0)),
-        "at_risk_precision": float(precision_score(at_risk_true, at_risk_pred, zero_division=0)),
-        "at_risk_f1": float(f1_score(at_risk_true, at_risk_pred, zero_division=0)),
-        "at_risk_pr_auc": float(average_precision_score(at_risk_true, 1.0 - proba)),
-        "at_risk_rate_test": float(np.mean(at_risk_true)),
-        "flag_rate": float(np.mean(at_risk_pred)),
-        # Calibration and the decision rule
-        "ece": expected_calibration_error(y_true, proba),
-        "mean_predicted_mastery": float(np.mean(proba)),
-        "threshold": float(threshold),
-    }
+    """Kept for callers that already hold hard predictions; ``pred`` must match ``threshold``."""
+    return binary_metrics(y_true, proba, threshold)
 
 
 def evaluate_binary(model, X_test, y_test) -> dict:
     """Full suite of binary classification metrics, using the model's own threshold."""
     proba = mastery_proba(model, X_test)
-    pred = predict_on_track(model, X_test, proba=proba)
-    return _metrics_from_predictions(y_test, proba, pred, decision_threshold(model))
+    return {
+        **binary_metrics(y_test, proba, decision_threshold(model)),
+        **brier_decomposition(y_test, proba),
+    }
+
+
+def holdout_metrics(
+    y_true,
+    proba,
+    threshold: float,
+    *,
+    cost_missed: float,
+    cost_outreach: float,
+    capacities: Sequence[float],
+) -> dict[str, float]:
+    """
+    Everything reported for one model on the test set: the binary metrics, the
+    Brier decomposition, precision/recall at each advisor capacity, and the expected
+    cost per student. One function, so point estimates and bootstrap intervals are
+    computed the same way.
+    """
+    return {
+        **binary_metrics(y_true, proba, threshold),
+        **brier_decomposition(y_true, proba),
+        **capacity_metrics(y_true, proba, capacities),
+        "expected_cost": expected_cost(y_true, proba, threshold, cost_missed, cost_outreach),
+    }
 
 
 CV_METRICS = [
@@ -153,42 +259,42 @@ def compare_models_mcnemar(
     model_b,
     X_test,
     y_test,
+    flag_rate: float | None = None,
+    alpha: float = 0.05,
 ) -> dict:
     """
-    McNemar's test on the two models' hard predictions (each at its own threshold).
+    Exact McNemar test with both models flagging the same share of students.
 
-    Uses the continuity-corrected chi-squared approximation. It compares error
-    *patterns* at the chosen operating points; it does not compare ranking quality
-    (AUC), so two models with the same AUC can still differ here.
+    Each model flags its ``flag_rate`` highest-risk students (default: the share of
+    truly at-risk students in ``y_test``). Matching the operating point means the
+    test compares the models' rankings, not their thresholds: at their own
+    thresholds a model that flags more students would differ for that reason alone.
 
-    Returns
-    -------
-    dict with: n01, n10, statistic, p_value, significant (alpha=0.05)
+    Returns n01 (A wrong, B right), n10 (A right, B wrong), flag_rate, n_flagged,
+    p_value and significant (p < alpha, uncorrected for multiple comparisons).
     """
-    from scipy.stats import chi2
+    y = np.asarray(y_test).astype(int)
+    rate = float(np.mean(y == 0)) if flag_rate is None else float(flag_rate)
+    result = mcnemar_at_flag_rate(
+        y, mastery_proba(model_a, X_test), mastery_proba(model_b, X_test), rate
+    )
+    return {**result, "significant": result["p_value"] < alpha}
 
-    pred_a = predict_on_track(model_a, X_test)
-    pred_b = predict_on_track(model_b, X_test)
-    y_arr = np.array(y_test)
 
-    # n01: A wrong, B correct  |  n10: A correct, B wrong
-    n01 = int(np.sum((pred_a != y_arr) & (pred_b == y_arr)))
-    n10 = int(np.sum((pred_a == y_arr) & (pred_b != y_arr)))
-
-    # Continuity-corrected statistic
-    denom = n01 + n10
-    if denom == 0:
-        return {"n01": 0, "n10": 0, "statistic": 0.0, "p_value": 1.0, "significant": False}
-
-    stat = (abs(n01 - n10) - 1) ** 2 / denom
-    p_value = float(1 - chi2.cdf(stat, df=1))
-
+def compare_models(
+    model_a, model_b, X_test, y_test, flag_rate: float | None = None, level: float = 0.95
+) -> dict:
+    """
+    Two models on the same students: DeLong's test for the difference in ROC-AUC
+    (ranking quality over all thresholds) and the matched-flag-rate McNemar test
+    (who gets flagged at one operating point).
+    """
+    y = np.asarray(y_test).astype(int)
     return {
-        "n01": n01,
-        "n10": n10,
-        "statistic": round(float(stat), 4),
-        "p_value": round(p_value, 4),
-        "significant": p_value < 0.05,
+        "auc": delong_test(
+            y, mastery_proba(model_a, X_test), mastery_proba(model_b, X_test), level=level
+        ),
+        "mcnemar": compare_models_mcnemar(model_a, model_b, X_test, y, flag_rate, 1.0 - level),
     }
 
 

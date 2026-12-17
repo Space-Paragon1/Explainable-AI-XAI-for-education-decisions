@@ -67,6 +67,28 @@ if cv_rows:
 else:
     st.info("No cross-validation data found. Run `scripts/run_all.py` to generate.")
 
+# ── Brier score decomposition ─────────────────────────────────────────────
+decomposition = [
+    {
+        "Model": MODEL_LABELS.get(mname, mname),
+        "Brier score": f"{m['brier_score']:.4f}",
+        "Reliability (lower is better)": f"{m['brier_reliability']:.4f}",
+        "Resolution (higher is better)": f"{m['brier_resolution']:.4f}",
+        "Uncertainty": f"{m['brier_uncertainty']:.4f}",
+    }
+    for mname in all_models
+    if "brier_reliability" in (m := saved_metrics.get(mname, {}).get("metrics", {}))
+]
+if decomposition:
+    st.markdown("#### Brier Score Decomposition (test set)")
+    st.dataframe(pd.DataFrame(decomposition), width="stretch", hide_index=True)
+    st.caption(
+        "Brier ≈ reliability − resolution + uncertainty (Murphy, 1973; exact when predictions "
+        "within each of the 10 bins are equal). Reliability is calibration error; resolution "
+        "is how far the model's groups of students move away from the base rate; uncertainty "
+        "is the base rate's own variance, the same for every model."
+    )
+
 # ── SHAP vs LIME agreement across all students ────────────────────────────
 st.markdown("---")
 st.markdown("#### SHAP vs LIME Top-5 Agreement (across test set)")

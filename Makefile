@@ -31,7 +31,7 @@ DATASET := $(DATA_DIR)/student_data.csv
 CONFIG  := $(STAMPS)/config.json
 DATA_CONFIG := $(STAMPS)/data-config.json
 
-CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/data_loader.py $(PKG)/pipeline.py
+CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/policy.py $(PKG)/data_loader.py $(PKG)/pipeline.py
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
@@ -42,7 +42,7 @@ all: report explain ## Run every pipeline stage (cached)
 data: $(STAMPS)/data ## Generate the synthetic dataset (kept if already up to date)
 train: $(STAMPS)/train ## Split, train and calibrate the models
 explain: $(STAMPS)/explain ## SHAP for every test student, LIME for a sample
-evaluate: $(OUTPUTS_DIR)/metrics/metrics.json ## Test metrics, CV and McNemar tests
+evaluate: $(OUTPUTS_DIR)/metrics/metrics.json ## Test metrics with CIs, decision policies, CV, model tests
 fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
 report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 
@@ -73,7 +73,7 @@ $(STAMPS)/explain: $(STAMPS)/train $(PKG)/explain.py $(PKG)/lime_explain.py
 	$(XAI) explain
 	@touch $@
 
-$(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/decision.py
+$(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/decision.py $(PKG)/inference.py
 	$(XAI) evaluate
 
 $(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py

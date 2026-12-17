@@ -94,6 +94,7 @@ def pipeline_run(tmp_path_factory):
         models=PIPELINE_MODELS,
         lime_n=8,
         run_cv=False,
+        bootstrap_samples=200,
     )
     results = run_all(settings)
     paths = Paths(data_dir=settings.data_dir, outputs_dir=settings.outputs_dir)

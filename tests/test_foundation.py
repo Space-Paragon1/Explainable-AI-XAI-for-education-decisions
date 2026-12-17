@@ -322,6 +322,18 @@ def test_cli_rejects_unknown_models():
         cli.main(["train", "--models", "svm"])
 
 
+def test_cli_sets_the_decision_policy_and_bootstrap_size():
+    parse = cli.build_parser().parse_args
+    assert cli.settings_from_args(parse(["train", "--policy", "cost"])).decision_policy == "cost"
+    cfg = cli.settings_from_args(parse(["run", "--policy", "capacity", "--bootstrap", "500"]))
+    assert (cfg.decision_policy, cfg.bootstrap_samples) == ("capacity", 500)
+    assert (
+        cli.settings_from_args(parse(["evaluate", "--bootstrap", "300"])).bootstrap_samples == 300
+    )
+    with pytest.raises(SystemExit):
+        parse(["train", "--policy", "lottery"])
+
+
 def test_cli_runs_stages_end_to_end(tmp_path, capsys):
     common = [
         "--data-dir",

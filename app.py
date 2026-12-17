@@ -27,7 +27,8 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))  # run from a checkout without ins
 
 from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.counterfactual import generate_counterfactual
-from xai_ed.evaluate import compare_models_mcnemar, evaluate_binary
+from xai_ed.evaluate import compare_models as compare_two_models
+from xai_ed.evaluate import evaluate_binary
 from xai_ed.fairness import compute_fairness_metrics
 from xai_ed.lime_explain import lime_weights_for_row
 from xai_ed.logs import configure_logging
@@ -35,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "2.3.0"
+API_VERSION = "3.0.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -135,6 +136,13 @@ class FairnessRequest(BaseModel):
 class CompareRequest(BaseModel):
     model_a: str = Field("rf", examples=["rf"])
     model_b: str = Field("logreg", examples=["logreg"])
+    flag_rate: float | None = Field(
+        None,
+        gt=0,
+        lt=1,
+        description="Share of students each model flags for the McNemar test "
+        "(default: the training at-risk rate, or XAI_ED_MATCHED_FLAG_RATE)",
+    )
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -178,11 +186,20 @@ async def root() -> dict[str, Any]:
 async def get_metrics() -> dict[str, Any]:
     service = svc()
     data = service.require_data()
+    models = service.models()
+    saved = service.metrics()
     return {
         "metrics": {
             name: evaluate_binary(trained.pipeline, data.X_test, data.y_test)
-            for name, trained in service.models().items()
-        }
+            for name, trained in models.items()
+        },
+        # From the evaluate stage (bootstrap intervals are too slow to recompute per request)
+        "confidence_intervals": {
+            name: saved[name]["confidence_intervals"]
+            for name in models
+            if "confidence_intervals" in saved.get(name, {})
+        },
+        "evaluation": saved.get("evaluation", {}),
     }
 
 
@@ -301,10 +318,20 @@ async def fairness(req: FairnessRequest) -> dict[str, Any]:
     return {"model": req.model, **result}
 
 
-@app.post("/models/compare", summary="McNemar significance test between two models")
+@app.post(
+    "/models/compare",
+    summary="Do two models differ? DeLong's AUC test and McNemar at a matched flag rate",
+)
 async def compare_models(req: CompareRequest) -> dict[str, Any]:
     service = svc()
     data = service.require_data()
     a, b = service.model(req.model_a), service.model(req.model_b)
-    result = compare_models_mcnemar(a.pipeline, b.pipeline, data.X_test, data.y_test)
+    result = compare_two_models(
+        a.pipeline,
+        b.pipeline,
+        data.X_test,
+        data.y_test,
+        flag_rate=req.flag_rate if req.flag_rate is not None else service.matched_flag_rate(),
+        level=service.settings.ci_level,
+    )
     return {"model_a": req.model_a, "model_b": req.model_b, **result}

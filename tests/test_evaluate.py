@@ -10,6 +10,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from xai_ed.evaluate import (
+    compare_models,
     compare_models_mcnemar,
     cross_validate_model,
     evaluate_binary,
@@ -124,7 +125,28 @@ def test_mcnemar_identical_models(X_y, trained_logreg):
 def test_mcnemar_keys(X_y, trained_logreg):
     X, y = X_y
     result = compare_models_mcnemar(trained_logreg, trained_logreg, X, y)
-    assert {"n01", "n10", "statistic", "p_value", "significant"} == set(result.keys())
+    assert {"n01", "n10", "p_value", "significant", "flag_rate", "n_flagged"} == set(result)
+
+
+def test_mcnemar_flags_the_same_share_for_both_models(X_y, trained_logreg):
+    """The default flag rate is the at-risk share, applied to both models alike."""
+    X, y = X_y
+    result = compare_models_mcnemar(trained_logreg, trained_logreg, X, y)
+    assert result["flag_rate"] == pytest.approx(np.mean(np.asarray(y) == 0))
+    assert result["n_flagged"] == round(result["flag_rate"] * len(y))
+    assert compare_models_mcnemar(trained_logreg, trained_logreg, X, y, 0.1)["n_flagged"] == round(
+        0.1 * len(y)
+    )
+
+
+def test_compare_models_reports_both_tests(X_y, trained_logreg):
+    X, y = X_y
+    dummy = _make_dummy_pipeline(strategy="stratified")
+    dummy.fit(np.array(X), np.array(y))
+    result = compare_models(trained_logreg, dummy, np.array(X), y)
+    assert set(result) == {"auc", "mcnemar"}
+    assert result["auc"]["difference"] > 0  # the real model ranks better than chance
+    assert 0.0 <= result["mcnemar"]["p_value"] <= 1.0
 
 
 def test_mcnemar_p_value_range(X_y, trained_logreg):

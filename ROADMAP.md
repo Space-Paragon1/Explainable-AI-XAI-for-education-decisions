@@ -49,6 +49,15 @@ uncorrected for multiplicity. Finding 10: Python ≥ 3.10 and `libomp` are docum
 calibration now have tests; CI, pinning, packaging, a LICENSE and splitting `dashboard.py` remain
 for Phase 1. Finding 6 is unchanged.
 
+**After Phase 1 (16 Dec 2026):** finding 10 is fixed: CI on every push, a lockfile, packaging,
+a LICENSE, notebooks rendered with outputs, and the dashboard split into pages.
+
+**After the first Phase 2 milestone (16 Dec 2026):** finding 5 is fixed. McNemar's test now
+compares models that flag the same number of students (the training at-risk rate, 23.5%),
+DeLong's test compares their ROC-AUCs, and both are Holm-corrected across the six pairs. No
+pair differs on either test: the largest AUC difference is 0.023 (LogReg vs LightGBM, 95% CI
+−0.003 to 0.049, Holm p = 0.46), and LogReg vs RF has McNemar Holm p = 0.36.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -180,7 +189,7 @@ an explainability tool that explains the wrong person is worse than no tool at a
 
 **Goal:** anyone can clone the repo, run one command and get the same numbers, and every change is checked automatically.
 
-**Status: complete locally (16 Dec 2026); the CI criterion is met once the workflows run on GitHub.** Evidence for the exit criteria:
+**Status: complete (16 Dec 2026).** Evidence for the exit criteria:
 - *`make all` reproduces `metrics.json` exactly:* three runs from scratch, two of them at the
   same time to vary thread timing, gave byte-identical `metrics.json`, `fairness.json`,
   `report.md` and `splits.json`, and the committed dataset regenerates byte for byte. The
@@ -191,8 +200,8 @@ an explainability tool that explains the wrong person is worse than no tool at a
 - *`docker compose up` serves the API and dashboard:* the pipeline container finishes, the API
   answers every endpoint with all four models loaded, the dashboard's health check passes and
   its pages render, and model manifests carry the git commit passed in at build time.
-- *CI green:* not yet observed. Ruff, mypy, pre-commit, the tests, the notebooks and the
-  Docker build all pass locally; GitHub Actions cannot be run before the first push.
+- *CI green:* the first push to GitHub passed every job: lint and types, the tests on Ubuntu
+  and macOS with Python 3.11 and 3.12, the notebooks, and the Docker build.
 - Across operating systems, Logistic Regression and LightGBM match exactly; Random Forest and
   XGBoost differ slightly between the macOS and Linux builds of the same library versions
   (ROC-AUC within 0.003). Thread count was ruled out, so results are reproducible per platform.
@@ -244,7 +253,23 @@ an explainability tool that explains the wrong person is worse than no tool at a
 
 **Goal:** every number survives peer review, and results hold beyond one synthetic dataset.
 
-### 2a. Simulator 2.0: a structural causal model
+**Status: in progress.** The first milestone, evaluation that holds up (most of 2c), is done
+(16 Dec 2026):
+- Every test metric in `metrics.json`, the report, the API and the dashboard carries a 95%
+  percentile-bootstrap interval (2,000 resamples of test students, seeded, so reruns are
+  byte-identical). The metrics themselves now come from one vectorized implementation, checked
+  against scikit-learn on generated inputs with heavy ties.
+- The operating point is chosen by a stated policy (`XAI_ED_DECISION_POLICY`): catch a target
+  share of at-risk students (the default, 80%), minimise a stated cost, or flag what advisors can
+  reach. The report shows all three, with the cost ratio each threshold implies: the 80% target
+  amounts to valuing a missed at-risk student at about 4 unneeded outreaches.
+- Finding: with intervals and corrected tests, **the four models cannot be told apart** on this
+  dataset. That is what finding 9 predicted for a linear simulator, and it is the case for 2a.
+- Found on the way: counterfactuals reported edits rounded *after* scoring them, and the
+  property tests found a Random Forest student whose rounded edits moved P(mastery) by 0.011.
+  Edits are now rounded before they are scored, so they reproduce the reported probability.
+
+ Simulator 2.0: a structural causal model
 - [ ] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
 - [ ] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds), missing data that is not missing at random, label noise, and weekly trajectories.
 - [ ] Return the **true** p(mastery) and the true per-feature effects, so Phase 3 can score against them.
@@ -258,9 +283,14 @@ an explainability tool that explains the wrong person is worse than no tool at a
 
 ### 2c. Evaluation that holds up
 - [ ] Nested cross-validation with Optuna tuning, repeated stratified CV, and a held-out audit set used only for the final fairness report.
-- [ ] Bootstrap 95% CIs on every metric. DeLong's test for AUC differences. McNemar only at matched operating points, with Holm correction.
-- [ ] Calibration: ECE, reliability diagrams, Brier decomposition.
-- [ ] **Decision-focused evaluation:** pick the threshold from an explicit cost of a missed at-risk student versus an unnecessary outreach; report precision@k under advisor capacity (e.g. top 10% of a cohort); decision-curve analysis (net benefit).
+- [x] Bootstrap 95% CIs on every metric. DeLong's test for AUC differences. McNemar only at matched operating points, with Holm correction.
+  Test metrics, capacity metrics and expected cost have intervals; DeLong reports the AUC
+  difference with its own interval. Fairness gaps get theirs in Phase 4 (ticket 10).
+- [x] Calibration: ECE, reliability diagrams, Brier decomposition.
+- [x] **Decision-focused evaluation:** pick the threshold from an explicit cost of a missed at-risk student versus an unnecessary outreach; report precision@k under advisor capacity (e.g. top 10% of a cohort); decision-curve analysis (net benefit).
+  Three policies (`recall`, `cost`, `capacity`), each fitted on out-of-fold training
+  predictions; precision and recall at 5%, 10% and 20% capacity; decision curves in the
+  report, notebook 02 and the dashboard, which also has a what-if panel for costs and capacity.
 - [ ] **Glass-box baselines:** Explainable Boosting Machine (InterpretML), a sparse GAM and a point-based scoring system. If one matches the black boxes, say so; for high-stakes decisions that is the result that matters (Rudin, 2019).
 - [ ] **Uncertainty:** conformal prediction (MAPIE) with coverage guarantees, plus an "uncertain: refer to a human" band.
 

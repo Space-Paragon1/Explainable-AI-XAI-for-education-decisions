@@ -36,6 +36,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .config import ALL_MODELS, DEFAULT_TARGET_AT_RISK_RECALL, ModelName
+from .policy import Policy, policy_threshold, recall_threshold
 
 if TYPE_CHECKING:
     from .settings import Settings
@@ -169,19 +170,7 @@ def predict_in_tree_order(pipeline: Pipeline) -> Pipeline:
     return pipeline
 
 
-def choose_threshold(y_true, p_mastery, target_at_risk_recall: float) -> float:
-    """
-    Smallest threshold t such that flagging ``p_mastery < t`` catches at least
-    ``target_at_risk_recall`` of the truly at-risk students (y == 0).
-    """
-    y_true = np.asarray(y_true)
-    p_mastery = np.asarray(p_mastery, dtype=float)
-    at_risk_scores = np.sort(p_mastery[y_true == 0])
-    if len(at_risk_scores) == 0:
-        return 0.5
-    k = int(np.ceil(target_at_risk_recall * len(at_risk_scores)))
-    k = min(max(k, 1), len(at_risk_scores))
-    return float(np.nextafter(at_risk_scores[k - 1], 1.0))
+choose_threshold = recall_threshold  # the name earlier code and notebooks use
 
 
 def fit_platt(scores, y) -> tuple[float, float]:
@@ -217,10 +206,13 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
     -----------------
     base_            : base Pipeline refitted on all training data
     platt_a_, platt_b_ : calibrated log-odds of mastery = platt_a_ * base_score + platt_b_
-    threshold_       : flag at risk when calibrated P(mastery) < threshold_
+    threshold_       : flag at risk when calibrated P(mastery) < threshold_, chosen by
+                       ``policy`` on the out-of-fold predictions (see ``xai_ed.policy``)
     score_space_     : output space of the base score ("log-odds" or "probability")
     background_      : sample of training rows, used as the SHAP / LIME background
     oof_summary_     : out-of-fold diagnostics used to pick the threshold
+    oof_p_mastery_, oof_y_ : the out-of-fold predictions and labels themselves, so the
+                       threshold another policy would choose can be computed later
     """
 
     def __init__(
@@ -230,12 +222,32 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
         target_at_risk_recall: float = DEFAULT_TARGET_AT_RISK_RECALL,
         background_size: int = 200,
         random_state: int = 42,
+        policy: Policy = "recall",
+        cost_missed: float = 5.0,
+        cost_outreach: float = 1.0,
+        capacity: float = 0.2,
     ):
         self.base = base
         self.cv = cv
         self.target_at_risk_recall = target_at_risk_recall
         self.background_size = background_size
         self.random_state = random_state
+        self.policy = policy
+        self.cost_missed = cost_missed
+        self.cost_outreach = cost_outreach
+        self.capacity = capacity
+
+    def policy_threshold(self, policy: Policy | None = None) -> float:
+        """The threshold ``policy`` (default: this model's own) picks on the out-of-fold predictions."""
+        return policy_threshold(
+            policy or self.policy,
+            self.oof_y_,
+            self.oof_p_mastery_,
+            target_at_risk_recall=self.target_at_risk_recall,
+            cost_missed=self.cost_missed,
+            cost_outreach=self.cost_outreach,
+            capacity=self.capacity,
+        )
 
     def fit(self, X, y):
         X = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X)
@@ -250,11 +262,14 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
         self.platt_a_, self.platt_b_ = fit_platt(oof_score, y.to_numpy())
 
         oof_p = expit(self.platt_a_ * oof_score + self.platt_b_)
-        self.threshold_ = choose_threshold(y.to_numpy(), oof_p, self.target_at_risk_recall)
+        self.oof_p_mastery_ = oof_p
+        self.oof_y_ = y.to_numpy()
+        self.threshold_ = self.policy_threshold()
 
         flagged = oof_p < self.threshold_
         at_risk = y.to_numpy() == 0
         self.oof_summary_ = {
+            "policy": self.policy,
             "target_at_risk_recall": float(self.target_at_risk_recall),
             "at_risk_recall": float(flagged[at_risk].mean()) if at_risk.any() else float("nan"),
             "at_risk_precision": float(at_risk[flagged].mean()) if flagged.any() else float("nan"),
@@ -292,10 +307,13 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
 
 def build_calibrated_model(
     model_name: ModelName,
-    target_at_risk_recall: float = DEFAULT_TARGET_AT_RISK_RECALL,
+    target_at_risk_recall: float | None = None,
     settings: Settings | None = None,
 ) -> CalibratedModel:
-    """A ``CalibratedModel`` configured from ``settings`` (the environment by default)."""
+    """
+    A ``CalibratedModel`` configured from ``settings`` (the environment by default).
+    ``target_at_risk_recall``, when given, overrides the settings' recall target.
+    """
     from .settings import Settings
 
     cfg = settings if settings is not None else Settings()
@@ -306,9 +324,15 @@ def build_calibrated_model(
             random_state=cfg.random_state,
         ),
         cv=cfg.calibration_folds,
-        target_at_risk_recall=target_at_risk_recall,
+        target_at_risk_recall=(
+            cfg.target_at_risk_recall if target_at_risk_recall is None else target_at_risk_recall
+        ),
         background_size=cfg.background_size,
         random_state=cfg.random_state,
+        policy=cfg.decision_policy,
+        cost_missed=cfg.cost_missed_at_risk,
+        cost_outreach=cfg.cost_unneeded_outreach,
+        capacity=cfg.outreach_capacity,
     )
 
 
@@ -316,7 +340,7 @@ def train(
     model_name: ModelName,
     X_train,
     y_train,
-    target_at_risk_recall: float = DEFAULT_TARGET_AT_RISK_RECALL,
+    target_at_risk_recall: float | None = None,
     settings: Settings | None = None,
 ) -> TrainedModel:
     model = build_calibrated_model(model_name, target_at_risk_recall, settings=settings)
@@ -331,5 +355,5 @@ def save_model(trained: TrainedModel, path: str) -> None:
 def load_model(path: str) -> TrainedModel:
     obj = joblib.load(path)
     if not isinstance(obj, TrainedModel):
-        raise TypeError(f"{path} does not contain a TrainedModel; re-run scripts/run_all.py.")
+        raise TypeError(f"{path} does not contain a TrainedModel; retrain with `make train`.")
     return obj

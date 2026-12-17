@@ -119,11 +119,38 @@ def test_counterfactual_never_edits_stress(client):
 
 
 def test_metrics_report_at_risk_fields(client, pipeline_run):
-    metrics = client.get("/models/metrics").json()["metrics"]
+    body = client.get("/models/metrics").json()
+    metrics = body["metrics"]
     assert set(metrics) == set(pipeline_run.models)
     for m in metrics.values():
         for key in ("at_risk_recall", "at_risk_precision", "at_risk_pr_auc", "ece", "threshold"):
             assert key in m
+    # Saved intervals bracket the live point estimates (same models, same students)
+    assert set(body["confidence_intervals"]) == set(pipeline_run.models)
+    for name, intervals in body["confidence_intervals"].items():
+        lo, hi = intervals["roc_auc"]
+        assert lo <= metrics[name]["roc_auc"] <= hi
+    assert body["evaluation"]["decision_policy"] == "recall"
+
+
+def test_compare_runs_delong_and_matched_mcnemar(client, pipeline_run):
+    saved = pipeline_run.results["mcnemar_tests"][0]  # the first pair, as the pipeline ran it
+    pair = {"model_a": saved["model_a"], "model_b": saved["model_b"]}
+    body = client.post("/models/compare", json=pair).json()
+    auc, mc = body["auc"], body["mcnemar"]
+    metrics = client.get("/models/metrics").json()["metrics"]
+    assert auc["auc_a"] == pytest.approx(metrics[pair["model_a"]]["roc_auc"])
+    assert auc["auc_b"] == pytest.approx(metrics[pair["model_b"]]["roc_auc"])
+    assert 0.0 <= auc["p_value"] <= 1.0
+    # By default both models flag the training at-risk rate, as in metrics.json
+    assert mc["flag_rate"] == pytest.approx(saved["flag_rate"])
+    assert (mc["n01"], mc["n10"]) == (saved["n01"], saved["n10"])
+
+    custom = client.post("/models/compare", json={**pair, "flag_rate": 0.1}).json()["mcnemar"]
+    assert custom["flag_rate"] == 0.1
+    assert custom["n_flagged"] == round(0.1 * pipeline_run.results["split"]["n_test"])
+    response = client.post("/models/compare", json={**pair, "flag_rate": 1.5})
+    assert response.status_code == 422
 
 
 def test_unknown_model_is_404(client):

@@ -11,7 +11,9 @@ Artifacts under ``settings.outputs_dir``:
     splits.json                               train/test student IDs (single source of truth)
     models/{model}.joblib                     calibrated models with their thresholds
     models/{model}.manifest.json              provenance: git, data hash, versions, config
-    metrics/metrics.json                      test metrics, CV, calibration, McNemar
+    metrics/metrics.json                      test metrics with confidence intervals, decision
+                                              policies and curves, CV, calibration, and
+                                              pairwise tests (DeLong, McNemar; Holm-adjusted)
     metrics/fairness.json                     group fairness per model and demographic
     explanations/{model}_shap_values.parquet  full SHAP vectors for every test student
     explanations/{model}_lime_values.parquet  LIME weights for a sample of test students
@@ -30,21 +32,32 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .config import DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, ModelName
 from .data_gen import generate_student_dataset
 from .data_loader import file_sha256, load_frame, load_split_frames, make_split, save_split
+from .decision import decision_threshold, mastery_proba
 from .evaluate import (
-    compare_models_mcnemar,
+    binary_metrics,
     cross_validate_model,
-    evaluate_binary,
+    holdout_metrics,
     round_floats,
     save_metrics,
 )
 from .explain import explain_with_shap
 from .fairness import compute_fairness_metrics
+from .inference import bootstrap_intervals, delong_test, holm, mcnemar_at_flag_rate
 from .manifest import build_manifest, update_manifest_metrics, write_manifest
+from .policy import (
+    DECISION_CURVE_THRESHOLDS,
+    POLICIES,
+    expected_cost,
+    implied_cost_ratio,
+    net_benefit,
+    net_benefit_flag_all,
+)
 from .service import XaiService
 from .settings import Settings
 from .train_model import CalibratedModel, TrainedModel, build_calibrated_model, save_model, train
@@ -231,11 +244,20 @@ def stage_explain(
 
 
 def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None) -> dict[str, Any]:
-    """Test metrics, cross-validation, calibration and McNemar tests → metrics.json."""
+    """
+    Test metrics with bootstrap confidence intervals, the decision policy and its
+    alternatives, decision curves, cross-validation, calibration, and pairwise model
+    comparisons (DeLong for AUC, McNemar at a matched flag rate, both Holm-adjusted)
+    → metrics.json.
+    """
     models = models if models is not None else _trained_models(cfg)
     train_df, test_df = _frames(cfg)
     X_train, y_train = train_df[FEATURE_COLUMNS], train_df[TARGET_COLUMN].astype(int)
     X_test, y_test = test_df[FEATURE_COLUMNS], test_df[TARGET_COLUMN].astype(int)
+    y = y_test.to_numpy()
+    alpha = 1.0 - cfg.ci_level
+    flag_rate = cfg.matched_flag_rate or float(np.mean(y_train.to_numpy() == 0))
+    costs = {"cost_missed": cfg.cost_missed_at_risk, "cost_outreach": cfg.cost_unneeded_outreach}
 
     results: dict[str, Any] = {
         "split": {
@@ -245,11 +267,41 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
             "data_sha256": file_sha256(cfg.dataset_path),
         },
         "target_at_risk_recall": cfg.target_at_risk_recall,
+        "evaluation": {
+            "decision_policy": cfg.decision_policy,
+            "target_at_risk_recall": cfg.target_at_risk_recall,
+            "cost_missed_at_risk": cfg.cost_missed_at_risk,
+            "cost_unneeded_outreach": cfg.cost_unneeded_outreach,
+            "outreach_capacity": cfg.outreach_capacity,
+            "capacity_report": cfg.capacity_report,
+            "ci_level": cfg.ci_level,
+            "ci_method": f"percentile bootstrap, {cfg.bootstrap_samples} resamples of test students",
+            "bootstrap_seed": cfg.random_state,
+            "matched_flag_rate": flag_rate,
+            "multiple_comparisons": "Holm–Bonferroni within each family of pairwise tests",
+        },
+        "decision_curve": {
+            "risk_thresholds": DECISION_CURVE_THRESHOLDS.tolist(),
+            "flag_all": net_benefit_flag_all(y, DECISION_CURVE_THRESHOLDS).tolist(),
+            "flag_none": [0.0] * len(DECISION_CURVE_THRESHOLDS),
+        },
     }
 
+    p_test: dict[str, np.ndarray] = {}
     for name, trained in models.items():
         model = trained.pipeline
-        metrics = evaluate_binary(model, X_test, y_test)
+        p = mastery_proba(model, X_test)
+        p_test[name] = p
+        threshold = decision_threshold(model)
+
+        def metric_fn(yy: np.ndarray, pp: np.ndarray, t: float = threshold) -> dict[str, float]:
+            return holdout_metrics(yy, pp, t, capacities=cfg.capacity_report, **costs)
+
+        metrics = metric_fn(y, p)
+        intervals = bootstrap_intervals(
+            y, p, metric_fn, n_boot=cfg.bootstrap_samples, level=cfg.ci_level, seed=cfg.random_state
+        )
+        intervals.pop("threshold", None)  # fixed on training data, not a test statistic
         logger.info(
             "model_evaluated",
             extra={
@@ -260,6 +312,7 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
                 "ece": metrics["ece"],
             },
         )
+
         cv: dict[str, Any] = {}
         if cfg.run_cv:
             target = float(getattr(model, "target_at_risk_recall", cfg.target_at_risk_recall))
@@ -278,8 +331,12 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
                     "cv_at_risk_recall": cv["at_risk_recall"]["mean"],
                 },
             )
+
         results[name] = {
             "metrics": metrics,
+            "confidence_intervals": {k: list(v) for k, v in intervals.items()},
+            "decision": _decision(model, y, p, threshold, cfg),
+            "decision_curve": net_benefit(y, p, DECISION_CURVE_THRESHOLDS).tolist(),
             "cross_validation": cv,
             "calibration": _calibration(model) if isinstance(model, CalibratedModel) else {},
         }
@@ -287,17 +344,54 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
 
     names = list(models)
     if len(names) >= 2:
-        pairs = []
-        for i, a in enumerate(names):
-            for b in names[i + 1 :]:
-                mc = compare_models_mcnemar(models[a].pipeline, models[b].pipeline, X_test, y_test)
-                logger.info("mcnemar", extra={"model_a": a, "model_b": b, "p_value": mc["p_value"]})
-                pairs.append({"model_a": a, "model_b": b, **mc})
-        results["mcnemar_tests"] = pairs
+        pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1 :]]
+        auc_tests: list[dict[str, Any]] = [
+            {"model_a": a, "model_b": b, **delong_test(y, p_test[a], p_test[b], cfg.ci_level)}
+            for a, b in pairs
+        ]
+        mcnemar_tests: list[dict[str, Any]] = [
+            {"model_a": a, "model_b": b, **mcnemar_at_flag_rate(y, p_test[a], p_test[b], flag_rate)}
+            for a, b in pairs
+        ]
+        for family in (auc_tests, mcnemar_tests):
+            for test, p_holm in zip(family, holm([t["p_value"] for t in family]), strict=True):
+                test["p_holm"] = p_holm
+                test["significant"] = p_holm < alpha
+        for t in auc_tests:
+            logger.info(
+                "auc_compared",
+                extra={"model_a": t["model_a"], "model_b": t["model_b"], "p_holm": t["p_holm"]},
+            )
+        results["auc_tests"] = auc_tests
+        results["mcnemar_tests"] = mcnemar_tests
 
     save_metrics(results, cfg.metrics_dir / "metrics.json")
     logger.info("metrics_saved", extra={"path": str(cfg.metrics_dir / "metrics.json")})
     return results
+
+
+def _decision(model: Any, y: np.ndarray, p: np.ndarray, threshold: float, cfg: Settings) -> dict:
+    """The model's operating point, and what each policy would have chosen instead."""
+    costs = {"cost_missed": cfg.cost_missed_at_risk, "cost_outreach": cfg.cost_unneeded_outreach}
+
+    def outcome(t: float) -> dict[str, float]:
+        m = binary_metrics(y, p, t)
+        return {
+            "threshold": t,
+            "implied_cost_ratio": implied_cost_ratio(t),
+            "at_risk_recall": m["at_risk_recall"],
+            "at_risk_precision": m["at_risk_precision"],
+            "flag_rate": m["flag_rate"],
+            "expected_cost": expected_cost(y, p, t, **costs),
+        }
+
+    decision: dict[str, Any] = {
+        "policy": getattr(model, "policy", "recall"),
+        **outcome(threshold),
+    }
+    if isinstance(model, CalibratedModel) and hasattr(model, "oof_p_mastery_"):
+        decision["alternatives"] = {pol: outcome(model.policy_threshold(pol)) for pol in POLICIES}
+    return decision
 
 
 def stage_fairness(cfg: Settings, models: dict[str, TrainedModel] | None = None) -> dict[str, Any]:
@@ -337,6 +431,36 @@ def _fmt(value: Any, digits: int = 3) -> str:
     return f"{value:.{digits}f}" if isinstance(value, int | float) else "—"
 
 
+def _with_ci(result: dict[str, Any], key: str, digits: int = 3) -> str:
+    """``0.804 [0.781, 0.826]``: a test metric with its confidence interval, if there is one."""
+    value = result.get("metrics", {}).get(key)
+    ci = result.get("confidence_intervals", {}).get(key)
+    if ci is None:
+        return _fmt(value, digits)
+    return f"{_fmt(value, digits)} [{_fmt(ci[0], digits)}, {_fmt(ci[1], digits)}]"
+
+
+def _useful_range(curve: list[float], flag_all: list[float], pts: list[float]) -> str:
+    """The risk thresholds at which the model beats both flagging everyone and no one."""
+    better = [
+        pt for pt, nb, nb_all in zip(pts, curve, flag_all, strict=True) if nb > max(nb_all, 0.0)
+    ]
+    return f"{min(better):.2f}–{max(better):.2f}" if better else "none"
+
+
+def _report_policy_line(ev: dict[str, Any]) -> str:
+    policy = ev.get("decision_policy", "recall")
+    detail = {
+        "recall": f"catch {ev.get('target_at_risk_recall')} of at-risk students",
+        "cost": (
+            f"minimise cost, a missed at-risk student costing {ev.get('cost_missed_at_risk')} "
+            f"× an unneeded outreach ({ev.get('cost_unneeded_outreach')})"
+        ),
+        "capacity": f"flag the {ev.get('outreach_capacity')} share advisors can reach",
+    }.get(policy, "")
+    return f"Decision policy: **{policy}** ({detail}), fitted on out-of-fold training predictions."
+
+
 def stage_report(cfg: Settings) -> Path:
     """A Markdown summary of metrics.json and fairness.json → report.md."""
     svc = XaiService(cfg)
@@ -347,40 +471,137 @@ def stage_report(cfg: Settings) -> Path:
         )
 
     split = metrics.get("split", {})
+    ev = metrics.get("evaluation", {})
+    level = ev.get("ci_level")
     lines = [
         "# XAI-ED run report",
         "",
         f"Students: {split.get('n_train', '?')} train / {split.get('n_test', '?')} test "
-        f"(split seed {split.get('seed', '?')}, data sha256 `{str(split.get('data_sha256', ''))[:12]}`). "
-        f"Each threshold targets at-risk recall {metrics.get('target_at_risk_recall')}.",
+        f"(split seed {split.get('seed', '?')}, data sha256 `{str(split.get('data_sha256', ''))[:12]}`).",
+        "",
+        _report_policy_line(ev)
+        if ev
+        else f"Each threshold targets at-risk recall {metrics.get('target_at_risk_recall')}.",
+    ]
+    if level:
+        lines += ["", f"Brackets: {level:.0%} confidence intervals ({ev.get('ci_method')})."]
+    lines += [
         "",
         "## Test metrics",
         "",
-        "| Model | Threshold | At-risk recall | At-risk precision | At-risk PR-AUC | ROC-AUC | ECE | CV ROC-AUC |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Model | Threshold | At-risk recall | At-risk precision | ROC-AUC | ECE | CV ROC-AUC |",
+        "|---|---|---|---|---|---|---|",
     ]
     model_names = [k for k, v in metrics.items() if isinstance(v, dict) and "metrics" in v]
     for name in model_names:
-        m = metrics[name]["metrics"]
-        thr = metrics[name].get("calibration", {}).get("threshold")
-        cv = metrics[name].get("cross_validation", {}).get("roc_auc", {})
+        r = metrics[name]
+        thr = r.get("calibration", {}).get("threshold", r["metrics"].get("threshold"))
+        cv = r.get("cross_validation", {}).get("roc_auc", {})
         cv_txt = f"{_fmt(cv.get('mean'))} ± {_fmt(cv.get('std'))}" if cv else "—"
         lines.append(
-            f"| {name} | {_fmt(thr)} | {_fmt(m.get('at_risk_recall'))} | "
-            f"{_fmt(m.get('at_risk_precision'))} | {_fmt(m.get('at_risk_pr_auc'))} | "
-            f"{_fmt(m.get('roc_auc'))} | {_fmt(m.get('ece'))} | {cv_txt} |"
+            f"| {name} | {_fmt(thr)} | {_with_ci(r, 'at_risk_recall')} | "
+            f"{_with_ci(r, 'at_risk_precision')} | {_with_ci(r, 'roc_auc')} | "
+            f"{_with_ci(r, 'ece')} | {cv_txt} |"
         )
 
-    if metrics.get("mcnemar_tests"):
+    decided = [n for n in model_names if metrics[n].get("decision", {}).get("alternatives")]
+    if decided:
         lines += [
             "",
-            "## McNemar tests (each model at its own threshold)",
+            "## Operating points",
             "",
-            "| Model A | Model B | p-value |",
-            "|---|---|---|",
+            "Each policy's threshold is chosen on training data; the columns after it are test "
+            "results. The implied cost ratio is how many unneeded outreaches one missed at-risk "
+            "student must be worth for the threshold to be the best choice.",
+            "",
+            "| Model | Policy | Threshold | Implied cost ratio | Flag rate | At-risk recall | "
+            "At-risk precision | Cost per student |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for name in decided:
+            d = metrics[name]["decision"]
+            for policy, alt in d["alternatives"].items():
+                active = " (active)" if policy == d.get("policy") else ""
+                lines.append(
+                    f"| {name} | {policy}{active} | {_fmt(alt['threshold'])} | "
+                    f"{_fmt(alt['implied_cost_ratio'], 2)} | {_fmt(alt['flag_rate'])} | "
+                    f"{_fmt(alt['at_risk_recall'])} | {_fmt(alt['at_risk_precision'])} | "
+                    f"{_fmt(alt['expected_cost'])} |"
+                )
+
+    capacities = ev.get("capacity_report", [])
+    if capacities and model_names:
+        keys = [f"{round(f * 100):g}" for f in capacities]
+        lines += [
+            "",
+            "## At a fixed advisor capacity",
+            "",
+            "Precision and recall when advisors can reach only the highest-risk k% of students.",
+            "",
+            "| Model | " + " | ".join(f"Precision@{k}% | Recall@{k}%" for k in keys) + " |",
+            "|---" * (1 + 2 * len(keys)) + "|",
+        ]
+        for name in model_names:
+            cells = []
+            for k in keys:
+                cells += [
+                    _with_ci(metrics[name], f"precision_at_{k}"),
+                    _with_ci(metrics[name], f"recall_at_{k}"),
+                ]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+
+    dc = metrics.get("decision_curve", {})
+    if dc and any("decision_curve" in metrics[n] for n in model_names):
+        lines += [
+            "",
+            "## Decision curves",
+            "",
+            "Risk thresholds at which acting on the model has more net benefit than reaching "
+            "out to every student or to none (Vickers & Elkin, 2006).",
+            "",
+            "| Model | Useful risk-threshold range |",
+            "|---|---|",
+        ]
+        for name in model_names:
+            if "decision_curve" in metrics[name]:
+                span = _useful_range(
+                    metrics[name]["decision_curve"], dc["flag_all"], dc["risk_thresholds"]
+                )
+                lines.append(f"| {name} | {span} |")
+
+    if metrics.get("auc_tests"):
+        lines += [
+            "",
+            "## Do the models differ?",
+            "",
+            "ROC-AUC differences by DeLong's test. p-values are Holm-adjusted within each table.",
+            "",
+            "| Model A | Model B | AUC difference | p-value | Holm p-value |",
+            "|---|---|---|---|---|",
+        ]
+        for t in metrics["auc_tests"]:
+            lines.append(
+                f"| {t['model_a']} | {t['model_b']} | {_fmt(t['difference'])} "
+                f"[{_fmt(t['difference_lower'])}, {_fmt(t['difference_upper'])}] | "
+                f"{_fmt(t['p_value'], 4)} | {_fmt(t['p_holm'], 4)} |"
+            )
+    if metrics.get("mcnemar_tests"):
+        rate = ev.get("matched_flag_rate")
+        rate_txt = f"{rate:.1%} of students" if isinstance(rate, float) else "the same share"
+        lines += [
+            "",
+            f"Who gets flagged: exact McNemar tests with each model flagging {rate_txt}, "
+            "highest risk first. n01: A wrong where B is right; n10: the reverse.",
+            "",
+            "| Model A | Model B | n01 | n10 | p-value | Holm p-value |",
+            "|---|---|---|---|---|---|",
         ]
         for mc in metrics["mcnemar_tests"]:
-            lines.append(f"| {mc['model_a']} | {mc['model_b']} | {_fmt(mc.get('p_value'), 4)} |")
+            lines.append(
+                f"| {mc['model_a']} | {mc['model_b']} | {mc.get('n01', '—')} | "
+                f"{mc.get('n10', '—')} | {_fmt(mc.get('p_value'), 4)} | "
+                f"{_fmt(mc.get('p_holm'), 4)} |"
+            )
 
     if fairness.get("models"):
         tol = fairness.get("tolerances", {})

@@ -98,7 +98,9 @@ def generate_counterfactual(
             step = cfg.step_sizes[f]
             lo, hi = cfg.bounds[f]
             current_val = float(x[f])
-            new_val = float(np.clip(current_val + step, lo, hi))
+            # Rounded before scoring, so the reported edits reproduce new_prob exactly
+            # (a tree ensemble can jump when a value is rounded across one of its splits)
+            new_val = round(float(np.clip(current_val + step, lo, hi)), 4)
 
             # Skip if already at the bound and no more movement possible
             if abs(new_val - current_val) < 1e-9:
@@ -118,7 +120,7 @@ def generate_counterfactual(
             break
 
         x[best_f] = best_val
-        edits[best_f] = round(best_val, 4)
+        edits[best_f] = best_val
         current_prob = best_p
         steps_taken += 1
 

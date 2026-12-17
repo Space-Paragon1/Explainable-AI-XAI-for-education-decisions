@@ -19,6 +19,7 @@ from typing import Any
 
 from .config import ALL_MODELS
 from .logs import configure_logging
+from .policy import POLICIES
 from .settings import Settings
 
 logger = logging.getLogger("xai_ed.cli")
@@ -70,13 +71,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_train = sub.add_parser("train", parents=[common], help="Split, train, calibrate")
     p_train.add_argument("--target-recall", type=float, dest="target_at_risk_recall")
+    p_train.add_argument(
+        "--policy",
+        choices=POLICIES,
+        dest="decision_policy",
+        help="How each threshold is chosen: recall target, cost, or advisor capacity",
+    )
 
     p_explain = sub.add_parser("explain", parents=[common], help="SHAP and LIME stores")
     p_explain.add_argument("--skip-lime", action="store_true")
     p_explain.add_argument("--lime-n", type=int)
 
-    p_eval = sub.add_parser("evaluate", parents=[common], help="Metrics, CV, McNemar")
+    p_eval = sub.add_parser(
+        "evaluate", parents=[common], help="Metrics with CIs, policies, CV, model comparisons"
+    )
     p_eval.add_argument("--skip-cv", action="store_true")
+    p_eval.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
 
     sub.add_parser("fairness", parents=[common], help="Group fairness per model")
     sub.add_parser("report", parents=[common], help="Write outputs/report.md")
@@ -85,6 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--regen-data", action="store_true")
     p_run.add_argument("--n", type=int, dest="n_students")
     p_run.add_argument("--target-recall", type=float, dest="target_at_risk_recall")
+    p_run.add_argument(
+        "--policy",
+        choices=POLICIES,
+        dest="decision_policy",
+        help="How each threshold is chosen: recall target, cost, or advisor capacity",
+    )
+    p_run.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
     p_run.add_argument("--skip-lime", action="store_true")
     p_run.add_argument("--lime-n", type=int)
     p_run.add_argument("--skip-cv", action="store_true")
@@ -106,6 +123,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "n_students",
         "data_seed",
         "target_at_risk_recall",
+        "decision_policy",
+        "bootstrap_samples",
         "lime_n",
     ):
         value = getattr(args, key, None)
