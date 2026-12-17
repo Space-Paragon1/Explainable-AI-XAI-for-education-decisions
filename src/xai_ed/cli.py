@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from .config import ALL_MODELS
+from .data_gen import SCENARIO_NAMES
 from .logs import configure_logging
 from .policy import POLICIES
 from .settings import Settings
@@ -64,6 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_data = sub.add_parser("data", parents=[common], help="Generate the synthetic dataset")
     p_data.add_argument("--n", type=int, dest="n_students", help="Number of students")
     p_data.add_argument("--seed", type=int, dest="data_seed", help="Data generation seed")
+    p_data.add_argument("--scenario", choices=SCENARIO_NAMES, help="Simulator scenario")
     p_data.add_argument("--regen", action="store_true", help="Overwrite an existing dataset")
     p_data.add_argument(
         "--sync", action="store_true", help="Rewrite the dataset only if the settings changed it"
@@ -94,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run", parents=[common], help="Every stage in order")
     p_run.add_argument("--regen-data", action="store_true")
     p_run.add_argument("--n", type=int, dest="n_students")
+    p_run.add_argument("--scenario", choices=SCENARIO_NAMES, help="Simulator scenario")
     p_run.add_argument("--target-recall", type=float, dest="target_at_risk_recall")
     p_run.add_argument(
         "--policy",
@@ -122,6 +125,7 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "log_format",
         "n_students",
         "data_seed",
+        "scenario",
         "target_at_risk_recall",
         "decision_policy",
         "bootstrap_samples",

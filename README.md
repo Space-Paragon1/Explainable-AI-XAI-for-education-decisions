@@ -32,10 +32,14 @@ counterfactual recommendations and group-level fairness auditing.
    (Platt scaling on out-of-fold scores) and given a decision threshold chosen on training
    data to catch 80% of at-risk students. Models report at-risk recall, precision and
    PR-AUC, and expected calibration error.
-4. **Equity-aware dataset** — Demographic features (gender, SES, first-gen) are generated
-   with realistic structural correlations (low SES → less study time, attendance and
-   device reliability; first-gen → lower prerequisite mastery), producing genuine fairness
-   gaps for meaningful bias evaluation.
+4. **A simulator with ground truth** — Students are drawn from a structural causal model:
+   SES and first-generation status shape study time, stress, attendance, preparation and
+   device access, and mastery depends nonlinearly on the resulting behaviour (diminishing
+   returns, a prerequisite threshold, an interaction, an inverted U for stress). Because
+   the outcome model is known, every student has a true P(mastery) and every feature a
+   true effect, so models are scored against the best possible prediction and, in Phase 3,
+   explanations against the real effects. Scenarios add a distribution shift (a poorer
+   cohort) and a policy intervention (lending devices).
 5. **Actionable counterfactuals** — Greedy hill-climbing over **6 behaviours a student
    controls** (practice, study time, attendance, quiz attempts, prerequisite review,
    hint dependence) finds the smallest change that reaches the model's threshold.
@@ -366,38 +370,49 @@ values scaled by the Platt slope), so they are comparable across models.
 
 ### Results
 
-Test set: 600 students, 23.5% at risk. Thresholds were chosen on training data only.
+Test set: 600 students, 22.5% at risk. Thresholds were chosen on training data only.
 From `make all` (seed 42) on macOS; on Linux the Random Forest and XGBoost figures differ
 slightly (see [Provenance and reproducibility](#provenance-and-reproducibility)):
 
 | Model | Threshold | At-risk recall | At-risk precision | At-risk PR-AUC | Flag rate | ROC-AUC | ECE | Mean P(mastery) | CV at-risk recall | CV ROC-AUC |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Logistic Regression | 0.791 | 0.773 | 0.433 | 0.591 | 0.420 | 0.804 | 0.033 | 0.760 | 0.801 ± 0.017 | 0.837 ± 0.015 |
-| Random Forest | 0.821 | 0.766 | 0.425 | 0.590 | 0.423 | 0.803 | 0.033 | 0.765 | 0.825 ± 0.035 | 0.813 ± 0.016 |
-| XGBoost | 0.802 | 0.794 | 0.415 | 0.562 | 0.450 | 0.791 | 0.027 | 0.759 | 0.809 ± 0.037 | 0.804 ± 0.018 |
-| LightGBM | 0.803 | 0.787 | 0.391 | 0.568 | 0.473 | 0.781 | 0.032 | 0.760 | 0.817 ± 0.031 | 0.803 ± 0.015 |
+| Logistic Regression | 0.813 | 0.756 | 0.378 | 0.576 | 0.450 | 0.785 | 0.025 | 0.774 | 0.797 ± 0.052 | 0.821 ± 0.023 |
+| Random Forest | 0.863 | 0.741 | 0.377 | 0.559 | 0.442 | 0.781 | 0.031 | 0.782 | 0.804 ± 0.062 | 0.810 ± 0.028 |
+| XGBoost | 0.854 | 0.807 | 0.343 | 0.565 | 0.530 | 0.785 | 0.030 | 0.774 | 0.808 ± 0.045 | 0.794 ± 0.026 |
+| LightGBM | 0.848 | 0.837 | 0.352 | 0.574 | 0.535 | 0.792 | 0.031 | 0.775 | 0.821 ± 0.047 | 0.790 ± 0.031 |
+| *True P(mastery)* | 0.832 | 0.763 | 0.402 | | 0.427 | 0.798 | 0.026 | | | |
 
-Reading the table: every model catches about 77–79% of at-risk test students, and about
-4 in 10 flagged students are truly at risk, so roughly 42–47% of students are flagged.
-That is the cost of an 80% recall target on a dataset where about 1 in 4 students is at
-risk; `--target-recall` moves the trade-off. Mean predicted P(mastery) matches the real
-rate (0.765), and calibration error is about 0.03.
+Reading the table: the models catch 74–84% of at-risk test students, and about 1 in 3
+flagged students is truly at risk, so 44–54% of students are flagged. That is the cost of
+an 80% recall target on a dataset where about 1 in 4 students is at risk;
+`--target-recall` moves the trade-off. Mean predicted P(mastery) matches the real rate
+(0.775), and calibration error is about 0.03. The last row is the simulator's own true
+probability for each student, evaluated the same way: the best any model could do.
 
 **How sure are these numbers?** With 600 test students the 95% intervals are wide: ROC-AUC
-0.804 [0.765, 0.842] for Logistic Regression and at-risk recall 0.773 [0.707, 0.843]; every
-model's recall interval includes the 80% target. The four models cannot be told apart. DeLong's
-test finds no ROC-AUC difference between any pair (the largest is 0.023, LogReg vs
-LightGBM, interval −0.003 to 0.049, Holm p = 0.46), and with every model flagging the same
-23.5% of students, McNemar's test finds no difference in who is flagged (Holm p ≥ 0.36).
-Logistic Regression is as good as the tree ensembles, as expected for a dataset whose label
-is generated linearly. Bootstrap intervals for ECE sit mostly above the estimate, because
-binned ECE is biased upward on resamples that repeat students; read them as a rough range.
+0.785 [0.739, 0.828] for Logistic Regression and at-risk recall 0.756 [0.683, 0.827]. The
+four models cannot be told apart: DeLong's test finds no ROC-AUC difference between any
+pair (the largest is 0.011, Random Forest vs LightGBM, interval −0.033 to 0.011), and with
+every model flagging the same 22.5% of students, McNemar's test finds no difference in who
+is flagged (every Holm p = 1). Bootstrap intervals for ECE sit mostly above the estimate,
+because binned ECE is biased upward on resamples that repeat students; read them as a
+rough range.
+
+**Why can't they be told apart?** Because they are all close to the ceiling. The true
+probabilities themselves reach only ROC-AUC 0.798 [0.752, 0.841] on these students: the
+outcome depends on things no feature records, and 3% of labels are noise. Every model is
+within 0.017 of that ceiling, and no gap is significant (DeLong p ≥ 0.07). The nonlinear
+effects do show up in the probabilities: Logistic Regression and Random Forest are on
+average 0.056 from each student's true P(mastery), XGBoost and LightGBM 0.074–0.075. With
+2,400 training students, the boosted models' extra flexibility costs more in variance than
+it gains in fit.
 
 **What does a threshold mean?** The 80% recall target implies that one missed at-risk student
-is worth about 4 unneeded outreaches (implied cost ratio 3.8–4.6). Stating a ratio of 5
-instead (`--policy cost`) gives thresholds of 0.81–0.83 and flags 45–54% of students. If
-advisors can reach only the highest-risk 10% of students (60 of 600), about two in three of
-them are at risk (precision 0.63–0.68), but they are only 27–29% of all at-risk students.
+is worth 4 to 6 unneeded outreaches (implied cost ratio 4.4–6.3). Stating a ratio of 5
+instead (`--policy cost`) gives thresholds of 0.80–0.85 and flags 37–47% of students. If
+advisors can reach only the highest-risk 10% of students (60 of 600), two in three or more
+of them are at risk (precision 0.67–0.73), but they are only 30–33% of all at-risk
+students.
 `outputs/report.md` has the full tables, and the Model Comparison page lets you try other
 costs and capacities.
 
@@ -418,10 +433,13 @@ Computed per group, with "positive" meaning *predicted on track*:
 
 The tolerances are settings (`XAI_ED_FAIRNESS__DISPARATE_IMPACT_MIN` and so on), and
 `outputs/metrics/fairness.json` records the ones used next to each result. In the current
-run every model passes on gender and first-generation status and fails on SES: disparate
-impact is 0.51–0.58, because the structural gaps built into the data (less study time,
-attendance and device reliability for low-SES students) carry through to the predictions.
-Mitigation is Phase 4 of the [roadmap](ROADMAP.md).
+run every model fails on SES (disparate impact 0.61–0.73), and three of the four fail on
+first-generation status, because the gaps built into the data (more stress, less study
+time and weaker preparation for low-SES and first-generation students) carry through to
+the predictions. XGBoost also fails on gender (disparate impact 0.78), although gender
+affects nothing in the simulator: with about 200 students per group, a point rule fails by
+chance. Intervals for fairness metrics and mitigation are Phase 4 of the
+[roadmap](ROADMAP.md).
 
 ### Dashboard (9 pages)
 
@@ -521,41 +539,81 @@ returned one McNemar test with each model at its own threshold.
 
 ## Dataset
 
-3,000 synthetic students: a `student_id`, 10 academic features, 3 demographic features
-and 1 target.
+3,000 synthetic students (`make data`, seed 42): a `student_id`, 10 academic features,
+3 demographic features, the `mastery` target, and `true_p_mastery`, each student's true
+probability of mastery, kept for evaluation only.
 
-### Academic Features (used in model training)
+### How the students are generated
 
-| Feature | Range | Distribution |
-|---------|-------|--------------|
-| `study_time_min` | 0–900 min/wk | Normal(220, 110), SES-adjusted |
-| `practice_completion_rate` | 0–1 | Beta(2.2, 1.8) |
-| `avg_quiz_score` | 0–100 | Normal(72, 14), SES-adjusted |
-| `quiz_attempts` | 0–25 | Poisson(4.5), first-gen adjusted |
-| `hint_usage_rate` | 0–1 | Beta(1.7, 3.0), first-gen adjusted |
-| `attendance_rate` | 0–1 | Beta(4.0, 1.6), SES-adjusted |
-| `days_since_last_activity` | 0–30 days | Gamma(2.2, 2.2), SES-adjusted |
-| `stress_index` | 0–1 | Beta(2.0, 2.2), SES + first-gen adjusted |
-| `prereq_mastery` | 0–1 | Beta(2.5, 2.0), first-gen adjusted |
-| `device_reliability` | 0–1 | Beta(5.0, 1.8), SES-adjusted |
+`src/xai_ed/simulator.py` is a structural causal model: each variable is drawn from its
+causal parents only, in the order of an explicit graph.
+
+```
+ses_index, first_gen                 → stress_index, prereq_mastery
+ses_index                            → device_reliability
+ses_index, stress_index              → study_time_min, attendance_rate
+device_reliability, study_time_min,
+    prereq_mastery                   → practice_completion_rate
+prereq_mastery, first_gen            → hint_usage_rate
+practice_completion_rate, first_gen  → quiz_attempts
+device_reliability, stress_index     → days_since_last_activity
+prereq_mastery, practice, study time,
+    hint_usage_rate                  → avg_quiz_score
+nine of the ten features             → mastery
+```
+
+### Academic features (used in model training)
+
+| Feature | Range | Causes in the simulator |
+|---------|-------|-------------------------|
+| `study_time_min` | 0–900 min/wk | SES (+), stress (−) |
+| `practice_completion_rate` | 0–1 | Device reliability, study time, prerequisite mastery (all +) |
+| `avg_quiz_score` | 0–100 | Prerequisite mastery, practice, study time (+); heavy hint use (−) |
+| `quiz_attempts` | 0–25 | Practice (+); first-generation (−) |
+| `hint_usage_rate` | 0–1 | Prerequisite mastery (−); first-generation (+) |
+| `attendance_rate` | 0–1 | SES (+), stress (−) |
+| `days_since_last_activity` | 0–30 days | Unreliable device, high stress (+) |
+| `stress_index` | 0–1 | Low SES, first-generation (+) |
+| `prereq_mastery` | 0–1 | SES (+); first-generation (−) |
+| `device_reliability` | 0–1 | Low SES (−) |
 
 `stress_index` and `device_reliability` describe circumstances rather than choices. They
 stay in the model and the instructor view but are never suggested to students as changes.
 
-### Demographic Features (fairness analysis only — NOT used in training)
+### Demographic features (fairness analysis only, never used in training)
 
-| Feature | Values | Equity effect |
-|---------|--------|---------------|
-| `gender` | 0=female, 1=male, 2=non-binary | Independent (no feature adjustment) |
-| `ses_index` | 0.0–1.0 continuous | Low SES: −55 min study, −7% attendance, −12% device reliability |
-| `first_gen` | 0/1 (35% prevalence) | First-gen: −9% prereq mastery, fewer quiz attempts, higher hint usage |
+| Feature | Values | Effect in the simulator |
+|---------|--------|-------------------------|
+| `gender` | 0=female, 1=male, 2=non-binary | None: it causes nothing, so any gender gap is the model's or chance |
+| `ses_index` | 0.0–1.0, Beta(2, 2) | Through stress, study time, attendance, preparation and device access |
+| `first_gen` | 0/1 (35%) | Through stress, preparation, hint use and quiz attempts |
 
-### Target
+### Target and ground truth
 
-`mastery` — 1 = on track, 0 = at risk. Drawn from a sigmoid of a linear combination of
-academic features; the bias term (−6.0) gives about 76% mastery (76.5% for n = 3,000,
-seed 42), so about 1 in 4 students is at risk. Low-SES and first-generation students show
-materially lower mastery rates, enabling realistic fairness gap analysis.
+`mastery`: 1 = on track, 0 = at risk. The log-odds of mastery are a known function of
+nine features: diminishing returns on study time and quiz attempts, a steep penalty for
+prerequisite mastery below 0.4, practice that pays off more on solid prerequisites,
+an accelerating cost of inactivity, an inverted U for stress, and a penalty only for heavy
+hint use. Device reliability has **no direct effect**: it matters only through practice
+and activity. 3% of labels are flipped, so `true_p_mastery` stays between 0.03 and 0.97.
+About 77% of students reach mastery; low-SES students 71% and high-SES 83%,
+first-generation 72% and continuing 80%.
+
+Because the outcome model is known, `true_effects` returns each feature's exact SHAP
+value for the true log-odds of every student (device reliability's is exactly zero), and
+the evaluate stage scores every model against the true probabilities ("Against the
+truth" in `outputs/report.md`).
+
+### Scenarios
+
+`--scenario` (or `XAI_ED_SCENARIO`) selects the cohort for `make data` and `xai-ed run`:
+
+| Scenario | What changes |
+|----------|--------------|
+| `baseline` | The reference cohort (default) |
+| `new_cohort` | Distribution shift: poorer students (mean SES 0.40) and 50% first-generation; every mechanism unchanged. Mastery rate 74% |
+| `device_loan` | Policy: students in the bottom SES third are lent a reliable device. With the same seed, everyone else is identical to the baseline, so the two datasets give each student's causal effect (+0.03 true P(mastery) on average for low-SES students) |
+| `legacy` | The first, linear simulator, unchanged, to reproduce earlier results |
 
 ---
 
@@ -597,7 +655,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-279 tests across 16 modules, about 80 seconds with coverage (92%). CI fails below 85%.
+331 tests across 17 modules, about 90 seconds with coverage (93%). CI fails below 85%.
 XGBoost and LightGBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -605,17 +663,18 @@ XGBoost and LightGBM cases are left out automatically when those libraries canno
 | `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
 | `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
 | `test_foundation.py` | 29 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, the CLI |
-| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; model comparison matches `metrics.json`; 404/422 handling |
+| `test_api.py` | 25 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison is served; model comparison matches `metrics.json`; 404/422 handling |
 | `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
 | `test_explain.py` | 18 | Exact SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
 | `test_counterfactual.py` | 15 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
 | `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
 | `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
-| `test_artifacts.py` | 15 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, portable metrics files |
+| `test_artifacts.py` | 16 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report, intervals, policies and pairwise tests, each model against the true probabilities, portable metrics files |
 | `test_fairness.py` | 11 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
 | `test_data_loader.py` | 11 | Stable IDs, split round-trip, stratification, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
-| `test_data_gen.py` | 10 | Shape, ranges, target balance, SES gap, first-gen gap, reproducibility |
+| `test_simulator.py` | 20 | The graph is acyclic and each equation sees only its parents; gender and device reliability have no direct effect; labels follow the true probability; true effects equal brute-force Shapley values and add up; the device loan changes only low-SES students and their descendants and never lowers anyone's chances; the new cohort shifts students, not mechanisms |
+| `test_data_gen.py` | 41 | Shape, ranges, target balance, SES and first-gen gaps and reproducibility in every scenario; the legacy scenario reproduces the first simulator byte for byte |
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
 | `test_dashboard.py` | 4 | Headless render of every page for each model and several students, with SHAP shown from the stored rows |
 

@@ -30,6 +30,7 @@ from .config import (
     TEST_SIZE,
     ModelName,
 )
+from .data_gen import DatasetScenario
 from .policy import Policy
 
 
@@ -89,6 +90,9 @@ class Settings(BaseSettings):
     # Data and split
     n_students: int = Field(3000, ge=50)
     data_seed: int = 42
+    # Simulator 2.0 scenario (baseline, new_cohort, device_loan) or the first,
+    # linear simulator (legacy); see xai_ed.simulator
+    scenario: DatasetScenario = "baseline"
     split_seed: int = SPLIT_SEED
     test_size: float = Field(TEST_SIZE, gt=0, lt=1)
 

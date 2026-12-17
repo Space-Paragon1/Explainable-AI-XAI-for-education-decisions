@@ -97,6 +97,10 @@ DEMOGRAPHIC_COLUMNS = [
 
 TARGET_COLUMN = "mastery"  # 1 = mastered / on-track, 0 = at-risk
 
+# Synthetic data only: each student's true probability of a recorded mastery label,
+# kept for evaluation (never a feature). Real datasets do not have it.
+TRUE_P_COLUMN = "true_p_mastery"
+
 ModelName = Literal["logreg", "rf", "xgb", "lgbm"]
 ALL_MODELS: list[ModelName] = ["logreg", "rf", "xgb", "lgbm"]
 MODEL_LABELS: dict[str, str] = {

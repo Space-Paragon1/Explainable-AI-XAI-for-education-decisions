@@ -200,6 +200,12 @@ async def get_metrics() -> dict[str, Any]:
             if "confidence_intervals" in saved.get(name, {})
         },
         "evaluation": saved.get("evaluation", {}),
+        # Synthetic data only: the true probabilities' own scores, and each model's
+        # distance from them
+        "truth": saved.get("truth", {}),
+        "vs_truth": {
+            name: saved[name]["vs_truth"] for name in models if "vs_truth" in saved.get(name, {})
+        },
     }
 
 

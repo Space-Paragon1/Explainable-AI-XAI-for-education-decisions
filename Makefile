@@ -54,14 +54,14 @@ $(CONFIG): FORCE | $(STAMPS)
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; echo "settings changed -> $@"; fi
 
 $(DATA_CONFIG): FORCE | $(STAMPS)
-	@$(XAI) config --log-level WARNING --only data_dir,n_students,data_seed > $@.tmp
+	@$(XAI) config --log-level WARNING --only data_dir,n_students,data_seed,scenario > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
 
 $(STAMPS):
 	@mkdir -p $@
 
 # --sync leaves the committed dataset alone when it already matches the settings.
-$(STAMPS)/data: $(PKG)/data_gen.py $(DATA_CONFIG)
+$(STAMPS)/data: $(PKG)/data_gen.py $(PKG)/simulator.py $(DATA_CONFIG)
 	$(XAI) data --sync
 	@touch $@
 

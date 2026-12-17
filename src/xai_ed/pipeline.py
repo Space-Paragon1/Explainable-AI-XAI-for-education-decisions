@@ -35,7 +35,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .config import DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, ModelName
+from .config import DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, TRUE_P_COLUMN, ModelName
 from .data_gen import generate_student_dataset
 from .data_loader import file_sha256, load_frame, load_split_frames, make_split, save_split
 from .decision import decision_threshold, mastery_proba
@@ -57,6 +57,7 @@ from .policy import (
     implied_cost_ratio,
     net_benefit,
     net_benefit_flag_all,
+    policy_threshold,
 )
 from .service import XaiService
 from .settings import Settings
@@ -118,7 +119,8 @@ def _calibration(model: CalibratedModel) -> dict[str, Any]:
 
 def stage_data(cfg: Settings, regen: bool = False, sync: bool = False) -> Path:
     """
-    Generate the synthetic dataset from ``cfg.n_students`` and ``cfg.data_seed``.
+    Generate the synthetic dataset from ``cfg.n_students``, ``cfg.data_seed`` and
+    ``cfg.scenario``.
 
     By default an existing file is kept. ``regen`` always rewrites it; ``sync``
     rewrites it only if its bytes differ from what the settings generate, so a
@@ -128,7 +130,7 @@ def stage_data(cfg: Settings, regen: bool = False, sync: bool = False) -> Path:
     if path.exists() and not (regen or sync):
         logger.info("data_exists", extra={"path": str(path)})
         return path
-    df = generate_student_dataset(n=cfg.n_students, seed=cfg.data_seed)
+    df = generate_student_dataset(n=cfg.n_students, seed=cfg.data_seed, scenario=cfg.scenario)
     content = df.to_csv(index=False).encode()
     if sync and path.exists() and path.read_bytes() == content:
         logger.info("data_up_to_date", extra={"path": str(path), "n": len(df)})
@@ -137,7 +139,12 @@ def stage_data(cfg: Settings, regen: bool = False, sync: bool = False) -> Path:
     path.write_bytes(content)
     logger.info(
         "data_generated",
-        extra={"path": str(path), "n": len(df), "mastery_rate": float(df[TARGET_COLUMN].mean())},
+        extra={
+            "path": str(path),
+            "n": len(df),
+            "scenario": cfg.scenario,
+            "mastery_rate": float(df[TARGET_COLUMN].mean()),
+        },
     )
     return path
 
@@ -287,6 +294,12 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
         },
     }
 
+    # Synthetic data carries each student's true P(mastery): the Bayes-optimal
+    # predictor, against which every model can be measured.
+    p_true = test_df[TRUE_P_COLUMN].to_numpy(float) if TRUE_P_COLUMN in test_df else None
+    if p_true is not None:
+        results["truth"] = _truth_ceiling(cfg, train_df, y, p_true, costs)
+
     p_test: dict[str, np.ndarray] = {}
     for name, trained in models.items():
         model = trained.pipeline
@@ -340,6 +353,8 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
             "cross_validation": cv,
             "calibration": _calibration(model) if isinstance(model, CalibratedModel) else {},
         }
+        if p_true is not None:
+            results[name]["vs_truth"] = _versus_truth(y, p, p_true, cfg)
         update_manifest_metrics(cfg.models_dir / f"{name}.joblib", metrics)
 
     names = list(models)
@@ -368,6 +383,63 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
     save_metrics(results, cfg.metrics_dir / "metrics.json")
     logger.info("metrics_saved", extra={"path": str(cfg.metrics_dir / "metrics.json")})
     return results
+
+
+def _truth_ceiling(
+    cfg: Settings, train_df: pd.DataFrame, y: np.ndarray, p_true: np.ndarray, costs: dict
+) -> dict[str, Any]:
+    """The true P(mastery) evaluated like a model, its threshold set by the same policy."""
+    threshold = policy_threshold(
+        cfg.decision_policy,
+        train_df[TARGET_COLUMN].to_numpy(int),
+        train_df[TRUE_P_COLUMN].to_numpy(float),
+        target_at_risk_recall=cfg.target_at_risk_recall,
+        cost_missed=cfg.cost_missed_at_risk,
+        cost_outreach=cfg.cost_unneeded_outreach,
+        capacity=cfg.outreach_capacity,
+    )
+
+    def metric_fn(yy: np.ndarray, pp: np.ndarray) -> dict[str, float]:
+        return holdout_metrics(yy, pp, threshold, capacities=cfg.capacity_report, **costs)
+
+    intervals = bootstrap_intervals(
+        y, p_true, metric_fn, cfg.bootstrap_samples, cfg.ci_level, cfg.random_state
+    )
+    intervals.pop("threshold", None)
+    return {
+        "description": "Each student's true P(mastery) from the simulator: the best any "
+        "model could do on average, with its threshold chosen by the same policy.",
+        "metrics": metric_fn(y, p_true),
+        "confidence_intervals": {k: list(v) for k, v in intervals.items()},
+        "decision_curve": net_benefit(y, p_true, DECISION_CURVE_THRESHOLDS).tolist(),
+    }
+
+
+def _versus_truth(y: np.ndarray, p: np.ndarray, p_true: np.ndarray, cfg: Settings) -> dict:
+    """How far a model's probabilities are from the truth, and its ROC-AUC gap to it."""
+
+    def errors(t: np.ndarray, pp: np.ndarray) -> dict[str, float]:
+        diff = pp - t
+        return {
+            "mean_abs_error": float(np.mean(np.abs(diff))),
+            "rmse": float(np.sqrt(np.mean(diff**2))),
+        }
+
+    intervals = bootstrap_intervals(
+        p_true, p, errors, cfg.bootstrap_samples, cfg.ci_level, cfg.random_state
+    )
+    auc = delong_test(y, p, p_true, cfg.ci_level)
+    return {
+        "metrics": {**errors(p_true, p), "max_abs_error": float(np.max(np.abs(p - p_true)))},
+        "confidence_intervals": {k: list(v) for k, v in intervals.items()},
+        # DeLong: model minus truth (negative = below the best possible ROC-AUC)
+        "roc_auc_gap": {
+            "difference": auc["difference"],
+            "lower": auc["difference_lower"],
+            "upper": auc["difference_upper"],
+            "p_value": auc["p_value"],
+        },
+    }
 
 
 def _decision(model: Any, y: np.ndarray, p: np.ndarray, threshold: float, cfg: Settings) -> dict:
@@ -461,6 +533,35 @@ def _report_policy_line(ev: dict[str, Any]) -> str:
     return f"Decision policy: **{policy}** ({detail}), fitted on out-of-fold training predictions."
 
 
+def _report_truth(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
+    """The report section comparing each model with the simulator's true probabilities."""
+    truth = metrics.get("truth")
+    rows = [n for n in model_names if "vs_truth" in metrics[n]]
+    if not truth or not rows:
+        return []
+    lines = [
+        "",
+        "## Against the truth",
+        "",
+        "The simulator knows each student's true P(mastery), so the best possible "
+        f"ROC-AUC on this test set is {_with_ci(truth, 'roc_auc')} (at-risk recall "
+        f"{_with_ci(truth, 'at_risk_recall')} at the same policy). Below: how far each "
+        "model falls short, and how far its probabilities are from the truth.",
+        "",
+        "| Model | ROC-AUC gap to truth | p-value | Mean abs. error vs true P | RMSE |",
+        "|---|---|---|---|---|",
+    ]
+    for name in rows:
+        v = metrics[name]["vs_truth"]
+        gap = v["roc_auc_gap"]
+        lines.append(
+            f"| {name} | {_fmt(gap['difference'])} [{_fmt(gap['lower'])}, {_fmt(gap['upper'])}] "
+            f"| {_fmt(gap['p_value'], 4)} | {_with_ci(v, 'mean_abs_error')} | "
+            f"{_with_ci(v, 'rmse')} |"
+        )
+    return lines
+
+
 def stage_report(cfg: Settings) -> Path:
     """A Markdown summary of metrics.json and fairness.json → report.md."""
     svc = XaiService(cfg)
@@ -492,7 +593,9 @@ def stage_report(cfg: Settings) -> Path:
         "| Model | Threshold | At-risk recall | At-risk precision | ROC-AUC | ECE | CV ROC-AUC |",
         "|---|---|---|---|---|---|---|",
     ]
-    model_names = [k for k, v in metrics.items() if isinstance(v, dict) and "metrics" in v]
+    model_names = [
+        k for k, v in metrics.items() if k != "truth" and isinstance(v, dict) and "metrics" in v
+    ]
     for name in model_names:
         r = metrics[name]
         thr = r.get("calibration", {}).get("threshold", r["metrics"].get("threshold"))
@@ -503,6 +606,8 @@ def stage_report(cfg: Settings) -> Path:
             f"{_with_ci(r, 'at_risk_precision')} | {_with_ci(r, 'roc_auc')} | "
             f"{_with_ci(r, 'ece')} | {cv_txt} |"
         )
+
+    lines += _report_truth(metrics, model_names)
 
     decided = [n for n in model_names if metrics[n].get("decision", {}).get("alternatives")]
     if decided:

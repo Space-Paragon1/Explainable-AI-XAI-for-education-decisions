@@ -1,8 +1,24 @@
+"""
+data_gen.py — The synthetic student dataset.
+
+``generate_student_dataset`` samples the structural causal model in ``simulator.py``
+(Simulator 2.0) under a named scenario. The first simulator, a linear-logistic label
+on independently shifted features, is kept as the ``legacy`` scenario so results made
+with it can be reproduced exactly.
+"""
+
 import argparse
 from pathlib import Path
+from typing import Literal, get_args
 
 import numpy as np
 import pandas as pd
+
+from .simulator import SCENARIOS, ScenarioName
+from .simulator import sample as sample_scm
+
+DatasetScenario = Literal[ScenarioName, "legacy"]
+SCENARIO_NAMES: tuple[str, ...] = (*get_args(ScenarioName), "legacy")
 
 
 def sigmoid(x: np.ndarray) -> np.ndarray:
@@ -14,9 +30,26 @@ def make_student_ids(n: int) -> list[str]:
     return [f"S{i:05d}" for i in range(n)]
 
 
-def generate_student_dataset(n: int = 3000, seed: int = 42) -> pd.DataFrame:
+def generate_student_dataset(
+    n: int = 3000, seed: int = 42, scenario: DatasetScenario = "baseline"
+) -> pd.DataFrame:
     """
-    Generate a privacy-safe synthetic dataset that mimics common learning analytics signals.
+    ``n`` synthetic students: ``student_id``, the ten features, the ``mastery`` label,
+    the demographics used only for fairness analysis, and (except for ``legacy``)
+    ``true_p_mastery``, each student's true probability of a recorded mastery label.
+    """
+    if scenario == "legacy":
+        return _legacy_linear(n, seed)
+    if scenario not in SCENARIOS:
+        raise ValueError(f"Unknown scenario {scenario!r}; choose from {SCENARIO_NAMES}")
+    df = sample_scm(n, seed, scenario)
+    df.insert(0, "student_id", make_student_ids(n))
+    return df
+
+
+def _legacy_linear(n: int, seed: int) -> pd.DataFrame:
+    """
+    The first simulator, kept unchanged so earlier results can be reproduced.
     Target: mastery (1) vs at-risk (0)
 
     Demographics (gender, ses_index, first_gen) are generated first and then used to
@@ -176,6 +209,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", type=str, default=None, help="CSV path (default: settings)")
     parser.add_argument("--n", type=int, default=None)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--scenario", choices=SCENARIO_NAMES, default=None)
     args = parser.parse_args(argv)
 
     from .cli import main as cli_main
@@ -190,6 +224,8 @@ def main(argv: list[str] | None = None) -> None:
         cli_args += ["--n", str(args.n)]
     if args.seed is not None:
         cli_args += ["--seed", str(args.seed)]
+    if args.scenario is not None:
+        cli_args += ["--scenario", args.scenario]
     cli_main(cli_args)
 
 

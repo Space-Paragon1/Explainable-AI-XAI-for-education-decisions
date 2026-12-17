@@ -17,7 +17,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from xai_ed.config import DEMOGRAPHIC_COLUMNS, FEATURE_COLUMNS, ID_COLUMN, TARGET_COLUMN
+from xai_ed.config import (
+    DEMOGRAPHIC_COLUMNS,
+    FEATURE_COLUMNS,
+    ID_COLUMN,
+    TARGET_COLUMN,
+    TRUE_P_COLUMN,
+)
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.data_loader import file_sha256, load_frame, load_split, load_split_frames
 from xai_ed.decision import decision_threshold
@@ -217,6 +223,30 @@ def test_metrics_carry_intervals_policies_and_tests(run):
         assert all(t["p_value"] <= t["p_holm"] <= 1.0 for t in tests)
     for t in metrics.get("mcnemar_tests", []):
         assert t["flag_rate"] == pytest.approx(ev["matched_flag_rate"])
+
+
+def test_metrics_compare_models_with_the_truth(run):
+    """Synthetic runs score every model against the simulator's true P(mastery)."""
+    if TRUE_P_COLUMN not in run.test_df.columns:
+        pytest.skip("this dataset has no true probabilities (legacy or real data)")
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    truth = metrics["truth"]
+    lo, hi = truth["confidence_intervals"]["roc_auc"]
+    assert lo <= truth["metrics"]["roc_auc"] <= hi
+    p_true = run.test_df[TRUE_P_COLUMN].to_numpy()
+    for name, model in run.models.items():
+        v = metrics[name]["vs_truth"]
+        p = model.predict_proba(run.X_test)[:, 1]
+        assert v["metrics"]["mean_abs_error"] == pytest.approx(np.mean(np.abs(p - p_true)))
+        assert v["metrics"]["rmse"] >= v["metrics"]["mean_abs_error"]
+        gap = v["roc_auc_gap"]
+        assert gap["difference"] == pytest.approx(
+            metrics[name]["metrics"]["roc_auc"] - truth["metrics"]["roc_auc"], abs=1e-9
+        )
+        assert gap["lower"] <= gap["difference"] <= gap["upper"]
+    report = (run.settings.outputs_dir / "report.md").read_text()
+    assert "## Against the truth" in report
+    assert "| truth |" not in report  # the truth is not listed as a model
 
 
 def test_metrics_files_are_portable(run):

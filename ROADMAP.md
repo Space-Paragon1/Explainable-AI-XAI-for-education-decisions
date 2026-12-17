@@ -58,11 +58,19 @@ DeLong's test compares their ROC-AUCs, and both are Holm-corrected across the si
 pair differs on either test: the largest AUC difference is 0.023 (LogReg vs LightGBM, 95% CI
 −0.003 to 0.049, Holm p = 0.46), and LogReg vs RF has McNemar Holm p = 0.36.
 
+**After the second Phase 2 milestone (17 Dec 2026):** finding 9 is fixed. The data now comes
+from a structural causal model with a nonlinear outcome, and every student carries a true
+P(mastery). The models still cannot be told apart, but now the reason is measured: on the 600
+test students the true probabilities themselves reach only ROC-AUC 0.798, and every model is
+within 0.017 of that ceiling (no gap significant). The nonlinearity shows in the probabilities
+instead: LogReg and RF are on average 0.056 from the truth, XGBoost and LightGBM 0.074.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
-which most XAI work cannot do. A quick check already gives a Spearman correlation of 0.90 between
-RF's global SHAP ranking and the true feature importance; the repo just doesn't measure it yet.
+which most XAI work cannot do. Since the second Phase 2 milestone the simulator returns each
+feature's exact true effect for every student (its interventional SHAP value under the true
+outcome model), so Phase 3 can measure how faithful each model's explanations are.
 Combine that with a real dataset, fairness-aware recourse and a human-subjects study, and the
 project has a credible path to LAK, EDM, AIED or FAccT.
 
@@ -269,11 +277,28 @@ an explainability tool that explains the wrong person is worse than no tool at a
   property tests found a Random Forest student whose rounded edits moved P(mastery) by 0.011.
   Edits are now rounded before they are scored, so they reproduce the reported probability.
 
- Simulator 2.0: a structural causal model
-- [ ] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
-- [ ] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds), missing data that is not missing at random, label noise, and weekly trajectories.
-- [ ] Return the **true** p(mastery) and the true per-feature effects, so Phase 3 can score against them.
-- [ ] Named scenarios: baseline, distribution shift (new cohort), and a policy change (e.g. a device-loan programme).
+The second milestone, Simulator 2.0 (most of 2a), is done (17 Dec 2026):
+- `src/xai_ed/simulator.py` samples an explicit causal graph, each variable from its declared
+  parents only. Mastery depends on nine features through diminishing returns, a prerequisite
+  threshold, a practice × prerequisite interaction, an accelerating cost of inactivity and an
+  inverted U for stress; 3% of labels are flipped. Device reliability has no direct effect and
+  gender none at all: two known nulls for Phase 3 and Phase 4.
+- Every student carries `true_p_mastery`, and `true_effects` gives each feature's exact SHAP
+  value for the true log-odds (checked against brute-force Shapley values to 1e-10).
+- The evaluate stage scores the true probabilities like a model (the ceiling) and every model
+  against them: DeLong's test of the ROC-AUC gap, and mean and RMS error from the true P(mastery).
+  The report, the API and notebook 02 show it.
+- Scenarios (`XAI_ED_SCENARIO`): `baseline`, `new_cohort` (a poorer cohort, same mechanisms) and
+  `device_loan` (a do-intervention for the bottom SES third; with the same seed every other
+  student is unchanged, so the two datasets give each student's causal effect). The first
+  simulator is kept as `legacy` and reproduces the old dataset byte for byte.
+
+### 2a. Simulator 2.0: a structural causal model
+- [x] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
+- [x] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds) and label noise.
+- [ ] Missing data that is not missing at random, and weekly trajectories.
+- [x] Return the **true** p(mastery) and the true per-feature effects, so Phase 3 can score against them.
+- [x] Named scenarios: baseline, distribution shift (new cohort), and a policy change (e.g. a device-loan programme).
 - [ ] Define *prediction time*. `avg_quiz_score` sits very close to the outcome, so decide which features are legitimately observable at week *k*.
 
 ### 2b. Real data
@@ -440,8 +465,8 @@ an explainability tool that explains the wrong person is worse than no tool at a
 
 ## Appendix: how the audit numbers were produced
 
-Measured on 16 Dec 2026, Python 3.12, scikit-learn 1.10, SHAP 0.54, NumPy 2.5, on the committed
-`data/student_data.csv`:
+Measured on 16 Dec 2026, Python 3.12, scikit-learn 1.10, SHAP 0.54, NumPy 2.5, on the then-committed
+`data/student_data.csv` (the first simulator; `--scenario legacy` reproduces it):
 
 - `pytest tests/`: 46 passed.
 - `python scripts/run_all.py --models logreg,rf`: XGBoost and LightGBM could not load without `libomp` on macOS.

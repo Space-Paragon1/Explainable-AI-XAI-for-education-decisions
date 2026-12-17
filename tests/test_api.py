@@ -131,6 +131,11 @@ def test_metrics_report_at_risk_fields(client, pipeline_run):
         lo, hi = intervals["roc_auc"]
         assert lo <= metrics[name]["roc_auc"] <= hi
     assert body["evaluation"]["decision_policy"] == "recall"
+    # The pipeline fixture's data is simulated, so the truth is there to compare against
+    assert 0.5 < body["truth"]["metrics"]["roc_auc"] <= 1.0
+    assert set(body["vs_truth"]) == set(pipeline_run.models)
+    for v in body["vs_truth"].values():
+        assert 0.0 <= v["metrics"]["mean_abs_error"] <= v["metrics"]["rmse"]
 
 
 def test_compare_runs_delong_and_matched_mcnemar(client, pipeline_run):
