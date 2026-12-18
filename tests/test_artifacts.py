@@ -301,6 +301,55 @@ def test_timeline_matches_the_trained_models(run):
     np.testing.assert_allclose(rebuilt[FEATURE_COLUMNS], run.X_test.loc[[sid]])
 
 
+def test_missing_data_matches_the_trained_models(run):
+    """The missing-data stage reuses the trained models on the same test students."""
+    path = run.settings.metrics_dir / "missing.json"
+    if run.settings.scenario == "legacy":
+        assert not path.exists()
+        return
+    result = json.loads(path.read_text())
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    mode = run.settings.missing_data
+    assert result["pipeline_missing_data"] == mode == metrics["evaluation"]["missing_data"]
+    reused = "complete" if mode == "none" else "indicators"
+    assert set(result["models"]) == set(run.models)
+    for name, rows in result["models"].items():
+        assert list(rows) == ["complete", "indicators", "impute", "drop"]
+        assert rows[reused]["roc_auc"] == pytest.approx(
+            metrics[name]["metrics"]["roc_auc"], abs=1e-9
+        )
+        assert rows[reused]["threshold"] == pytest.approx(metrics[name]["calibration"]["threshold"])
+    gaps = int(run.X_test.isna().any(axis=1).sum())
+    assert result["n_test"] == len(run.X_test)
+    if mode == "mnar":
+        assert result["n_test_with_missing_record"] == gaps > 0
+    else:
+        assert gaps == 0 < result["n_test_with_missing_record"]
+    assert (run.settings.outputs_dir / "figures" / "missing.png").stat().st_size > 0
+    assert "## When data is missing" in (run.settings.outputs_dir / "report.md").read_text()
+
+
+def test_gaps_are_explained_not_invented(run):
+    """Students with a gap: SHAP still adds up, LIME is not stored, counterfactuals skip it."""
+    gap = run.X_test.isna().any(axis=1)
+    if not gap.any():
+        pytest.skip("no missing records in this run")
+    ids = list(run.X_test.index[gap][:5])
+    for name, model in run.models.items():
+        store = load_shap_store(shap_store_path(run.settings.explanations_dir, name))
+        values = store.loc[ids, FEATURE_COLUMNS].to_numpy()
+        np.testing.assert_allclose(
+            store.loc[ids, "base_value"].to_numpy() + values.sum(axis=1),
+            model.decision_function(run.X_test.loc[ids]),
+            atol=1e-5,
+        )
+        lime = load_lime_store(lime_store_path(run.settings.explanations_dir, name))
+        if lime is not None:
+            assert not set(lime.index) & set(run.X_test.index[gap]), name
+    cf = generate_counterfactual(next(iter(run.models.values())), run.X_test.loc[ids[0]].copy())
+    assert not set(cf["edits"]) & set(run.X_test.columns[run.X_test.loc[ids[0]].isna()])
+
+
 def test_conformal_sets_are_tested_and_reported(run):
     """Each model's sets come from its out-of-fold predictions and are scored on the test set."""
     metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())

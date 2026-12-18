@@ -10,6 +10,12 @@ tree models, LinearExplainer for logistic regression, the closed form of
 
     base_value + sum(shap_values) == model.decision_function(x)
 
+A model trained on data with missing values also sees a was-missing column for each
+feature that can be missing (``xai_ed.train_model.FillMissing``). Its SHAP value is added
+to its feature's, so an explanation always has one value per feature: for a student with
+no placement check, ``prereq_mastery`` carries the effect of the check being absent. The
+sum is unchanged, so the identity above still holds.
+
 Explanations are stored for **every** test student, keyed by ``student_id``, in
 ``outputs/explanations/{model}_shap_values.parquet``. Consumers look rows up by ID
 (``lookup_student_shap``) and fall back to a live computation when a row is missing or
@@ -32,7 +38,7 @@ import shap
 
 from .config import ID_COLUMN
 from .glassbox import additive_shap, is_additive
-from .train_model import base_score, score_space
+from .train_model import base_score, column_owners, score_space
 
 TREE_MODELS = {"RandomForestClassifier", "XGBClassifier", "LGBMClassifier"}
 CALIBRATED_OUTPUT_SPACE = "calibrated log-odds of mastery"
@@ -123,6 +129,9 @@ class ShapExplainer:
             self.output_space = f"{score_space(model)} of mastery (uncalibrated)"
 
         self.preprocess = self.base.named_steps["preprocess"]
+        self.n_features = int(self.preprocess.n_features_in_)
+        # the feature each of the classifier's columns belongs to (was-missing flags last)
+        self.owners = column_owners(self.base, self.n_features)
         clf = self.base.named_steps["clf"]
         name = clf.__class__.__name__
         self.clf = clf
@@ -158,11 +167,21 @@ class ShapExplainer:
         """The quantity the SHAP values add up to (calibrated log-odds for CalibratedModel)."""
         return self.a * base_score(self.base, X) + self.b
 
+    def _per_feature(self, phi: np.ndarray) -> np.ndarray:
+        """Add each was-missing column's SHAP value to its feature's."""
+        if phi.shape[1] == self.n_features:
+            return phi
+        out = phi[:, : self.n_features].copy()
+        for col in range(self.n_features, phi.shape[1]):
+            out[:, self.owners[col]] += phi[:, col]
+        return out
+
     def explain(self, X) -> ShapResult:
         feature_names = list(X.columns) if hasattr(X, "columns") else None
         Xt = np.ascontiguousarray(self.preprocess.transform(X), dtype=np.float64)
         if self.background_t is not None:
             phi, ev = additive_shap(self.clf, Xt, self.background_t)
+            phi = self._per_feature(phi)
             return ShapResult(
                 values=self.a * phi,
                 base_value=self.a * ev + self.b,
@@ -178,6 +197,7 @@ class ShapExplainer:
         sv = np.array(_extract_class1_shap(raw), dtype=float)
         if sv.ndim == 1:
             sv = sv.reshape(1, -1)
+        sv = self._per_feature(sv)
         ev = _class1_expected_value(self.explainer.expected_value)
         return ShapResult(
             values=self.a * sv,

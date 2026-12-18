@@ -45,7 +45,6 @@ from .config import (
     ModelName,
 )
 from .conformal import conformal_rule, coverage_curve, set_metrics
-from .data_gen import generate_student_dataset
 from .data_loader import (
     file_sha256,
     load_frame,
@@ -68,6 +67,8 @@ from .fairness import compute_fairness_metrics
 from .glassbox import describe, is_additive, plot_shape_functions
 from .inference import bootstrap_intervals, delong_test, holm, mcnemar_at_flag_rate
 from .manifest import build_manifest, update_manifest_metrics, write_manifest
+from .missing_data import plot_missing_data, run_missing_data, simulate_both
+from .missingness import simulate_records
 from .policy import (
     DECISION_CURVE_THRESHOLDS,
     POLICIES,
@@ -80,8 +81,15 @@ from .policy import (
 from .service import XaiService
 from .settings import Settings
 from .timeline import load_weekly, plot_timeline, run_timeline, weekly_matches
-from .train_model import CalibratedModel, TrainedModel, build_calibrated_model, save_model, train
-from .weekly import WINDOW_WEEKS, features_at_week, weekly_records
+from .train_model import (
+    CalibratedModel,
+    TrainedModel,
+    build_calibrated_model,
+    model_feature_names,
+    save_model,
+    train,
+)
+from .weekly import WINDOW_WEEKS
 
 logger = logging.getLogger(__name__)
 
@@ -145,30 +153,41 @@ def _calibration(model: CalibratedModel) -> dict[str, Any]:
 def stage_data(cfg: Settings, regen: bool = False, sync: bool = False) -> Path:
     """
     Generate the synthetic dataset from ``cfg.n_students``, ``cfg.data_seed`` and
-    ``cfg.scenario``, as recorded by the end of ``cfg.prediction_week``, and the weekly
-    records it is built from (``student_weekly.csv``; none for the legacy simulator).
+    ``cfg.scenario``, as recorded by the end of ``cfg.prediction_week`` with the records
+    ``cfg.missing_data`` leaves out, and the weekly records it is built from
+    (``student_weekly.csv``; none for the legacy simulator).
 
-    By default an existing dataset is kept (only missing weekly records are written).
+    By default an existing dataset is kept (only missing weekly records are written),
+    with a warning if it is not what the settings generate: a run with another week or
+    other missing records would otherwise be labelled with settings its data never had.
     ``regen`` always rewrites both files; ``sync`` rewrites a file only if its bytes
     differ from what the settings generate, so a committed dataset that is already up
     to date is left untouched.
     """
     path = cfg.dataset_path
-    df = generate_student_dataset(n=cfg.n_students, seed=cfg.data_seed, scenario=cfg.scenario)
-    weekly = None if cfg.scenario == "legacy" else weekly_records(df, cfg.data_seed)
-    if weekly is not None:
-        df = features_at_week(df, weekly, cfg.prediction_week)
+    df, weekly = simulate_records(
+        cfg.n_students, cfg.data_seed, cfg.scenario, cfg.prediction_week, cfg.missing_data
+    )
     weekly_bytes = None if weekly is None else weekly.to_csv(index=False).encode()
+    content = df.to_csv(index=False).encode()
 
     if path.exists() and not (regen or sync):
         logger.info("data_exists", extra={"path": str(path)})
+        if path.read_bytes() != content:
+            logger.warning(
+                "data_differs_from_settings",
+                extra={
+                    "path": str(path),
+                    "hint": "the kept dataset was not generated with these settings; "
+                    "regenerate it (xai-ed run --regen-data, or xai-ed data --regen)",
+                },
+            )
         if weekly_bytes is not None and not cfg.weekly_path.exists():
             _write_bytes(cfg.weekly_path, weekly_bytes)
         return path
 
     if weekly_bytes is not None:
         _write_bytes(cfg.weekly_path, weekly_bytes, only_if_changed=sync)
-    content = df.to_csv(index=False).encode()
     if sync and path.exists() and path.read_bytes() == content:
         logger.info("data_up_to_date", extra={"path": str(path), "n": len(df)})
         return path
@@ -180,6 +199,7 @@ def stage_data(cfg: Settings, regen: bool = False, sync: bool = False) -> Path:
             "n": len(df),
             "scenario": cfg.scenario,
             "prediction_week": cfg.prediction_week,
+            "missing_data": cfg.missing_data,
             "mastery_rate": float(df[TARGET_COLUMN].mean()),
         },
     )
@@ -267,7 +287,12 @@ def stage_explain(
         )
         if _additive(trained.pipeline):
             shape_path = cfg.explanations_dir / f"{name}_shape_functions.png"
-            plot_shape_functions(trained.pipeline, X_train, FEATURE_COLUMNS, shape_path)
+            plot_shape_functions(
+                trained.pipeline,
+                X_train,
+                model_feature_names(trained.pipeline, FEATURE_COLUMNS),
+                shape_path,
+            )
             shap_info["shape_functions_plot"] = str(shape_path)
         lime_info: dict[str, Any] = {}
         if cfg.run_lime and cfg.lime_n > 0:
@@ -336,6 +361,7 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
             "conformal_alpha": cfg.conformal_alpha,
             "prediction_week": cfg.prediction_week,
             "window_weeks": WINDOW_WEEKS,
+            "missing_data": cfg.missing_data,
             "multiple_comparisons": "Holm–Bonferroni within each family of pairwise tests",
         },
         "decision_curve": {
@@ -407,7 +433,9 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
         if p_true is not None:
             results[name]["vs_truth"] = _versus_truth(y, p, p_true, cfg)
         if _additive(model):
-            results[name]["glass_box"] = describe(model, FEATURE_COLUMNS)
+            results[name]["glass_box"] = describe(
+                model, model_feature_names(model, FEATURE_COLUMNS)
+            )
         if isinstance(model, CalibratedModel):
             results[name]["conformal"] = _conformal(model, y, p, cfg)
         update_manifest_metrics(cfg.models_dir / f"{name}.joblib", metrics)
@@ -648,6 +676,16 @@ def _report_policy_line(ev: dict[str, Any]) -> str:
     return f"Decision policy: **{policy}** ({detail}), fitted on out-of-fold training predictions."
 
 
+def _report_records_line(ev: dict[str, Any]) -> str | None:
+    if ev.get("missing_data", "none") == "none":
+        return None
+    return (
+        "Records: the enrolment survey, placement check and weekly quizzes go missing not "
+        "at random (`missing_data = mnar`); every model fills a gap with the training "
+        "median and a was-missing flag."
+    )
+
+
 def _report_week_line(ev: dict[str, Any]) -> str:
     week, window = ev["prediction_week"], ev.get("window_weeks", WINDOW_WEEKS)
     if week == window:
@@ -732,6 +770,69 @@ def _report_timeline(timeline: dict[str, Any]) -> list[str]:
             f"The true P(mastery), which knows the whole window, reaches {timeline['truth']['roc_auc']:.3f}.",
         ]
     lines += ["", "Plot: `figures/timeline.png`."]
+    return lines
+
+
+def _report_missing(result: dict[str, Any]) -> list[str]:
+    """The report section on records missing not at random."""
+    if not result or not result.get("models"):
+        return []
+    who = result["missingness"]
+    ses = who["any_missing_by_ses"]
+    fg = who["any_missing_by_first_gen"]
+    infl = who["quiz_average_inflation"]
+    pipeline_data = (
+        "this run's data has these gaps (`missing_data = mnar`)"
+        if result["pipeline_missing_data"] == "mnar"
+        else "this run's data is complete (`missing_data = none`): the comparison "
+        "simulates the gaps"
+    )
+    lines = [
+        "",
+        "## When data is missing",
+        "",
+        "In a real course the enrolment survey (stress, device), the placement check "
+        "(prerequisite mastery) and weekly quizzes go missing, and more often for the "
+        f"students they would show to be struggling; {pipeline_data}. "
+        f"{who['any_missing']:.0%} of students have a gap at the prediction week: "
+        f"{ses['low']:.0%} of the lowest SES third against {ses['high']:.0%} of the highest, "
+        f"{fg['1']:.0%} of first-generation students against {fg['0']:.0%} of the others. "
+        f"{who['at_risk_rate']['missing']:.0%} of the students with a gap are at risk, against "
+        f"{who['at_risk_rate']['complete']:.0%} of the others. A skipped quiz also flatters "
+        f"the quiz average: +{infl['all']:.2f} points on average, +{infl['at_risk']:.2f} for "
+        "at-risk students.",
+        "",
+        "Each model trained four ways and scored on the same "
+        f"{result['n_test']} test students ({result['n_test_with_missing_record']} with a "
+        "gap). Recall, flag rate and bias are for the students with a gap, each model at "
+        "its own threshold. Bias: mean predicted minus mean true P(mastery) (+ = too "
+        "optimistic). * marks a ROC-AUC significantly different from the pipeline default "
+        "(DeLong, Holm-adjusted per model).",
+        "",
+        "| Model | Strategy | ROC-AUC | At-risk recall (gap) | Flag rate (gap) | Bias (gap) |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, rows in result["models"].items():
+        for strategy, r in rows.items():
+            g = r["with_missing_record"]
+            vs = r.get("vs_indicators")
+            star = "*" if vs and vs["p_holm"] < 0.05 else ""
+            lo, hi = r["roc_auc_ci"]
+            blo, bhi = g["bias_ci"]
+            lines.append(
+                f"| {name} | {strategy} | {r['roc_auc']:.3f}{star} [{lo:.3f}, {hi:.3f}] | "
+                f"{g['at_risk_recall']:.3f} | {g['flag_rate']:.3f} | "
+                f"{g['bias']:+.3f} [{blo:+.3f}, {bhi:+.3f}] |"
+            )
+    lines += [
+        "",
+        "Strategies: "
+        + "; ".join(f"**{s}**: {label}" for s, label in result["strategies"].items())
+        + f". The drop models learn from the {result['n_train_complete_records']} training "
+        "students with complete records.",
+        "",
+        "Plot: `figures/missing.png`.",
+    ]
     return lines
 
 
@@ -888,6 +989,9 @@ def stage_report(cfg: Settings) -> Path:
     ]
     if ev.get("prediction_week"):
         lines += ["", _report_week_line(ev)]
+    records = _report_records_line(ev)
+    if records:
+        lines += ["", records]
     if level:
         lines += ["", f"Brackets: {level:.0%} confidence intervals ({ev.get('ci_method')})."]
     lines += [
@@ -913,6 +1017,7 @@ def stage_report(cfg: Settings) -> Path:
 
     lines += _report_truth(metrics, model_names)
     lines += _report_timeline(svc.timeline())
+    lines += _report_missing(svc.missing_data())
     lines += _report_glass_box(metrics, model_names)
     lines += _report_conformal(metrics, model_names)
 
@@ -1086,6 +1191,50 @@ def stage_timeline(
     return result
 
 
+def stage_missing(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    What do records missing not at random cost? Every model trained four ways
+    (``xai_ed.missing_data``) → metrics/missing.json and figures/missing.png. Skipped,
+    and any earlier result removed, when it is switched off, for the legacy simulator, or
+    when the dataset on disk is not the one the settings generate.
+    """
+    out_path = cfg.metrics_dir / "missing.json"
+    reason = None
+    if not cfg.run_missing:
+        reason = "switched off (run_missing = false)"
+    elif cfg.scenario == "legacy":
+        reason = "the legacy simulator has no records to go missing"
+    elif not cfg.dataset_path.exists():
+        reason = f"no dataset at {cfg.dataset_path}"
+    else:
+        complete, observed = simulate_both(cfg)
+        expected = complete if cfg.missing_data == "none" else observed
+        on_disk = load_frame(cfg.dataset_path)
+        same = expected.index.equals(on_disk.index) and np.allclose(
+            expected[FEATURE_COLUMNS].to_numpy(float),
+            on_disk[FEATURE_COLUMNS].to_numpy(float),
+            equal_nan=True,
+        )
+        if not same:
+            reason = "the dataset is not the one the settings generate; regenerate the data"
+    if reason is not None:
+        logger.info("missing_data_skipped", extra={"reason": reason})
+        out_path.unlink(missing_ok=True)
+        return None
+
+    models = models if models is not None else _trained_models(cfg)
+    split = load_split(cfg.splits_path)
+    result = run_missing_data(
+        cfg, split.train_ids, split.test_ids, {n: t.pipeline for n, t in models.items()}
+    )
+    save_metrics(result, out_path)
+    plot_missing_data(result, cfg.outputs_dir / "figures" / "missing.png")
+    logger.info("missing_data_written", extra={"path": str(out_path)})
+    return result
+
+
 def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     """Run every stage in order with ``cfg``; returns the contents of metrics.json."""
     stage_data(cfg, regen=regen_data)
@@ -1093,6 +1242,7 @@ def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     stage_explain(cfg, models)
     results = stage_evaluate(cfg, models)
     stage_timeline(cfg, models)
+    stage_missing(cfg, models)
     stage_fairness(cfg, models)
     stage_report(cfg)
     return results

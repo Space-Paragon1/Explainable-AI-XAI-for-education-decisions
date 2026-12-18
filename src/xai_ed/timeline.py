@@ -48,11 +48,13 @@ def load_weekly(path: str | Path) -> pd.DataFrame:
 
 
 def weekly_matches(df: pd.DataFrame, weekly: pd.DataFrame, week: int) -> bool:
-    """True when ``weekly`` adds up to the features of ``df`` at ``week``."""
+    """True when ``weekly`` adds up to the features of ``df`` at ``week`` (gaps included)."""
     if not set(df[ID_COLUMN]) <= set(weekly[ID_COLUMN]):
         return False
     rebuilt = features_at_week(df, weekly, week)[FEATURE_COLUMNS]
-    return bool(np.allclose(rebuilt.to_numpy(float), df[FEATURE_COLUMNS].to_numpy(float)))
+    return bool(
+        np.allclose(rebuilt.to_numpy(float), df[FEATURE_COLUMNS].to_numpy(float), equal_nan=True)
+    )
 
 
 def run_timeline(

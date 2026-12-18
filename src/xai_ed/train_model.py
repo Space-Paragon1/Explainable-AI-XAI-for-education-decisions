@@ -15,19 +15,26 @@ Every trained model is a ``CalibratedModel``:
 Convention: the target is ``mastery`` (1 = on track). ``predict_proba[:, 1]`` is the
 calibrated probability of mastery; a student is flagged at risk when it is below
 ``threshold_``.
+
+Missing values: every base pipeline starts by filling a missing value with the training
+median and, for each feature that had missing values in training, adding a 0/1 column
+saying it was missing (``missing="indicators"``). When records go missing not at random
+the absence itself carries information, and the flag lets every model use it. On complete
+training data no flag is added and the model is unchanged. ``column_owners`` maps the
+model's columns back to the ten features, so explanations stay per feature.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import joblib
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 from scipy.special import expit
-from sklearn.base import BaseEstimator, ClassifierMixin, clone
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -52,6 +59,10 @@ SCORE_SPACE = {
     "SparseGAM": "log-odds",
     "PointsScorecard": "log-odds",
 }
+
+# How a base pipeline fills missing values: medians plus a was-missing flag per feature
+# (the default), or medians only
+MissingStrategy = Literal["indicators", "impute"]
 
 # Classifiers whose decision_function is their log-odds of mastery
 DECISION_FUNCTION_LOG_ODDS = {
@@ -99,13 +110,15 @@ def build_model(
     y_train=None,
     params: dict[str, Any] | None = None,
     random_state: int = 42,
+    missing: MissingStrategy = "indicators",
 ) -> Pipeline:
     """
     Build the (uncalibrated) base Pipeline for a model name.
 
     LogReg uses a StandardScaler. The tree models are invariant to feature scaling, and
     the glass boxes (EBM, sparse GAM, scorecard; see ``xai_ed.glassbox``) must see the
-    features in their own units to be readable, so they get a passthrough preprocessor.
+    features in their own units to be readable, so they are not scaled. Every model first
+    fills missing values (``missing``; see the module docstring).
     No model uses class weights: imbalance is handled by the decision threshold of
     ``CalibratedModel``.
 
@@ -124,8 +137,9 @@ def build_model(
     params = dict(params)
 
     if model_name == "logreg":
+        scaled = Pipeline(steps=[("impute", _imputer(missing)), ("scale", StandardScaler())])
         preprocessor = ColumnTransformer(
-            transformers=[("num", StandardScaler(), slice(0, None))],
+            transformers=[("num", scaled, slice(0, None))],
             remainder="drop",
         )
         return Pipeline(
@@ -136,7 +150,7 @@ def build_model(
         )
 
     preprocessor = ColumnTransformer(
-        transformers=[("passthrough", "passthrough", slice(0, None))],
+        transformers=[("num", _imputer(missing), slice(0, None))],
         remainder="drop",
     )
     clf: Any
@@ -160,6 +174,89 @@ def build_model(
         clf = PointsScorecard(**params)
 
     return Pipeline(steps=[("preprocess", preprocessor), ("clf", clf)])
+
+
+# ── Missing values ────────────────────────────────────────────────────────────
+
+
+class FillMissing(TransformerMixin, BaseEstimator):
+    """
+    Fill missing values with the training median and, with ``indicators=True``, append a
+    0/1 was-missing column for each feature that had missing values in training.
+
+    A feature missing for every training student keeps its column (filled with 0), so the
+    output always starts with the input features in order. Input with nothing to fill,
+    to a model fitted without flags, is returned untouched: on complete data the model
+    sees exactly what it would without this step, bit for bit.
+    """
+
+    def __init__(self, indicators: bool = True):
+        self.indicators = indicators
+
+    def fit(self, X, y=None):
+        arr = np.asarray(X, dtype=float)
+        self.n_features_in_ = arr.shape[1]
+        if hasattr(X, "columns"):
+            self.feature_names_in_ = np.asarray(X.columns, dtype=object)
+        missing = np.isnan(arr)
+        seen = ~missing.all(axis=0)
+        self.medians_ = np.zeros(arr.shape[1])
+        self.medians_[seen] = np.nanmedian(arr[:, seen], axis=0)
+        self.flags_ = np.flatnonzero(missing.any(axis=0)) if self.indicators else np.array([], int)
+        return self
+
+    def transform(self, X):
+        arr = np.asarray(X, dtype=float)
+        missing = np.isnan(arr)
+        if not missing.any() and len(self.flags_) == 0:
+            return X
+        out = np.hstack([np.where(missing, self.medians_, arr), missing[:, self.flags_]])
+        if hasattr(X, "columns"):  # keep a frame a frame, so later steps see one type
+            return pd.DataFrame(out, columns=self.get_feature_names_out(), index=X.index)
+        return out
+
+    def get_feature_names_out(self, input_features=None):
+        names = list(
+            input_features
+            if input_features is not None
+            else getattr(self, "feature_names_in_", [f"x{j}" for j in range(self.n_features_in_)])
+        )
+        return np.asarray(names + [f"{names[j]} (missing)" for j in self.flags_], dtype=object)
+
+
+def _imputer(missing: MissingStrategy) -> FillMissing:
+    if missing not in ("indicators", "impute"):
+        raise ValueError(f"Unknown missing-value strategy: {missing!r}")
+    return FillMissing(indicators=missing == "indicators")
+
+
+def _base_pipeline(model: Any) -> Pipeline:
+    return model.base_ if hasattr(model, "base_") else model
+
+
+def _fill_step(model: Any) -> FillMissing | None:
+    pre = _base_pipeline(model).named_steps["preprocess"]
+    step = getattr(pre, "named_transformers_", {}).get("num")
+    if isinstance(step, Pipeline):
+        step = step.named_steps.get("impute")
+    return step if isinstance(step, FillMissing) else None
+
+
+def missing_flags(model: Any) -> list[int]:
+    """The features (by position) for which the fitted model has a was-missing column."""
+    step = _fill_step(model)
+    return [] if step is None else [int(j) for j in step.flags_]
+
+
+def column_owners(model: Any, n_features: int) -> np.ndarray:
+    """For each column the classifier sees, the feature it belongs to (flags included)."""
+    return np.asarray([*range(n_features), *missing_flags(model)], dtype=int)
+
+
+def model_feature_names(model: Any, feature_names: list[str]) -> list[str]:
+    """Names of the classifier's columns: the features, then ``"<feature> (missing)"``."""
+    names = list(feature_names)
+    return names + [f"{names[j]} (missing)" for j in missing_flags(model)]
 
 
 # ── Scores ────────────────────────────────────────────────────────────────────
@@ -343,10 +440,12 @@ def build_calibrated_model(
     model_name: ModelName,
     target_at_risk_recall: float | None = None,
     settings: Settings | None = None,
+    missing: MissingStrategy = "indicators",
 ) -> CalibratedModel:
     """
     A ``CalibratedModel`` configured from ``settings`` (the environment by default).
-    ``target_at_risk_recall``, when given, overrides the settings' recall target.
+    ``target_at_risk_recall``, when given, overrides the settings' recall target;
+    ``missing`` is how the base pipeline fills missing values.
     """
     from .settings import Settings
 
@@ -356,6 +455,7 @@ def build_calibrated_model(
             model_name,
             params=cfg.hyperparameters.for_model(model_name),
             random_state=cfg.random_state,
+            missing=missing,
         ),
         cv=cfg.calibration_folds,
         target_at_risk_recall=(

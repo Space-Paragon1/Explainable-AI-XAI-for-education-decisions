@@ -12,7 +12,7 @@ from ui.components import (
     FRIENDLY,
 )
 from ui.context import get_context, get_service, student_shap
-from xai_ed.config import FEATURE_COLUMNS
+from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS
 from xai_ed.translator import (
     summarize_shap_to_text,
 )
@@ -68,10 +68,21 @@ with col_table:
     feat_df = pd.DataFrame(
         {
             "Feature": [FRIENDLY.get(f, f) for f in FEATURE_COLUMNS],
-            "Value": [round(float(student_row[f]), 3) for f in FEATURE_COLUMNS],
+            "Value": [
+                "not recorded" if pd.isna(student_row[f]) else f"{float(student_row[f]):.3g}"
+                for f in FEATURE_COLUMNS
+            ],
         }
     )
     st.dataframe(feat_df, width="stretch", hide_index=True)
+    gaps = [f for f in FEATURE_COLUMNS if pd.isna(student_row[f])]
+    if gaps:
+        records = dict.fromkeys(MISSING_RECORDS.get(f, FRIENDLY.get(f, f)) for f in gaps)
+        st.caption(
+            f"Not recorded: {', '.join(records)}. The model fills a gap with the training "
+            "median and, when it learned from such gaps, a was-missing flag; its SHAP value "
+            "is the effect of the gap."
+        )
 
 with col_text:
     st.markdown("**What the student sees**")

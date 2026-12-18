@@ -9,6 +9,7 @@ from ui.components import (
     FRIENDLY,
 )
 from ui.context import get_context, get_service
+from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.counterfactual import CounterfactualConfig, generate_counterfactual
 
 ctx = get_context()
@@ -75,6 +76,8 @@ if edits:
             }
         )
     st.dataframe(pd.DataFrame(edit_rows), width="stretch", hide_index=True)
-else:
-    if status not in ("already_on_track",):
-        st.info("No edits were applied (student may already be at feature bounds).")
+gaps = [FRIENDLY.get(f, f) for f in FEATURE_COLUMNS if pd.isna(student_row[f])]
+if gaps:
+    st.caption(f"Not recorded, so left as they are: {', '.join(gaps)}.")
+if not edits and status != "already_on_track":
+    st.info("No edits were applied (student may already be at feature bounds).")

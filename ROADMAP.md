@@ -82,6 +82,13 @@ features are built from weekly records, a model at week *k* sees only weeks 1 to
 model is refitted at each week. After one week the models are within 0.05 ROC-AUC of their
 week-6 selves; the glass boxes lose least.
 
+**After the sixth Phase 2 milestone (17 Dec 2026):** records go missing not at random (the
+enrolment survey, the placement check and weekly quizzes, more often for students who are
+struggling), and every model fills a gap with the median plus a "was missing" flag. Training
+on complete records only, the usual shortcut, rates the students with a gap 0.11–0.16 too
+high; the flags bring that back to about what it is with no gaps, at a cost of at most 0.012
+ROC-AUC.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -380,14 +387,50 @@ The fifth milestone, weekly trajectories and prediction time (part of 2a), is do
   week 6. The mean gap is now the one at which the student's inactivity is typical, and the
   weekly averages match the end of the window apart from two real limits (at most 7 days at
   week 1, and *d* − 7 at week 5 for a student last active *d* > 7 days before the end).
-- Next: data missing not at random, built on the weekly records (skipped quizzes and
-  unanswered surveys happen week by week, and more often for students who are struggling).
+
+The sixth milestone, records missing not at random (the last 2a item), is done (17 Dec 2026):
+- `xai_ed.missingness`: the enrolment survey (stress, device) goes missing more often when
+  stress is high and SES low, the placement check (prerequisite mastery) when mastery is low
+  and for first-generation students, and a week's graded quiz when that week's score would be
+  low. Each depends on the missing value itself, so the gaps are not ignorable. A skipped
+  quiz drops one week, so the quiz average flatters students who skip their bad weeks. The
+  draws use their own random stream; `XAI_ED_MISSING_DATA=mnar` trains on the gappy records,
+  and the default keeps the published dataset byte for byte.
+- Every model now fills a gap with the training median and adds a "was missing" column per
+  feature that had gaps in training. On complete data it is the old model bit for bit. The
+  flag's SHAP value is folded into its feature's, so explanations keep ten values and still
+  add up. Counterfactuals leave gaps alone, LIME explains complete records only (the API
+  says why with a 422), and the texts say "not recorded" and ask for the record, not
+  a behaviour change. API 3.4.0 accepts `null` for the four record-based features and
+  reports `missing_features`; every dashboard page handles a student with gaps.
+- The missing-data stage trains each model four ways on the same split (no gaps, fill +
+  flag, fill only, complete records only) and scores them on the same students, overall and
+  for the students with a gap, against the true probabilities. Report section, `missing_data`
+  in `/models/metrics`, the Model Comparison page, notebooks 01 and 02. The test pipeline now
+  runs on gappy records, so the API, dashboard and artifact tests all meet them.
+- Fixed on the way: `xai-ed run --week 3` (or `--missing mnar`) without `--regen-data`
+  kept the existing dataset and labelled the results with settings that data never had.
+  The data stage now warns when it keeps a dataset the settings would not generate.
+- Finding: 27% of students have a gap, 34% in the lowest SES third against 20% in the
+  highest, and a third of them are at risk against 18% of the others. Training on complete
+  records only loses 0.02–0.06 ROC-AUC for six models (significant for four) and rates the
+  students with a gap 0.11–0.16 too high. Filling alone leaves +0.04–0.08; with the flag it is
+  +0.01–0.04, about the no-gap level, and 84–93% of at-risk students with a gap are flagged.
+  Against no gaps the flags cost 0.003–0.012 ROC-AUC, none significant. The scorecard kept no
+  flag and loses 0.028 (Holm p = 0.047): coarse bins leave no room for a gap.
+- Open: the flags make the models flag more of the students with a gap (62–75% against
+  58–67% with no gaps). That is the right call for a group that is more often at risk, but
+  Phase 4 should check it within groups, since gaps follow SES and first-generation status.
+  Only one mechanism is simulated; a sensitivity analysis over how strongly the gaps depend on
+  the missing values would show how far the conclusions stretch.
+- Next: nested cross-validation with tuning and a held-out audit set (2c), then the real
+  datasets (2b).
 
 ### 2a. Simulator 2.0: a structural causal model
 - [x] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
 - [x] Add nonlinearities and interactions (diminishing returns on study time, prerequisite thresholds) and label noise.
 - [x] Weekly trajectories: records for each week that add up to the features.
-- [ ] Missing data that is not missing at random, built on the weekly records.
+- [x] Missing data that is not missing at random, built on the weekly records.
 - [x] Return the **true** p(mastery) and the true per-feature effects, so Phase 3 can score against them.
 - [x] Named scenarios: baseline, distribution shift (new cohort), and a policy change (e.g. a device-loan programme).
 - [x] Define *prediction time*. `avg_quiz_score` sits very close to the outcome, so decide which features are legitimately observable at week *k*.

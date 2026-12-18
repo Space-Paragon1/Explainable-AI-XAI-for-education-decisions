@@ -177,6 +177,65 @@ def test_unknown_model_is_404(client):
     assert response.status_code == 404
 
 
+GAPPY = {
+    **STRUGGLING,
+    "avg_quiz_score": None,
+    "stress_index": None,
+    "device_reliability": None,
+    "prereq_mastery": None,
+}
+
+
+@pytest.mark.parametrize("model", ["logreg", "rf", "scorecard"])
+def test_records_not_completed_are_accepted_and_reported(client, model):
+    response = client.post("/predict", json={"model": model, "features": GAPPY})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["missing_features"] == [
+        "avg_quiz_score",
+        "stress_index",
+        "prereq_mastery",
+        "device_reliability",
+    ]
+    assert body["features"]["stress_index"] is None
+    # the test run has survey and placement gaps, so those features carry a flag; a quiz
+    # average missing for the whole window is too rare in 600 students to have one
+    note = body.get("missing_note", "")
+    assert "stress_index" not in note
+    complete = client.post("/predict", json={"model": model, "features": STUDENT}).json()
+    assert complete["missing_features"] == [] and "missing_note" not in complete
+
+
+def test_shap_and_counterfactual_explain_gaps(client):
+    body = client.post("/explain/shap", json={"model": "logreg", "features": GAPPY}).json()
+    p = body["mastery_probability"]
+    total = body["base_value"] + sum(body["shap_values"].values())
+    assert expit(total) == pytest.approx(p, abs=1e-3)
+    assert "nan" not in body["student_explanation"].lower()
+    cf = client.post("/explain/counterfactual", json={"model": "logreg", "features": GAPPY})
+    assert cf.status_code == 200
+    assert not set(cf.json()["edits"]) & {"stress_index", "prereq_mastery", "avg_quiz_score"}
+
+
+def test_lime_refuses_gaps_and_fields_cannot_be_left_out(client):
+    response = client.post("/explain/lime", json={"model": "rf", "features": GAPPY})
+    assert response.status_code == 422
+    assert "every value recorded" in response.json()["detail"]
+    left_out = {k: v for k, v in STUDENT.items() if k != "stress_index"}
+    response = client.post("/predict", json={"model": "rf", "features": left_out})
+    assert response.status_code == 422
+    # only records that can go missing may be null
+    response = client.post(
+        "/predict", json={"model": "rf", "features": {**STUDENT, "attendance_rate": None}}
+    )
+    assert response.status_code == 422
+
+
+def test_metrics_include_the_missing_data_comparison(client):
+    body = client.get("/models/metrics").json()
+    assert set(body["missing_data"]["strategies"]) == {"complete", "indicators", "impute", "drop"}
+
+
 def test_out_of_range_features_are_422(client):
     response = client.post(
         "/predict", json={"model": "rf", "features": {**STUDENT, "attendance_rate": 1.7}}

@@ -9,6 +9,10 @@ probability space (calibrated P(mastery)), while SHAP values are in log-odds, so
 two are compared by feature *ranking*, not by magnitude.
 
 Stored LIME weights are keyed by ``student_id``, like the SHAP store.
+
+LIME explains a student by sampling values around theirs, which means nothing for a value
+that was never recorded, so it explains students with complete records only. Its sampling
+statistics come from the training data with missing values filled by the median.
 """
 
 from __future__ import annotations
@@ -33,8 +37,11 @@ def make_lime_explainer(X_train, feature_names: list[str], random_state: int = 4
     except ImportError as e:
         raise ImportError("lime is required: pip install lime") from e
 
+    data = np.asarray(X_train, dtype=float)
+    if np.isnan(data).any():
+        data = np.where(np.isnan(data), np.nanmedian(data, axis=0), data)
     return LimeTabularExplainer(
-        training_data=np.asarray(X_train, dtype=float),
+        training_data=data,
         feature_names=feature_names,
         class_names=["at-risk", "on-track"],
         mode="classification",
@@ -50,13 +57,17 @@ def lime_weights_for_row(
     feature_names: list[str],
     num_samples: int = 1000,
 ) -> dict[str, float]:
-    """LIME weight per feature (class: on-track) for one student."""
+    """LIME weight per feature (class: on-track) for one student with every value recorded."""
+    row = np.asarray(x_row, dtype=float).ravel()
+    if np.isnan(row).any():
+        missing = [f for f, v in zip(feature_names, row, strict=True) if np.isnan(v)]
+        raise ValueError(f"LIME needs every value recorded; missing: {', '.join(missing)}")
 
     def predict_fn(x_raw: np.ndarray) -> np.ndarray:
         return model.predict_proba(pd.DataFrame(x_raw, columns=feature_names))
 
     exp = explainer.explain_instance(
-        np.asarray(x_row, dtype=float).ravel(),
+        row,
         predict_fn,
         num_features=len(feature_names),
         num_samples=num_samples,
@@ -91,8 +102,8 @@ def explain_with_lime(
     random_state: int = 42,
 ) -> dict:
     """
-    Generate LIME explanations for the first ``max_local`` rows of X_explain
-    (indexed by student_id) and save:
+    Generate LIME explanations for the first ``max_local`` rows of X_explain (indexed by
+    student_id) with every value recorded, and save:
 
     - ``{model}_lime_values.parquet``: one row per student, one weight per feature
     - ``{model}_lime_summary.png``: mean |LIME weight| per feature
@@ -101,7 +112,8 @@ def explain_with_lime(
     _ensure_dir(out_dir)
 
     explainer = make_lime_explainer(X_train, feature_names, random_state=random_state)
-    X_sub = X_explain[feature_names].iloc[:max_local]
+    complete = X_explain[feature_names].notna().all(axis=1)
+    X_sub = X_explain.loc[complete, feature_names].iloc[:max_local]
 
     p_mastery = trained_pipeline.predict_proba(X_sub)[:, 1]
     rows = []

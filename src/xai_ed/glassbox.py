@@ -543,13 +543,15 @@ def plot_shape_functions(model: Any, X_ref, feature_names: Sequence[str], path) 
     """
     Each one-feature term of a glass box on the calibrated log-odds scale, over the range
     of ``X_ref`` (other features do not matter: the terms are additive). Pairwise terms
-    are listed in the title, not drawn.
+    are listed in the title, not drawn. ``feature_names`` name the classifier's columns,
+    was-missing flags included (``xai_ed.train_model.model_feature_names``).
     """
     import matplotlib.pyplot as plt
 
     clf = model.base_.named_steps["clf"]
     a = float(model.platt_a_)
-    Xr = np.asarray(X_ref, dtype=float)
+    # what the classifier sees: missing values filled, was-missing flags appended
+    Xr = np.asarray(model.base_.named_steps["preprocess"].transform(X_ref), dtype=float)
     mains = [f[0] for f in clf.term_features_ if len(f) == 1]
     pairs = [f for f in clf.term_features_ if len(f) == 2]
     ncols = 5

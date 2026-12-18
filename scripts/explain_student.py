@@ -75,7 +75,7 @@ def main():
         store, explainer, sid, x_row, FEATURE_COLUMNS
     )
 
-    feature_values = {k: float(x_row.iloc[0][k]) for k in FEATURE_COLUMNS}
+    feature_values = {k: float(x_row.iloc[0][k]) for k in FEATURE_COLUMNS}  # NaN: not recorded
     cf = generate_counterfactual(model, x_row.iloc[0].copy())
 
     student_text = summarize_shap_to_text(

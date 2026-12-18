@@ -36,7 +36,7 @@ jobs:
         run: |
           make all PYTHON=.venv/bin/python OUTPUTS_DIR=/tmp/rerun
           # cmp on its own line: inside `cmp && echo`, bash -e would not stop on a mismatch
-          for f in metrics/metrics.json metrics/timeline.json metrics/fairness.json report.md splits.json; do
+          for f in metrics/metrics.json metrics/timeline.json metrics/missing.json metrics/fairness.json report.md splits.json; do
             cmp "outputs/$f" "/tmp/rerun/$f"
             echo "identical: $f"
           done

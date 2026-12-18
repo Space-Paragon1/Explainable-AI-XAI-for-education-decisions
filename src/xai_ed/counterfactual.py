@@ -64,6 +64,8 @@ def generate_counterfactual(
         prereq_mastery            ↑  (review prerequisites)
         hint_usage_rate           ↓  (rely less on hints)
 
+    A feature that was not recorded (NaN) is left as it is: there is no value to change.
+
     Returns
     -------
     dict with keys: base_prob, status, edits, new_prob, delta_prob, steps_taken, threshold
@@ -98,6 +100,8 @@ def generate_counterfactual(
             step = cfg.step_sizes[f]
             lo, hi = cfg.bounds[f]
             current_val = float(x[f])
+            if np.isnan(current_val):
+                continue  # not recorded: nothing to change
             # Rounded before scoring, so the reported edits reproduce new_prob exactly
             # (a tree ensemble can jump when a value is rounded across one of its splits)
             new_val = round(float(np.clip(current_val + step, lo, hi)), 4)

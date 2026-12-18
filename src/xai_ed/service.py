@@ -37,7 +37,7 @@ from .explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_s
 from .lime_explain import lime_store_path, load_lime_store, make_lime_explainer
 from .manifest import read_manifest, verify_model_file
 from .settings import Settings
-from .train_model import TrainedModel
+from .train_model import TrainedModel, missing_flags
 from .translator import risk_tier
 
 logger = logging.getLogger(__name__)
@@ -193,6 +193,10 @@ class XaiService:
         """``metrics/timeline.json`` written by the timeline stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "timeline.json")
 
+    def missing_data(self) -> dict[str, Any]:
+        """``metrics/missing.json`` written by the missing-data stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "missing.json")
+
     def weekly(self, student_id: str) -> pd.DataFrame | None:
         """
         A student's weekly records up to the prediction week, or None when there are none
@@ -317,6 +321,9 @@ class XaiService:
         """
         Calibrated probability, threshold and decision for the first row of ``X``, with
         the conformal prediction set and whether to refer the student to a human.
+        ``missing_features`` lists the values not recorded (NaN); ``missing_note`` warns
+        when the model never saw one of them missing in training, so it has no flag for
+        it and treats the student as typical there.
         """
         model = self.model(name).pipeline
         prob = float(model.predict_proba(X)[:, 1][0])
@@ -333,4 +340,15 @@ class XaiService:
         rule = self.conformal(name)
         if rule is not None:
             out["conformal"] = rule.for_student(prob)
+        row = X.iloc[0]
+        missing = [f for f in FEATURE_COLUMNS if f in row.index and pd.isna(row[f])]
+        out["missing_features"] = missing
+        has_flag = {FEATURE_COLUMNS[j] for j in missing_flags(model)}
+        unseen = [f for f in missing if f not in has_flag]
+        if unseen:
+            out["missing_note"] = (
+                f"The model never saw {', '.join(unseen)} missing in training, so it filled "
+                f"{'it' if len(unseen) == 1 else 'them'} with the training median and treats "
+                "the student as typical there."
+            )
         return out

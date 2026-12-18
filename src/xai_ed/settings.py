@@ -32,6 +32,7 @@ from .config import (
     ModelName,
 )
 from .data_gen import DatasetScenario
+from .missingness import MissingData
 from .policy import Policy
 
 
@@ -123,6 +124,10 @@ class Settings(BaseSettings):
     # Prediction time: the features as recorded by the end of this week of the 6-week
     # measurement window (see xai_ed.weekly). 6, the whole window, is the simulator's own.
     prediction_week: int = Field(WINDOW_WEEKS, ge=1, le=WINDOW_WEEKS)
+    # Records an institution would hold: complete (none) or with the enrolment survey,
+    # placement check and weekly quizzes missing not at random (mnar; see
+    # xai_ed.missingness)
+    missing_data: MissingData = "none"
     split_seed: int = SPLIT_SEED
     test_size: float = Field(TEST_SIZE, gt=0, lt=1)
 
@@ -164,6 +169,11 @@ class Settings(BaseSettings):
     # (None: every trained model)
     run_timeline: bool = True
     timeline_models: list[ModelName] | None = None
+    # "What do missing records cost?": the models with no missing values, filled gaps with
+    # was-missing flags, filled gaps only, and trained on complete records only, compared
+    # on the same students (None: every trained model)
+    run_missing: bool = True
+    missing_models: list[ModelName] | None = None
 
     # Logging
     log_level: str = "INFO"
@@ -194,6 +204,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "the legacy simulator has no weekly records: prediction_week must be "
                 f"{WINDOW_WEEKS} with scenario 'legacy'"
+            )
+        if self.scenario == "legacy" and self.missing_data != "none":
+            raise ValueError(
+                "the legacy simulator has no weekly records: missing_data must be 'none' "
+                "with scenario 'legacy'"
             )
         return self
 

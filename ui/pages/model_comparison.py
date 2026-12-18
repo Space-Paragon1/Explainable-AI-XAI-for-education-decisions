@@ -271,6 +271,55 @@ if timeline.get("models"):
         + ". No significant loss is not the same as no loss: see the intervals."
     )
 
+# ── When data is missing ──────────────────────────────────────────────────────
+
+missing = get_service().missing_data()
+if missing.get("models"):
+    st.markdown("#### When data is missing")
+    who = missing["missingness"]
+    strategy_names = {
+        "complete": "No gaps (reference)",
+        "indicators": "Median + flag (default)",
+        "impute": "Median only",
+        "drop": "Complete records only",
+    }
+    missing_rows = []
+    for n, rows in missing["models"].items():
+        for s, r in rows.items():
+            g = r["with_missing_record"]
+            vs = r.get("vs_indicators")
+            missing_rows.append(
+                {
+                    "Model": label(n),
+                    "Training": strategy_names.get(s, s),
+                    "ROC-AUC": f"{r['roc_auc']:.3f} [{r['roc_auc_ci'][0]:.3f}, "
+                    f"{r['roc_auc_ci'][1]:.3f}]",
+                    "vs default (p, Holm)": p_text(vs["p_holm"]) if vs else "—",
+                    "At-risk recall, gap": g["at_risk_recall"],
+                    "Flag rate, gap": g["flag_rate"],
+                    "Bias, gap": f"{g['bias']:+.3f} [{g['bias_ci'][0]:+.3f}, "
+                    f"{g['bias_ci'][1]:+.3f}]",
+                }
+            )
+    st.dataframe(
+        pd.DataFrame(missing_rows).style.format(
+            dict.fromkeys(("At-risk recall, gap", "Flag rate, gap"), "{:.0%}")
+        ),
+        width="stretch",
+        hide_index=True,
+    )
+    ses = who["any_missing_by_ses"]
+    st.caption(
+        "The enrolment survey, placement check and weekly quizzes go missing more often for "
+        f"the students they would show to be struggling: {who['any_missing']:.0%} of students "
+        f"have a gap ({ses['low']:.0%} of the lowest SES third, {ses['high']:.0%} of the "
+        f"highest), and {who['at_risk_rate']['missing']:.0%} of them are at risk against "
+        f"{who['at_risk_rate']['complete']:.0%} of the others. Each model trained four ways "
+        f'and tested on the same {missing["n_test"]} students; "gap" columns are the '
+        f"{missing['n_test_with_missing_record']} with a missing record. Bias: mean predicted "
+        "minus true P(mastery) (+ = too optimistic)."
+    )
+
 # ── Operating points ──────────────────────────────────────────────────────────
 
 st.markdown("#### Operating points")

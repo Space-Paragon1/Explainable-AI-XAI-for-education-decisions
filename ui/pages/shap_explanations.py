@@ -74,8 +74,15 @@ with lcol1:
         f"+ sum of SHAP values = this student's calibrated log-odds of mastery."
     )
 
+gaps = [FRIENDLY.get(f, f) for f in FEATURE_COLUMNS if pd.isna(student_row[f])]
 with lcol2:
-    if lime_vals is None and st.button("Compute LIME for this student", key="lime_live"):
+    if gaps:
+        # LIME samples values around the student's own: nothing to sample around a gap
+        st.info(
+            f"LIME needs every value recorded; not recorded for this student: {', '.join(gaps)}. "
+            "SHAP (left) explains the gap itself."
+        )
+    elif lime_vals is None and st.button("Compute LIME for this student", key="lime_live"):
         weights = lime_weights_for_row(
             get_service().lime_explainer(),
             model_pipeline,
@@ -91,7 +98,7 @@ with lcol2:
             title=f"LIME — Student {student_id}",
         )
         st.plotly_chart(fig, width="stretch")
-    else:
+    elif not gaps:
         st.info(
             "LIME is precomputed for a sample of test students and this one is not in it. "
             "Use the button above to compute it now (a few seconds)."

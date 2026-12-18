@@ -188,7 +188,12 @@ def test_service_student_lookups(service):
     values, _base, source = service.student_shap("rf", sid, row)
     assert source == "stored" and len(values) == len(FEATURE_COLUMNS)
 
-    stored_p = float(service.lime_store("rf").loc[sid, "p_mastery"])
+    # LIME is stored for students with every value recorded only
+    store = service.lime_store("rf")
+    complete = data.X_test.notna().all(axis=1)
+    assert set(store.index) <= set(data.X_test.index[complete])
+    sid = store.index[0]
+    stored_p = float(store.loc[sid, "p_mastery"])
     lime = service.student_lime("rf", sid, stored_p)
     assert lime is not None and lime.shape == (len(FEATURE_COLUMNS),)
     assert service.student_lime("rf", sid, stored_p + 0.1) is None, "weights from another model"
@@ -269,6 +274,25 @@ def test_data_stage_sync_keeps_an_up_to_date_file(tmp_path):
     assert path.stat().st_mtime_ns == mtime, "unchanged dataset was rewritten"
     stage_data(cfg.model_copy(update={"n_students": 90}), sync=True)
     assert len(pd.read_csv(path)) == 90
+
+
+def test_data_stage_warns_when_the_kept_dataset_is_not_these_settings(
+    tmp_path, caplog, monkeypatch
+):
+    import logging
+
+    from xai_ed.pipeline import stage_data
+
+    # configure_logging (run by the CLI tests) stops xai_ed logs reaching caplog
+    monkeypatch.setattr(logging.getLogger("xai_ed"), "propagate", True)
+    cfg = Settings(data_dir=tmp_path, n_students=80, data_seed=3)
+    stage_data(cfg)
+    with caplog.at_level("WARNING", logger="xai_ed"):
+        stage_data(cfg)
+    assert "data_differs_from_settings" not in caplog.text
+    with caplog.at_level("WARNING", logger="xai_ed"):
+        stage_data(cfg.model_copy(update={"missing_data": "mnar"}))
+    assert "data_differs_from_settings" in caplog.text
 
 
 def test_run_pipeline_compatibility_wrapper(tmp_path):

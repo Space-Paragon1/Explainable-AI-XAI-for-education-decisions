@@ -12,7 +12,7 @@ from ui.components import (
     FRIENDLY,
 )
 from ui.context import get_context, get_service
-from xai_ed.config import FEATURE_COLUMNS
+from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS
 
 ctx = get_context()
 selected_model_name, trained, model_pipeline = ctx.model_name, ctx.trained, ctx.pipeline
@@ -34,11 +34,23 @@ st.markdown("Adjust sliders to see how the prediction changes in real time.")
 
 sim_cols = st.columns(2)
 sim_values = {}
+medians = X_test.median()
 for i, feat in enumerate(FEATURE_COLUMNS):
     col = sim_cols[i % 2]
     lo, hi, step = FEATURE_RANGES[feat]
-    default_val = float(round(student_row[feat], 2))
-    default_val = max(lo, min(hi, default_val))
+    missing = bool(pd.isna(student_row[feat]))
+    if feat in MISSING_RECORDS:
+        # a value that can go unrecorded: say whether it is, then give it a value
+        recorded = col.checkbox(
+            f"{FRIENDLY.get(feat, feat)}: recorded ({MISSING_RECORDS[feat]})",
+            value=not missing,
+            key=f"sim_rec_{feat}",
+        )
+        if not recorded:
+            sim_values[feat] = float("nan")
+            continue
+    start = medians[feat] if missing else student_row[feat]
+    default_val = max(lo, min(hi, float(round(start, 2))))
     sim_values[feat] = col.slider(
         FRIENDLY.get(feat, feat),
         min_value=float(lo),
@@ -69,8 +81,19 @@ with res_col1:
     )
 
 with res_col2:
+    # changes between two recorded values (a value added or removed is listed below)
     diffs = {FRIENDLY.get(f, f): sim_values[f] - float(student_row[f]) for f in FEATURE_COLUMNS}
-    nonzero_diffs = {k: v for k, v in diffs.items() if abs(v) > 1e-6}
+    nonzero_diffs = {k: v for k, v in diffs.items() if pd.notna(v) and abs(v) > 1e-6}
+    now_recorded = [
+        FRIENDLY.get(f, f)
+        for f in FEATURE_COLUMNS
+        if pd.isna(student_row[f]) and pd.notna(sim_values[f])
+    ]
+    now_missing = [
+        FRIENDLY.get(f, f)
+        for f in FEATURE_COLUMNS
+        if pd.notna(student_row[f]) and pd.isna(sim_values[f])
+    ]
     if nonzero_diffs:
         fig_diff = go.Figure(
             go.Bar(
@@ -87,5 +110,9 @@ with res_col2:
             **DARK_LAYOUT,
         )
         st.plotly_chart(fig_diff, width="stretch")
-    else:
+    elif not (now_recorded or now_missing):
         st.info("No changes from original student values yet.")
+    if now_recorded:
+        st.caption(f"Now recorded: {', '.join(now_recorded)}.")
+    if now_missing:
+        st.caption(f"Now not recorded: {', '.join(now_missing)}.")

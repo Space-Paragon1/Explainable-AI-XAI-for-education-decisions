@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pandas as pd
 import streamlit as st
 
 from ui.context import get_context, get_service, student_shap
@@ -59,7 +60,10 @@ report_json = {
     "conformal": ctx.student_conformal,
     "predicted": "on-track" if student_pred else "at-risk",
     "true_label": "on-track" if student_true else "at-risk",
-    "feature_values": {k: float(v) for k, v in student_row.to_dict().items()},
+    # null: not recorded (NaN is not valid JSON)
+    "feature_values": {
+        k: None if pd.isna(v) else float(v) for k, v in student_row.to_dict().items()
+    },
     "shap_output_space": explainer_r.output_space,
     "shap_base_value": float(shap_base_r),
     "shap_values": {f: float(v) for f, v in zip(FEATURE_COLUMNS, shap_vals_r, strict=True)},

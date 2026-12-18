@@ -106,6 +106,15 @@ TARGET_COLUMN = "mastery"  # 1 = mastered / on-track, 0 = at-risk
 WINDOW_WEEKS = 6
 COURSE_WEEKS = 12
 
+# The record behind each feature that can go missing (see xai_ed.missingness): activity
+# logs and attendance are recorded automatically and never go missing
+MISSING_RECORDS: dict[str, str] = {
+    "stress_index": "enrolment survey",
+    "device_reliability": "enrolment survey",
+    "prereq_mastery": "placement check",
+    "avg_quiz_score": "weekly quizzes",
+}
+
 # Synthetic data only: each student's true probability of a recorded mastery label,
 # kept for evaluation (never a feature). Real datasets do not have it.
 TRUE_P_COLUMN = "true_p_mastery"

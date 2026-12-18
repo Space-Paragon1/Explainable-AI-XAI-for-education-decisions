@@ -84,7 +84,8 @@ def pipeline_run(tmp_path_factory):
     A complete pipeline run (every stage) on a small dataset in a temporary folder:
     data, split, calibrated models with manifests, metrics, fairness, SHAP and LIME
     stores, and the report. The API and dashboard tests point at it through
-    ``settings`` (or the XAI_ED_* environment variables).
+    ``settings`` (or the XAI_ED_* environment variables). Its records go missing not at
+    random, so every consumer meets students with gaps (``xai_ed.missingness``).
     """
     from xai_ed.pipeline import run_all
     from xai_ed.settings import Settings
@@ -99,6 +100,7 @@ def pipeline_run(tmp_path_factory):
         lime_n=8,
         run_cv=False,
         bootstrap_samples=200,
+        missing_data="mnar",
     )
     results = run_all(settings)
     paths = Paths(data_dir=settings.data_dir, outputs_dir=settings.outputs_dir)

@@ -138,3 +138,25 @@ def test_comparison_page_shows_the_glass_box_head_to_head(dashboard):
     assert "Glass box or black box?" in text
     assert "Points scorecard" in text
     assert any("Points" in df.value.columns for df in at.dataframe)
+
+
+def test_a_student_with_a_gap_renders_everywhere(dashboard, pipeline_run):
+    """The test run has missing records: every page handles a student with gaps."""
+    from xai_ed.service import XaiService
+
+    X = XaiService(pipeline_run.settings).require_data().X_test
+    gappy = [sid for sid in dashboard.sidebar.selectbox[1].options if X.loc[sid].isna().any()]
+    assert gappy
+    at = dashboard
+    at.sidebar.selectbox[1].set_value(gappy[0])
+    at.run()
+    for page in PAGES:
+        at = _open(at, page)
+        assert not _errors(at), (page, _errors(at))
+    at = _open(at, "student_overview.py")
+    assert any("not recorded" in str(df.value.values) for df in at.dataframe)
+    assert any("Not recorded:" in c.value for c in at.caption)
+    at = _open(at, "shap_explanations.py")
+    assert any("LIME needs every value recorded" in i.value for i in at.info)
+    at = _open(at, "model_comparison.py")
+    assert any("When data is missing" in m.value for m in at.markdown)

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))  # run from a checkout without installing
 
-from xai_ed.config import FEATURE_COLUMNS
+from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.evaluate import compare_models as compare_two_models
 from xai_ed.evaluate import evaluate_binary
@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.3.0"
+API_VERSION = "3.4.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -90,19 +90,29 @@ async def _data_not_loaded(_: Request, exc: DataNotLoadedError) -> JSONResponse:
 
 
 class StudentFeatures(BaseModel):
+    """
+    One student's features. Values that come from a record that can be missing (the
+    enrolment survey, the placement check, the weekly quizzes) may be ``null`` when the
+    record was not completed; they must still be sent, so a forgotten field is an error.
+    Activity logs and attendance are recorded automatically and are never null.
+    """
+
     study_time_min: float = Field(..., ge=0, le=900, examples=[250.0])
     practice_completion_rate: float = Field(..., ge=0, le=1, examples=[0.72])
-    avg_quiz_score: float = Field(..., ge=0, le=100, examples=[75.0])
+    avg_quiz_score: float | None = Field(..., ge=0, le=100, examples=[75.0])
     quiz_attempts: int = Field(..., ge=0, le=25, examples=[5])
     hint_usage_rate: float = Field(..., ge=0, le=1, examples=[0.3])
     attendance_rate: float = Field(..., ge=0, le=1, examples=[0.88])
     days_since_last_activity: float = Field(..., ge=0, le=30, examples=[2.0])
-    stress_index: float = Field(..., ge=0, le=1, examples=[0.4])
-    prereq_mastery: float = Field(..., ge=0, le=1, examples=[0.65])
-    device_reliability: float = Field(..., ge=0, le=1, examples=[0.9])
+    stress_index: float | None = Field(..., ge=0, le=1, examples=[0.4])
+    prereq_mastery: float | None = Field(..., ge=0, le=1, examples=[0.65])
+    device_reliability: float | None = Field(..., ge=0, le=1, examples=[0.9])
 
     def to_dataframe(self) -> pd.DataFrame:
-        return pd.DataFrame([self.model_dump()])
+        df = pd.DataFrame([self.model_dump()])
+        nullable = [f for f in MISSING_RECORDS if f in df]
+        df[nullable] = df[nullable].astype(float)  # null → NaN
+        return df
 
 
 class PredictRequest(BaseModel):
@@ -149,10 +159,10 @@ class CompareRequest(BaseModel):
 
 
 def _validate_features(features: StudentFeatures) -> pd.DataFrame:
-    """Validate and return feature DataFrame, checking for NaN/Inf."""
+    """Feature DataFrame (null → NaN, a value not recorded); infinite values are refused."""
     df = features.to_dataframe()
-    if df.isnull().any(axis=None) or np.isinf(df.to_numpy(dtype=float)).any():
-        raise HTTPException(status_code=422, detail="Input features contain NaN or Inf values.")
+    if np.isinf(df.to_numpy(dtype=float)).any():
+        raise HTTPException(status_code=422, detail="Input features contain infinite values.")
     return df
 
 
@@ -218,6 +228,8 @@ async def get_metrics() -> dict[str, Any]:
         },
         # How early can we predict? Each model refitted at every week of the window
         "timeline": service.timeline(),
+        # What do records missing not at random cost? Each model trained four ways
+        "missing_data": service.missing_data(),
     }
 
 
@@ -304,6 +316,13 @@ async def explain_lime(req: LIMERequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="lime package not installed.") from e
 
     X = _validate_features(req.features)
+    missing = [f for f in FEATURE_COLUMNS if pd.isna(X[f].iloc[0])]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail="LIME samples values around the student's own, so it needs every value "
+            f"recorded; not recorded: {', '.join(missing)}. Use /explain/shap instead.",
+        )
     weights = lime_weights_for_row(
         explainer, trained.pipeline, X.to_numpy()[0], FEATURE_COLUMNS, num_samples=req.num_samples
     )

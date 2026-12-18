@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from .config import COURSE_WEEKS, STRUCTURAL_FEATURES
+from .config import COURSE_WEEKS, MISSING_RECORDS, STRUCTURAL_FEATURES
 
 
 @dataclass(frozen=True)
@@ -69,6 +69,14 @@ STUDENT_SUGGESTIONS: dict[str, str] = {
 }
 
 # Instructor view: institutional responses to structural factors
+# When the record behind a feature is missing, the helpful step is to complete it
+STUDENT_SUGGESTIONS_MISSING: dict[str, str] = {
+    "avg_quiz_score": (
+        "take this week's quiz, even if you don't feel ready: it shows you and your "
+        "instructor where to focus"
+    ),
+    "prereq_mastery": "take the placement check, so your instructor can point you to the right review",
+}
 STRUCTURAL_RESPONSES: dict[str, str] = {
     "device_reliability": "offer a loaner device or offline materials; allow flexible deadlines",
     "stress_index": "a supportive check-in; referral to student support services if wanted",
@@ -117,6 +125,25 @@ def _as_pairs(feature_names: Sequence[str], shap_values) -> list[tuple[str, floa
     return [(f, float(np.ravel(s)[0])) for f, s in zip(feature_names, shap_values, strict=True)]
 
 
+def _is_missing(feature_values: Mapping[str, Any], feat: str) -> bool:
+    """A value given as not recorded (NaN or None); an absent key says nothing."""
+    if feat not in feature_values:
+        return False
+    value = feature_values[feat]
+    if value is None:
+        return True
+    try:
+        return bool(np.isnan(float(value)))
+    except (TypeError, ValueError):
+        return False
+
+
+def _value(feature_values: Mapping[str, Any], feat: str) -> str:
+    if _is_missing(feature_values, feat):
+        return "not recorded"
+    return f"{float(feature_values.get(feat, float('nan'))):.2f}"
+
+
 def _join(items: list[str]) -> str:
     if len(items) <= 1:
         return "".join(items)
@@ -135,7 +162,9 @@ def summarize_shap_to_text(
     Student-facing explanation built from SHAP contributions.
 
     Only behaviours a student can act on are mentioned; structural factors are
-    left to the instructor view. ``feature_values`` is accepted for API stability.
+    left to the instructor view. A value that was not recorded (NaN in
+    ``feature_values``) is never praised, and when its absence lowers the estimate the
+    suggestion is to complete the record (take the quiz, the placement check).
     """
     cfg = cfg or ExplanationConfig()
     pairs = [
@@ -144,8 +173,16 @@ def summarize_shap_to_text(
         if f not in STRUCTURAL_FEATURES and f in STUDENT_SUGGESTIONS
     ]
     by_size = sorted(pairs, key=lambda kv: abs(kv[1]), reverse=True)
-    strengths = [STUDENT_STRENGTHS[f] for f, s in by_size if s > 0][: cfg.top_k]
-    suggestions = [STUDENT_SUGGESTIONS[f] for f, s in by_size if s < 0][: cfg.top_k]
+    strengths = [
+        STUDENT_STRENGTHS[f] for f, s in by_size if s > 0 and not _is_missing(feature_values, f)
+    ][: cfg.top_k]
+    suggestions = [
+        STUDENT_SUGGESTIONS_MISSING.get(f, STUDENT_SUGGESTIONS[f])
+        if _is_missing(feature_values, f)
+        else STUDENT_SUGGESTIONS[f]
+        for f, s in by_size
+        if s < 0
+    ][: cfg.top_k]
 
     if predicted_prob_mastery < threshold:
         parts = [
@@ -180,6 +217,14 @@ def _conformal_lines(conformal: Mapping[str, Any] | None) -> list[str]:
     return [f"Conformal set: {shown} at {level:.0%} ({verdict})"]
 
 
+def _missing_lines(feature_names: Sequence[str], feature_values: Mapping[str, Any]) -> list[str]:
+    missing = [f for f in feature_names if _is_missing(feature_values, f)]
+    if not missing:
+        return []
+    records = dict.fromkeys(MISSING_RECORDS.get(f, FRIENDLY_NAMES.get(f, f)) for f in missing)
+    return [f"Not recorded : {', '.join(records)} (the absence is part of the estimate)"]
+
+
 def summarize_for_instructor(
     feature_names: list[str],
     feature_values: dict[str, float],
@@ -201,7 +246,8 @@ def summarize_for_instructor(
     SHAP factors, structural factors with institutional responses, a recommended
     action, and the counterfactual summary. A student the conformal set cannot decide
     is referred to an advisor before any automatic action. ``prediction_week`` adds when
-    the data was recorded (the end of that week of the course).
+    the data was recorded (the end of that week of the course). Values that were not
+    recorded (NaN) are shown as such, with the records they come from.
     """
     tier = risk_tier(predicted_prob_mastery, threshold)
     flagged = predicted_prob_mastery < threshold
@@ -218,18 +264,18 @@ def summarize_for_instructor(
         f"Risk tier    : {tier}{' (flagged for support)' if flagged else ''}",
         f"P(mastery)   : {predicted_prob_mastery:.3f} (calibrated; flagged below {threshold:.3f})",
         *_conformal_lines(conformal),
+        *_missing_lines(feature_names, feature_values),
         f"SHAP units   : {output_space} (+ = toward on track)",
         "",
         "Top 5 influential features (SHAP):",
     ]
 
     for rank, (feat, sv) in enumerate(top_factors, start=1):
-        raw_val = float(feature_values.get(feat, float("nan")))
-        unit = FEATURE_UNITS.get(feat, "")
+        unit = "" if _is_missing(feature_values, feat) else FEATURE_UNITS.get(feat, "")
         direction = "raises" if sv > 0 else "lowers"
         lines.append(
             f"  {rank}. {FRIENDLY_NAMES.get(feat, feat):<28}"
-            f"value={raw_val:.2f} {unit:<10}"
+            f"value={_value(feature_values, feat)} {unit:<10}"
             f"SHAP={sv:+.4f}  ({direction} the estimate)"
         )
 
@@ -238,9 +284,15 @@ def summarize_for_instructor(
     structural = [(f, s) for f, s in pairs if f in STRUCTURAL_FEATURES and s < 0]
     if structural:
         for feat, sv in sorted(structural, key=lambda kv: kv[1]):
-            raw_val = float(feature_values.get(feat, float("nan")))
+            if _is_missing(feature_values, feat):
+                lines.append(
+                    f"  - {FRIENDLY_NAMES.get(feat, feat)} (not recorded: no "
+                    f"{MISSING_RECORDS.get(feat, 'record')}, SHAP {sv:+.4f}) lowers the "
+                    "estimate. Consider: ask the student directly in a supportive check-in."
+                )
+                continue
             lines.append(
-                f"  - {FRIENDLY_NAMES.get(feat, feat)} (value {raw_val:.2f}, SHAP {sv:+.4f}) "
+                f"  - {FRIENDLY_NAMES.get(feat, feat)} (value {_value(feature_values, feat)}, SHAP {sv:+.4f}) "
                 f"lowers the estimate. Consider: {STRUCTURAL_RESPONSES.get(feat, 'institutional support')}."
             )
     else:
