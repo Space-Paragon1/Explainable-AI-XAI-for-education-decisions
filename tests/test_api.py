@@ -4,6 +4,8 @@ test_api.py — Contract tests for every documented REST endpoint.
 The API is pointed at a fresh pipeline run (see ``pipeline_run`` in conftest.py).
 """
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from scipy.special import expit
@@ -11,6 +13,7 @@ from scipy.special import expit
 import app as api
 from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.data_loader import load_split
+from xai_ed.service import XaiService
 from xai_ed.translator import risk_tier
 
 STUDENT = {
@@ -271,3 +274,15 @@ def test_out_of_range_features_are_422(client):
         "/predict", json={"model": "rf", "features": {**STUDENT, "attendance_rate": 1.7}}
     )
     assert response.status_code == 422
+
+
+def test_explanation_quality_is_served_when_the_truth_is_known(client, quality_run):
+    # pipeline_run's records have gaps, so the stage was skipped there
+    missing = client.get("/explanation-quality")
+    assert missing.status_code == 404 and "xai-ed quality" in missing.json()["detail"]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(api, "svc", lambda: XaiService(quality_run.settings))
+        body = client.get("/explanation-quality").json()
+    stored = quality_run.settings.metrics_dir / "explanation_quality.json"
+    assert body == json.loads(stored.read_text())
+    assert set(body["models"]) == set(quality_run.models)

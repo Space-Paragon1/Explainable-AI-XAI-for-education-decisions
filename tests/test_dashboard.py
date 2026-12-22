@@ -31,6 +31,17 @@ def dashboard(pipeline_run, monkeypatch):
     st.cache_resource.clear()
 
 
+@pytest.fixture
+def quality_dashboard(quality_run, monkeypatch):
+    monkeypatch.setenv("XAI_ED_DATA_DIR", str(quality_run.settings.data_dir))
+    monkeypatch.setenv("XAI_ED_OUTPUTS_DIR", str(quality_run.settings.outputs_dir))
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    yield AppTest.from_file(str(DASHBOARD), default_timeout=300).run()
+    st.cache_data.clear()
+    st.cache_resource.clear()
+
+
 def _errors(at):
     return [e.value for e in at.exception]
 
@@ -53,7 +64,7 @@ def test_dashboard_renders_without_errors(dashboard):
 
 
 def test_every_page_renders(dashboard):
-    assert len(PAGES) == 10
+    assert len(PAGES) == 11
     for page in PAGES:
         at = _open(dashboard, page)
         assert not _errors(at), (page, _errors(at))
@@ -204,3 +215,44 @@ def test_a_student_with_a_gap_renders_everywhere(dashboard, pipeline_run):
     assert any("LIME needs every value recorded" in i.value for i in at.info)
     at = _open(at, "model_comparison.py")
     assert any("When data is missing" in m.value for m in at.markdown)
+
+
+def test_quality_page_says_when_there_is_no_truth(dashboard):
+    """The records of the test run have gaps, so its explanations cannot be scored."""
+    at = _open(dashboard, "explanation_quality.py")
+    assert not _errors(at), _errors(at)
+    assert any("xai-ed quality" in w.value for w in at.warning)
+
+
+def test_quality_page_shows_both_versions_of_the_models(quality_dashboard, quality_run):
+    at = _open(quality_dashboard, "explanation_quality.py")
+    assert not _errors(at), _errors(at)
+    headings = " ".join(m.value for m in at.markdown)
+    for question in ("Are the reasons right?", "Does the advice work?", "SHAP or LIME?"):
+        assert question in headings
+    tables = [df.value for df in at.dataframe]
+    assert all(len(t) == len(quality_run.models) for t in tables if "Kind" in t.columns)
+    first = tables[0].to_dict()
+    at = at.main.radio[0].set_value("tuned").run()
+    assert not _errors(at), _errors(at)
+    assert at.dataframe[0].value.to_dict() != first, "tuning changes the models"
+
+
+def test_pages_say_how_far_to_trust_an_explanation(quality_dashboard, quality_run):
+    at = _open(quality_dashboard, "shap_explanations.py")
+    assert not _errors(at), _errors(at)
+    model = at.sidebar.selectbox[0].value
+    wrong = quality_run.result["models"][model]["courses"]["hand_set"]["wrong_reason"]["mean"]
+    note = next(i.value for i in at.info if "How far to trust this" in i.value)
+    assert f"{wrong:.0%} of students" in note
+    at = _open(at, "research_metrics.py")
+    assert not _errors(at), _errors(at)
+    assert any("Same ranking" in m.label for m in at.metric)
+    # Advice is judged where there is some: for the first flagged student who gets any
+    at = _open(at, "counterfactual.py")
+    for student in at.sidebar.selectbox[1].options:
+        at = at.sidebar.selectbox[1].set_value(student).run()
+        assert not _errors(at), _errors(at)
+        if any("What this advice is worth" in i.value for i in at.info):
+            return
+    raise AssertionError("no student was told what the advice is worth")

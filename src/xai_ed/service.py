@@ -217,6 +217,10 @@ class XaiService:
         """``metrics/nested_cv.json`` written by the nested stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "nested_cv.json")
 
+    def explanation_quality(self) -> dict[str, Any]:
+        """``metrics/explanation_quality.json`` written by the quality stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "explanation_quality.json")
+
     def benchmarks(self) -> dict[str, Any]:
         """``metrics/benchmarks.json`` written by the benchmark stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "benchmarks.json")

@@ -12,7 +12,14 @@ from ui.components import (
     shap_bar_chart,
     top_k,
 )
-from ui.context import get_context, get_service, student_lime, student_shap
+from ui.context import (
+    explanation_note,
+    get_context,
+    get_service,
+    student_lime,
+    student_shap,
+)
+from xai_ed.agreement import compare
 from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.lime_explain import lime_weights_for_row
 
@@ -74,6 +81,9 @@ with lcol1:
         f"+ sum of SHAP values = this student's calibrated log-odds of mastery."
     )
 
+if note := explanation_note(selected_model_name):
+    st.info(note)
+
 gaps = [FRIENDLY.get(f, f) for f in FEATURE_COLUMNS if pd.isna(student_row[f])]
 with lcol2:
     if gaps:
@@ -107,17 +117,34 @@ with lcol2:
 # ── Feature agreement table ──────────────────────────────────────────────
 if lime_vals is not None:
     st.markdown("---")
-    st.markdown("#### SHAP vs LIME — Top Feature Agreement")
-    feats_s = [f for f, _ in top_k(shap_vals)]
-    feats_l = [f for f, _ in top_k(lime_vals)]
-    lime_set = set(feats_l)
-    overlap = set(feats_s) & lime_set
-    st.metric("Top-5 Feature Overlap", f"{len(overlap)}/5 ({len(overlap) / 5:.0%})")
-    agree_df = pd.DataFrame(
-        {
-            "SHAP Top 5": [FRIENDLY.get(f, f) for f in feats_s],
-            "LIME Top 5": [FRIENDLY.get(f, f) for f in feats_l],
-            "Agrees?": ["✅" if f in lime_set else "❌" for f in feats_s],
-        }
+    st.markdown("#### Do SHAP and LIME agree about this student?")
+    k = get_service().settings.quality_top_k
+    agreement = {m: float(v[0]) for m, v in compare(shap_vals, lime_vals, k).items()}
+    a1, a2, a3 = st.columns(3)
+    a1.metric("Same ranking (Kendall's τ)", f"{agreement['rank_agreement']:.2f}")
+    a2.metric(f"Same top {k} (Jaccard)", f"{agreement['top_k_jaccard']:.2f}")
+    a3.metric("Same direction", f"{agreement['sign_agreement']:.0%}")
+    lime_of = dict(zip(FEATURE_COLUMNS, lime_vals, strict=True))
+    lime_rank = {f: i + 1 for i, (f, _) in enumerate(top_k(lime_vals, k=len(FEATURE_COLUMNS)))}
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Feature": FRIENDLY.get(f, f),
+                "Rank in SHAP": i + 1,
+                "Rank in LIME": lime_rank[f],
+                "SHAP says": "helps" if v > 0 else "hurts" if v < 0 else "no effect",
+                "LIME says": "helps"
+                if lime_of[f] > 0
+                else "hurts"
+                if lime_of[f] < 0
+                else "no effect",
+            }
+            for i, (f, v) in enumerate(top_k(shap_vals, k=len(FEATURE_COLUMNS)))
+        ),
+        width="stretch",
+        hide_index=True,
     )
-    st.dataframe(agree_df, width="stretch", hide_index=True)
+    st.caption(
+        "τ: 1 is the same ranking, 0 no relation. Same direction: of SHAP's "
+        f"{k} main reasons, the share LIME pushes the same way."
+    )

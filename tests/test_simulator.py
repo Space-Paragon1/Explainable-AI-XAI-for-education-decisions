@@ -242,3 +242,36 @@ def test_settings_validate_the_scenario(monkeypatch):
     assert Settings().scenario == "new_cohort"
     with pytest.raises(ValidationError):
         Settings(scenario="utopia")  # type: ignore[arg-type]
+
+
+# ── The same student, had they behaved differently ────────────────────────────
+
+
+def test_a_change_moves_what_it_causes_and_nothing_else():
+    before = sim.sample(200, seed=4)
+    edits = pd.DataFrame({"practice_completion_rate": [0.95, 0.9]}, index=[3, 50])
+    after = sim.sample_after(200, 4, edits)
+    others = np.setdiff1d(np.arange(200), [3, 50])
+    pd.testing.assert_frame_equal(after.iloc[others], before.iloc[others])
+    assert after["practice_completion_rate"].iloc[[3, 50]].tolist() == [0.95, 0.9]
+    upstream = ["ses_index", "device_reliability", "prereq_mastery"]
+    pd.testing.assert_frame_equal(after[upstream], before[upstream])
+    assert (after["avg_quiz_score"].iloc[[3, 50]] > before["avg_quiz_score"].iloc[[3, 50]]).all()
+
+
+def test_an_edited_feature_keeps_its_value_whatever_its_causes_do():
+    edits = pd.DataFrame({"practice_completion_rate": [0.95], "avg_quiz_score": [40.0]}, index=[3])
+    assert sim.sample_after(50, 4, edits)["avg_quiz_score"].iloc[3] == 40.0
+
+
+def test_no_change_gives_the_same_cohort_in_every_scenario():
+    nothing = pd.DataFrame({"attendance_rate": [np.nan]}, index=[0])
+    for scenario in ("baseline", "device_loan"):
+        pd.testing.assert_frame_equal(
+            sim.sample_after(80, 1, nothing, scenario), sim.sample(80, 1, scenario)
+        )
+
+
+def test_only_simulated_features_can_be_changed():
+    with pytest.raises(ValueError, match="not simulated"):
+        sim.sample_after(10, 0, pd.DataFrame({"shoe_size": [40]}, index=[0]))

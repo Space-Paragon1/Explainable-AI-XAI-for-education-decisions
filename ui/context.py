@@ -51,6 +51,49 @@ def student_lime(model_name: str, student_id: str, p_mastery: float) -> np.ndarr
     return get_service().student_lime(model_name, student_id, p_mastery)
 
 
+def _over_courses(model_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the quality stage's settings, this model's results over the fresh courses), or empty."""
+    quality = get_service().explanation_quality()
+    model = quality.get("models", {}).get(model_name, {})
+    return quality.get("evaluation", {}), model.get("courses", {}).get("hand_set") or {}
+
+
+def explanation_note(model_name: str) -> str | None:
+    """How far this model's explanations can be trusted, where the truth is known."""
+    ev, courses = _over_courses(model_name)
+    if not courses:
+        return None
+    n, k = ev["courses"]["n"], ev["top_k"]
+    wrong, tau = courses["wrong_reason"]["mean"], courses["rank_correlation"]["mean"]
+    same = courses["same_for_everyone"]["mean"]
+    beats = (
+        "closer to the truth than one list of reasons for everyone would"
+        if tau > same
+        else "no closer to the truth than one list of reasons for everyone would"
+    )
+    return (
+        f"**How far to trust this.** On {n} simulated courses, where the true effects are "
+        f"known, {wrong:.0%} of students got at least one wrong reason among this model's top "
+        f"{k}, and its SHAP values ranked the features {beats} (τ {tau:.2f} against "
+        f"{same:.2f}). See Explanation Quality."
+    )
+
+
+def advice_note(model_name: str) -> str | None:
+    """What this model's advice has been worth, where the truth is known."""
+    ev, courses = _over_courses(model_name)
+    if "delivered" not in courses:
+        return None
+    promised, true = courses["promised"]["mean"], courses["true_gain"]["mean"]
+    return (
+        f"**What this advice is worth.** The model only knows what would change its own "
+        f"prediction. On {ev['courses']['n']} simulated courses, advice from this model "
+        f"promised a rise of {promised:.2f} in P(mastery) and truly gave {true:.2f} "
+        f"({courses['delivered']['mean']:.0%} of the promise; random advice gave "
+        f"{courses['random_gain']['mean']:.2f}). See Explanation Quality."
+    )
+
+
 @dataclass(frozen=True)
 class Context:
     model_name: str

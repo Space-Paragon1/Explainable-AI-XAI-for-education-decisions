@@ -117,3 +117,63 @@ def test_unknown_student_is_computed_live(data):
     assert source == "live"
     _, _, source = lookup_student_shap(None, explainer, sid, X_test.loc[[sid]], FEATURE_COLUMNS)
     assert source == "live"
+
+
+# ── Interventional SHAP for the tree ensembles ────────────────────────────────
+
+TREES = [m for m in ("rf", "xgb", "lgbm") if m in AVAILABLE_MODELS]
+
+
+def _brute_force(model, X, background):
+    """Shapley values of the model's log-odds from the definition, over every coalition."""
+    from itertools import combinations
+    from math import comb
+
+    d, bg = X.shape[1], background.to_numpy(float)
+    out = np.zeros(X.shape)
+    for i, x in enumerate(X.to_numpy(float)):
+        Z = np.repeat(bg[None], 2**d, axis=0)
+        for mask in range(2**d):
+            known = [j for j in range(d) if mask >> j & 1]
+            Z[mask][:, known] = x[known]
+        frame = type(X)(Z.reshape(-1, d), columns=X.columns)
+        v = model.decision_function(frame).reshape(2**d, len(bg)).mean(axis=1)
+        for j in range(d):
+            others = [m for m in range(d) if m != j]
+            for size in range(d):
+                weight = 1 / (d * comb(d - 1, size))
+                for s in combinations(others, size):
+                    mask = sum(1 << m for m in s)
+                    out[i, j] += weight * (v[mask | 1 << j] - v[mask])
+    return out
+
+
+@pytest.mark.parametrize("name", TREES)
+def test_interventional_shap_equals_brute_force(name, data):
+    X_train, y_train, X_test = data
+    model = build_calibrated_model(name).fit(X_train, y_train)
+    background, students = X_train.iloc[:12], X_test.iloc[:2]
+    explainer = ShapExplainer(model, background=background, interventional_trees=True)
+    assert explainer.method == "TreeExplainer (interventional)"
+    np.testing.assert_allclose(
+        explainer.explain(students).values,
+        _brute_force(model, students, background),
+        atol=1e-5,
+    )
+
+
+@pytest.mark.parametrize("name", TREES)
+def test_interventional_shap_adds_up_for_values_on_a_split_point(name, data):
+    """SHAP keeps split points in single precision, which sent such students the wrong way."""
+    X_train, y_train, X_test = data
+    model = build_calibrated_model(name).fit(X_train, y_train)
+    explainer = ShapExplainer(model, background=X_train.iloc[:50], interventional_trees=True)
+    on_split = X_test.copy()
+    for j, f in enumerate(FEATURE_COLUMNS):
+        points = explainer.to_splits.splits[j]
+        if len(points):
+            on_split[f] = np.resize(points, len(on_split))
+    for X in (X_test, on_split):
+        res = explainer.explain(X)
+        total = res.base_value + res.values.sum(axis=1)
+        np.testing.assert_allclose(total, model.decision_function(X), atol=1e-4)

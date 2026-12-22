@@ -102,12 +102,19 @@ cannot be told apart at any week. Finding 6 is fixed for uncertainty: every fair
 interval, and a rule the students cannot settle is called undecided. Mitigation remains
 Phase 4 work.
 
+**After the first Phase 3 milestone (22 Dec 2026):** explanations and advice are scored against
+the simulator's truth, for every model, on ten fresh courses. An exact explanation of an
+overfitted model is a wrong explanation: with the hand-set hyperparameters, XGBoost and LightGBM
+give 22% and 27% of students a main reason that is not true (the sparse GAM 3%), and only half
+of the rise their advice promises is real. Tuning repairs most of it. The best glass box still
+explains itself better than the best black box.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
 which most XAI work cannot do. Since the second Phase 2 milestone the simulator returns each
 feature's exact true effect for every student (its interventional SHAP value under the true
-outcome model), so Phase 3 can measure how faithful each model's explanations are.
+outcome model), and Phase 3 now measures how faithful each model's explanations are.
 Combine that with a real dataset, fairness-aware recourse and a human-subjects study, and the
 project has a credible path to LAK, EDM, AIED or FAccT.
 
@@ -132,7 +139,7 @@ Each phase is judged by the KPIs below. "Today" is the value measured during thi
 | Calibration (ECE) | uncalibrated (mean p 0.59–0.66 vs 0.765) | ≤ 0.03 | 0, 2 |
 | At-risk recall at the chosen operating point | 0.56 (RF @ 0.5) | set by an explicit cost/capacity policy, reported with CI | 2 |
 | Real-world datasets | 0 (now 2: OULAD and UCI) | ≥ 1 (OULAD) | 2 |
-| Explanation faithfulness vs ground truth | not tracked (0.90 global, RF, ad hoc) | tracked per model, local and global | 3 |
+| Explanation faithfulness vs ground truth | not tracked (0.90 global, RF, ad hoc); now tracked for all seven models, local (τ 0.37–0.63) and global | tracked per model, local and global | 3 |
 | SES disparate impact | 0.65 | ≥ 0.80, or a documented, chosen trade-off | 4 |
 | Recourse-cost gap, low vs high SES | 6.8 vs 4.8 steps (unmeasured in repo) | measured with a cost model, reported, reduced | 4 |
 | Model Card and Datasheet | none | published | 4 |
@@ -365,7 +372,7 @@ The third milestone, glass-box baselines (part of 2c), is done (17 Dec 2026):
   which is right: its effect runs only through behaviour. The scorecard (5 features, flag at 4
   points) is 0.031–0.037 ROC-AUC below the EBM, GAM and logistic regression (Holm p ≤ 0.047).
 - Still open from the EBM: its three pairwise terms are not the simulator's one interaction
-  (practice × prerequisite mastery). Phase 3's faithfulness benchmark should measure this.
+  (practice × prerequisite mastery). Phase 3's benchmark measures this: no model ranks it first.
 
 The fourth milestone, uncertainty (the last 2c item), is done (17 Dec 2026):
 - `xai_ed.conformal`: class-conditional (Mondrian) prediction sets, so at-risk students are
@@ -575,18 +582,57 @@ The eighth milestone, real data (2b), is done (22 Dec 2026):
 
 **Goal:** turn "we show SHAP and LIME" into "we can show these explanations are faithful, stable and useful". This phase is the project's clearest research contribution.
 
+**Status: in progress.** The first milestone, the ground-truth evaluation harness, is done
+(22 Dec 2026):
+- `xai_ed.groundtruth` is a benchmark that stands on its own: simulated courses, each feature's
+  true effect on each student, and what truly happens to a student who follows a piece of
+  advice. It scores any (students × features) array and any set of edits.
+  [docs/explanation-benchmark.md](docs/explanation-benchmark.md) explains the scores, and a test
+  runs its example.
+- The new stage `xai-ed quality` runs it on every model: SHAP and LIME against the true Shapley
+  values, counterfactual advice against the true P(mastery) (with and without knock-on effects,
+  next to the best possible and to random advice), and interactions. Intervals over the test
+  students say nothing about another class having trained another model, so every model is also
+  fitted on ten fresh courses, with hand-set and with tuned hyperparameters. Results are in the
+  report, the API (`GET /explanation-quality`, API 3.7.0), a new dashboard page and notebook 03.
+- The SHAP and Counterfactual pages say, next to each explanation, how often this model gives a
+  wrong reason and how much of its promise its advice keeps.
+- Finding: **an exact explanation of a wrong model is a wrong explanation.** With the hand-set
+  hyperparameters, XGBoost's and LightGBM's SHAP values rank a student's reasons no better than
+  one list for everyone (τ 0.37 and 0.38, against 0.42 and 0.39). Tuned, they reach 0.55 and
+  0.60. This is a stronger case for adopting the tuned hyperparameters than ROC-AUC was.
+- Finding: **the best glass box explains itself better than the best black box**, each picked on
+  prediction and paired by course: τ +0.10 [0.07, 0.13] hand-set and +0.07 [0.04, 0.10] tuned;
+  27 [21, 33] and 18 [10, 26] points more of the promised rise delivered.
+- Finding: **advice promises more than it delivers**, because the search looks for whatever
+  raises the prediction, the model's mistakes included. Of the test students whom a model's
+  advice takes to "on track", 19% (Random Forest) to 54% (logistic regression) truly get there.
+  Recourse in Phase 4 should be judged on the true gain, not on the flip rate.
+- Finding: SHAP and LIME agreeing is no proof. They agree best about the scorecard, where both
+  are far from the truth. LIME beats SHAP only on the overfitted boosted trees, whose noise it
+  smooths over.
+- Found on the way: SHAP's interventional tree algorithm stores split points in single precision,
+  so a student exactly on a split could take the wrong branch, and the values no longer added
+  up (by up to 0.22 log-odds). The pipeline's own SHAP values use the other algorithm and were
+  never affected. `ShapExplainer(interventional_trees=True)` works around it, checked against
+  brute force.
+- Limits: the simulated outcome is nearly additive, which suits additive models, and it is one
+  outcome model. The measures that need no ground truth, for OULAD, are the next milestone.
+
 **Ground-truth evaluation harness**
-- [ ] Global and local faithfulness: rank correlation and top-k precision between attributions and the simulator's true contributions, per model and per student.
-- [ ] Counterfactual **validity under the true model**: does the recommended change actually raise the *true* p(mastery), not just the model's?
+- [x] Global and local faithfulness: rank correlation and top-k precision between attributions and the simulator's true contributions, per model and per student.
+- [x] Counterfactual **validity under the true model**: does the recommended change actually raise the *true* p(mastery), not just the model's?
 
 **Standard metrics where there is no ground truth (OULAD)**
 - [ ] Faithfulness: deletion/insertion curves, ROAR (remove-and-retrain), sensitivity-n.
 - [ ] Stability: attribution variance across seeds, bootstrap-retrained models and small input perturbations (local Lipschitz estimate).
-- [ ] Agreement: replace the top-5 overlap ([dashboard.py:536](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/dashboard.py#L536)) with Kendall τ, top-k Jaccard and sign agreement, framed around the "disagreement problem" (Krishna et al., 2022).
+- [x] Agreement: replace the top-5 overlap ([dashboard.py:536](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/dashboard.py#L536)) with Kendall τ, top-k Jaccard and sign agreement, framed around the "disagreement problem" (Krishna et al., 2022).
 - [ ] Consider OpenXAI or Quantus for standard implementations.
 
 **Better explanation methods**
 - [ ] SHAP with interventional vs conditional backgrounds. SES makes features correlated, and the two answer different questions.
+  Part done: interventional and path-dependent SHAP are compared for the tree models, and
+  differ little (at most 0.06 τ). Truly conditional SHAP values are still to do.
 - [ ] Grouped attributions (behavior / prior knowledge / context), SHAP interaction values, PDP/ICE/ALE plots.
 - [ ] Anchors (rule explanations), a global surrogate tree with a fidelity score, and example-based explanations ("students like you who succeeded did …").
 - [ ] Uncertainty on attributions (bootstrap CIs), shown in the UI.

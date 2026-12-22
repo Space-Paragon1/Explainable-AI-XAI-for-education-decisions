@@ -10,6 +10,8 @@ from xai_ed.counterfactual import (
     CONTROLLABLE,
     CounterfactualConfig,
     generate_counterfactual,
+    generate_counterfactuals,
+    greedy_search,
 )
 from xai_ed.data_gen import generate_student_dataset
 
@@ -146,3 +148,34 @@ def test_config_bounds_valid():
     cfg = CounterfactualConfig()
     for feat, (lo, hi) in cfg.bounds.items():
         assert lo < hi, f"Bound for '{feat}' is invalid: [{lo}, {hi}]"
+
+
+# ── Many students at once ─────────────────────────────────────────────────────
+
+
+def test_a_batch_gives_every_student_the_advice_they_get_alone(trained_logreg):
+    X = generate_student_dataset(n=60, seed=78)[FEATURE_COLUMNS]
+    batch = generate_counterfactuals(trained_logreg, X)
+    for i in range(len(X)):
+        alone = generate_counterfactual(trained_logreg, X.iloc[i].copy())
+        # the single answer is rounded for display
+        assert batch.before[i] == pytest.approx(alone["base_prob"], abs=1e-4)
+        assert batch.after[i] == pytest.approx(alone["new_prob"], abs=1e-4)
+        changed = X.iloc[i] != batch.edited.iloc[i]
+        assert set(X.columns[changed]) == set(alone["edits"])
+        for feature, value in alone["edits"].items():
+            assert batch.edited.iloc[i][feature] == pytest.approx(value, abs=1e-9)
+
+
+def test_a_budget_of_steps_is_never_exceeded(trained_logreg):
+    X = generate_student_dataset(n=40, seed=79)[FEATURE_COLUMNS]
+    budget = np.arange(40) % 4
+
+    def score(values):
+        return trained_logreg.predict_proba(values)[:, 1]
+
+    found = greedy_search(score, X, CounterfactualConfig(), budget=budget)
+    assert (found.steps <= budget).all() and found.steps.max() == 3
+    still = budget == 0
+    np.testing.assert_array_equal(found.edited[still], X.astype(float)[still])
+    assert (found.after >= found.before).all()

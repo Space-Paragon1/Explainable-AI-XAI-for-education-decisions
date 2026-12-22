@@ -216,6 +216,15 @@ class Settings(BaseSettings):
     benchmark_models: list[ModelName] | None = None
     # Repeats of the cross-validation, for datasets too small for one test set
     benchmark_repeats: int = Field(5, ge=1)
+    # Are the explanations right? (see xai_ed.quality) Scored against the simulator's true
+    # effects on the test students, with the quality_top_k most important features as the
+    # reasons given, then repeated on quality_cohorts freshly simulated courses (0: skip),
+    # because a different class would have trained different models. None: every model.
+    run_quality: bool = True
+    quality_top_k: int = Field(3, ge=1, le=10)
+    quality_cohorts: int = Field(10, ge=0)
+    quality_models: list[ModelName] | None = None
+
     # Your own datasets, as "module:NAME" of a DatasetAdapter (see docs/datasets.md)
     dataset_adapters: list[str] = Field(default_factory=list)
 

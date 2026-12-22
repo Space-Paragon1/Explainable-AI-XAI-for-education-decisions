@@ -119,6 +119,47 @@ def pipeline_run(tmp_path_factory):
     return SimpleNamespace(paths=paths, settings=settings, results=results, models=PIPELINE_MODELS)
 
 
+@pytest.fixture(scope="session")
+def quality_run(tmp_path_factory):
+    """
+    The stages up to the explanation quality results, on complete records: the simulator's
+    true effects are those of complete records, so ``pipeline_run`` has no such results.
+    """
+    from xai_ed.pipeline import (
+        stage_data,
+        stage_explain,
+        stage_nested,
+        stage_quality,
+        stage_train,
+    )
+    from xai_ed.settings import Settings
+
+    root = tmp_path_factory.mktemp("xai_ed_quality")
+    settings = Settings(
+        data_dir=root / "data",
+        outputs_dir=root / "outputs",
+        n_students=600,
+        data_seed=7,
+        models=PIPELINE_MODELS,
+        lime_n=8,
+        run_cv=False,
+        nested_folds=2,
+        nested_repeats=1,
+        inner_folds=2,
+        tuning_trials=2,
+        cv_folds=2,
+        quality_cohorts=2,
+        workers=1,
+        bootstrap_samples=100,
+    )
+    stage_data(settings)
+    models = stage_train(settings)
+    stage_explain(settings, models)
+    stage_nested(settings, models)
+    result = stage_quality(settings, models)
+    return SimpleNamespace(settings=settings, models=PIPELINE_MODELS, result=result)
+
+
 # ── Command-line options ──────────────────────────────────────────────────────
 
 

@@ -8,7 +8,7 @@ import streamlit as st
 from ui.components import (
     FRIENDLY,
 )
-from ui.context import get_context, get_service
+from ui.context import advice_note, get_context, get_service
 from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.counterfactual import CounterfactualConfig, generate_counterfactual
 
@@ -76,6 +76,8 @@ if edits:
             }
         )
     st.dataframe(pd.DataFrame(edit_rows), width="stretch", hide_index=True)
+if edits and (note := advice_note(selected_model_name)):
+    st.info(note)
 gaps = [FRIENDLY.get(f, f) for f in FEATURE_COLUMNS if pd.isna(student_row[f])]
 if gaps:
     st.caption(f"Not recorded, so left as they are: {', '.join(gaps)}.")

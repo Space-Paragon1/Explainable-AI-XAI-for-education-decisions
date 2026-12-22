@@ -1,7 +1,7 @@
 """
 pipeline.py — The XAI-ED pipeline, stage by stage.
 
-    data → train → explain → evaluate → nested → timeline → missing → fairness
+    data → train → explain → evaluate → nested → quality → timeline → missing → fairness
          → benchmark → report
 
 Each stage reads the artifacts of the previous ones from disk, so it can be re-run
@@ -22,6 +22,8 @@ Artifacts under ``settings.outputs_dir``:
                                               confidence intervals
     metrics/benchmarks.json                   the same models on public datasets (those that
                                               have been fetched; see xai_ed.benchmark)
+    metrics/explanation_quality.json          explanations and advice scored against the
+                                              simulator's truth (see xai_ed.quality)
     figures/leaderboard.png                   ROC-AUC of every model on every dataset
     explanations/{model}_shap_values.parquet  full SHAP vectors for every test student
     explanations/{model}_lime_values.parquet  LIME weights for a sample of test students
@@ -54,6 +56,7 @@ from .config import (
     ModelName,
 )
 from .conformal import conformal_rule, coverage_curve, set_metrics
+from .data_gen import make_student_ids
 from .data_loader import (
     file_sha256,
     load_audit_frame,
@@ -76,7 +79,9 @@ from .evaluate import (
 from .explain import explain_with_shap
 from .fairness import compute_fairness_metrics, verdict
 from .glassbox import describe, is_additive, plot_shape_functions
+from .groundtruth import Course
 from .inference import bootstrap_intervals, delong_test, holm, mcnemar_at_flag_rate
+from .lime_explain import lime_store_path, load_lime_store
 from .manifest import build_manifest, update_manifest_metrics, write_manifest
 from .missing_data import plot_missing_data, run_missing_data, simulate_both
 from .missingness import simulate_records
@@ -89,8 +94,10 @@ from .policy import (
     net_benefit_flag_all,
     policy_threshold,
 )
+from .quality import VERSION_LABELS, plot_quality, run_quality
 from .service import XaiService
 from .settings import Settings
+from .simulator import sample
 from .timeline import load_weekly, plot_timeline, run_timeline, weekly_matches
 from .train_model import (
     CalibratedModel,
@@ -771,6 +778,143 @@ def _report_truth(metrics: dict[str, Any], model_names: list[str]) -> list[str]:
     return lines
 
 
+def _over_courses(entry: dict[str, Any], digits: int = 2, percent: bool = False) -> str:
+    """``0.61 [0.57, 0.65]``: a mean over fresh courses with the interval of that mean."""
+    if not entry:
+        return "—"
+
+    def show(v: float) -> str:
+        return f"{v:.0%}" if percent else f"{v:.{digits}f}"
+
+    if "interval" not in entry:
+        return show(entry["mean"])
+    lo, hi = entry["interval"]
+    return f"{show(entry['mean'])} [{show(lo)}, {show(hi)}]"
+
+
+def _report_quality(quality: dict[str, Any]) -> list[str]:
+    """The report section on explanations and advice, scored against the simulator's truth."""
+    if not quality:
+        return []
+    ev, models = quality["evaluation"], quality["models"]
+    courses, k = ev["courses"], ev["top_k"]
+    versions = [v for v in courses["hyperparameters"] if courses["n"]]
+    lines = [
+        "",
+        "## Are the explanations right?",
+        "",
+        "The simulator knows how much each feature truly matters to each student. Ranking: "
+        "Kendall's τ between a model's SHAP explanation and the true ranking of the features "
+        "(1 = the same, 0 = unrelated). One list for everyone: the score of giving every "
+        "student the model's average ranking; an explanation that does not beat it says "
+        f"nothing particular about the student. Wrong reason: among the {k} main reasons "
+        "given, at least one truly pushes the other way or has no effect.",
+    ]
+    if versions:
+        lines += [
+            "",
+            f"Every model was also fitted on {courses['n']} freshly simulated courses. Brackets "
+            f"after a mean over courses: {ev['ci_level']:.0%} intervals for that mean.",
+        ]
+    for version in versions or [None]:
+        lines += ["", f"### {VERSION_LABELS[version]}" if version else "### On the test students"]
+        lines += [
+            "",
+            "| Model | Ranking | One list for everyone | Students given a wrong reason | "
+            "Promised rise | True rise | Random advice | Delivered |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for name, m in models.items():
+            c = m["courses"][version] if version else _test_students_as_courses(m)
+            lines.append(
+                f"| {name} | {_over_courses(c['rank_correlation'])} | "
+                f"{_over_courses({'mean': c['same_for_everyone']['mean']})} | "
+                f"{_over_courses(c['wrong_reason'], percent=True)} | "
+                + " | ".join(
+                    _over_courses({"mean": c[g]["mean"]} if g in c else {}, 3)
+                    for g in ("promised", "true_gain", "random_gain")
+                )
+                + f" | {_over_courses(c.get('delivered', {}), percent=True)} |"
+            )
+    lines += [
+        "",
+        "Promised, true and random: the mean rise in P(mastery) for the flagged students who "
+        "were given advice, as the model predicts it, as it truly is with everything else held "
+        "where it was, and from as many steps in random directions. Delivered: true over "
+        "promised.",
+    ]
+    words = {
+        "rank_correlation": "ranking",
+        "wrong_reason": "students given a wrong reason",
+        "delivered": "delivered",
+    }
+    for version, t in quality["glass_vs_black"].items():
+        if not t:
+            continue
+        tests = "; ".join(
+            f"{words[m]} {r['difference']:+.2f} [{r['lower']:+.2f}, {r['upper']:+.2f}], "
+            + ("p < 0.0001" if r["p_holm"] < 1e-4 else f"p = {r['p_holm']:.4f}")
+            for m, r in t["tests"].items()
+        )
+        lines += [
+            "",
+            f"{VERSION_LABELS[version]}, the best glass box ({t['glass_box']}) minus the best "
+            f"black box ({t['black_box']}), paired by course, Holm-adjusted: {tests}.",
+        ]
+
+    compared = {n: m for n, m in models.items() if m["methods"]}
+    if compared:
+        n = next(iter(compared.values()))["methods"]["n_students"]
+        lines += [
+            "",
+            "### SHAP or LIME?",
+            "",
+            f"Both on the same {n} test students. SHAP–LIME: do the two methods agree with "
+            "each other, whether or not they are right?",
+            "",
+            "| Model | SHAP: ranking | LIME: ranking | LIME − SHAP | SHAP–LIME ranking | "
+            f"SHAP–LIME top {k} (Jaccard) | Same direction |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for name, m in compared.items():
+            s, a = m["methods"]["scores"], m["shap_vs_lime"]["metrics"]
+            gap = s["lime"]["rank_correlation_minus_shap"]
+            lo, hi = gap["confidence_interval"]
+            lines.append(
+                f"| {name} | {_with_ci(s['shap'], 'rank_correlation', 2)} | "
+                f"{_with_ci(s['lime'], 'rank_correlation', 2)} | "
+                f"{gap['difference']:+.2f} [{lo:+.2f}, {hi:+.2f}] | {a['rank_agreement']:.2f} | "
+                f"{a['top_k_jaccard']:.2f} | {a['sign_agreement']:.0%} |"
+            )
+    a, b = quality["truth"]["interactions"]["strongest"][0]["features"]
+    found = []
+    for name, m in models.items():
+        i = m["interactions"]
+        if i["true_pair_rank"]:
+            found.append(f"{name} {i['true_pair_rank']} of {i['n_pairs']}")
+        else:
+            found.append(
+                f"{name} {'not among its ' + str(i['n_pairs']) if i['n_pairs'] else 'none'}"
+            )
+    lines += [
+        "",
+        f"One pair of features truly interacts, {a} × {b}. Its rank among the pairs each model "
+        f"makes interact (none: it adds its features up): {', '.join(found)}.",
+    ]
+    return lines
+
+
+def _test_students_as_courses(model: dict[str, Any]) -> dict[str, Any]:
+    """The test-set results in the shape of the results over courses."""
+    local, advice = model["explanations"]["local"], model["recommendations"]
+    out: dict[str, Any] = {}
+    for part in (local, advice):
+        for metric, value in part["metrics"].items():
+            out[metric] = {"mean": value, "interval": part["confidence_intervals"][metric]}
+    same = model["explanations"]["same_for_everyone"]["rank_correlation"]
+    return {**out, "same_for_everyone": {"mean": same}}
+
+
 def _report_timeline(timeline: dict[str, Any]) -> list[str]:
     """The report section on prediction time: ROC-AUC at every week of the window."""
     if not timeline or not timeline.get("models"):
@@ -1253,6 +1397,7 @@ def stage_report(cfg: Settings) -> Path:
 
     lines += _report_truth(metrics, model_names)
     lines += _report_nested(svc.nested_cv())
+    lines += _report_quality(svc.explanation_quality())
     lines += _report_timeline(svc.timeline())
     lines += _report_missing(svc.missing_data())
     lines += _report_glass_box(metrics, model_names)
@@ -1523,6 +1668,75 @@ def stage_missing(
     return result
 
 
+def stage_quality(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    Are the explanations and the advice right? Both scored against the simulator's truth
+    (``xai_ed.quality``) → metrics/explanation_quality.json and
+    figures/explanation_quality.png. Skipped, and any earlier result removed, when it is
+    switched off or the dataset has no such truth: the true effects are those of the whole
+    window's complete records, as the current simulator draws them.
+    """
+    out_path = cfg.metrics_dir / "explanation_quality.json"
+    figure = cfg.outputs_dir / "figures" / "explanation_quality.png"
+    reason = None
+    if not cfg.run_quality:
+        reason = "switched off (run_quality = false)"
+    elif cfg.scenario == "legacy":
+        reason = "the legacy simulator does not return true effects"
+    elif cfg.prediction_week != WINDOW_WEEKS or cfg.missing_data != "none":
+        reason = "the true effects are those of complete records of the whole window"
+    else:
+        cohort = sample(cfg.n_students, cfg.data_seed, cfg.scenario)
+        on_disk = load_frame(cfg.dataset_path)
+        cohort.index = pd.Index(make_student_ids(len(cohort)), name=on_disk.index.name)
+        if not cohort.index.equals(on_disk.index) or not np.allclose(
+            cohort[FEATURE_COLUMNS].to_numpy(float), on_disk[FEATURE_COLUMNS].to_numpy(float)
+        ):
+            reason = "the dataset is not the one the settings generate; regenerate the data"
+    if reason is not None:
+        logger.info("quality_skipped", extra={"reason": reason})
+        out_path.unlink(missing_ok=True)
+        figure.unlink(missing_ok=True)
+        return None
+
+    models = models if models is not None else _trained_models(cfg)
+    split = load_split(cfg.splits_path)
+    calibrated = {n: t.pipeline for n, t in models.items()}
+    course = Course(
+        cohort=cohort,
+        train=cohort.index.get_indexer(pd.Index(split.train_ids)),
+        test=cohort.index.get_indexer(pd.Index(split.test_ids)),
+        seed=cfg.data_seed,
+        scenario=cfg.scenario,
+        # Every model drew the same background students, so one truth serves them all
+        background=next(iter(calibrated.values())).background_,
+    )
+    searched = XaiService(cfg).nested_cv().get("models", {})
+    tuned = {n: searched[n]["search_on_all"]["params"] for n in calibrated if n in searched}
+    result = run_quality(cfg, course, calibrated, _lime_weights(cfg, course, calibrated), tuned)
+    save_metrics(result, out_path)
+    plot_quality(result, figure)
+    logger.info("quality_written", extra={"path": str(out_path)})
+    return result
+
+
+def _lime_weights(
+    cfg: Settings, course: Course, models: dict[str, CalibratedModel]
+) -> dict[str, pd.DataFrame]:
+    """The LIME weights the explain stage stored, for the models they were computed with."""
+    out = {}
+    for name, model in models.items():
+        store = load_lime_store(lime_store_path(cfg.explanations_dir, name))
+        if store is None or not store.index.isin(course.X_test.index).all():
+            continue
+        p = mastery_proba(model, course.X_test.loc[store.index])
+        if np.allclose(p, store["p_mastery"].to_numpy(float), atol=1e-6):
+            out[name] = store[FEATURE_COLUMNS]
+    return out
+
+
 def stage_benchmark(cfg: Settings) -> dict[str, Any] | None:
     """
     The models on public datasets (``xai_ed.benchmark``) → metrics/benchmarks.json.
@@ -1554,6 +1768,7 @@ def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     stage_explain(cfg, models)
     results = stage_evaluate(cfg, models)
     stage_nested(cfg, models)
+    stage_quality(cfg, models)
     stage_timeline(cfg, models)
     stage_missing(cfg, models)
     stage_fairness(cfg, models)
@@ -1610,6 +1825,7 @@ __all__ = [
     "stage_evaluate",
     "stage_explain",
     "stage_fairness",
+    "stage_quality",
     "stage_report",
     "stage_train",
 ]

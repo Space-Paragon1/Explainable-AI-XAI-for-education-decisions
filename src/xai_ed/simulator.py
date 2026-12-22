@@ -44,7 +44,7 @@ lent, and the two datasets give each student's causal effect of the loan.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import numpy as np
@@ -385,3 +385,40 @@ def sample(n: int, seed: int, scenario: Scenario | str = "baseline") -> pd.DataF
             "true_p_mastery": np.round(p_true, 6),
         }
     ).astype({"quiz_attempts": int})
+
+
+def sample_after(
+    n: int, seed: int, edits: pd.DataFrame, scenario: Scenario | str = "baseline"
+) -> pd.DataFrame:
+    """
+    The cohort ``sample(n, seed, scenario)`` returns, had some students behaved differently:
+    each student's own counterfactual under do(feature := value).
+
+    ``edits`` is indexed by row position in the cohort, one column per feature changed,
+    NaN where a student keeps their own value. Everything a change causes responds to it
+    (more practice also raises the quiz score) while each student keeps their own luck,
+    because every node draws the same noise as before. An edited feature stays at the value
+    it is given, whatever its causes do; students without edits are unchanged.
+    """
+    unknown = set(edits.columns) - {node.name for node in NODES}
+    if unknown:
+        raise ValueError(f"not simulated: {sorted(unknown)}")
+    sc = SCENARIOS[scenario] if isinstance(scenario, str) else scenario
+    interventions = dict(sc.interventions)
+    for name in edits.columns:
+        target = np.full(n, np.nan)
+        target[edits.index.to_numpy(int)] = edits[name].to_numpy(float)
+        interventions[name] = _set_values(target, sc.interventions.get(name))
+    return sample(n, seed, replace(sc, interventions=interventions))
+
+
+def _set_values(
+    target: np.ndarray, first: Callable[[np.ndarray, Values], np.ndarray] | None
+) -> Callable[[np.ndarray, Values], np.ndarray]:
+    """An intervention that sets the values given and keeps the rest (after ``first``)."""
+
+    def intervene(value: np.ndarray, values: Values) -> np.ndarray:
+        own = value if first is None else first(value, values)
+        return np.where(np.isnan(target), own, target)
+
+    return intervene

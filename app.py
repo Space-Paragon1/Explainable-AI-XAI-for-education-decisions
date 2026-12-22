@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.6.0"
+API_VERSION = "3.7.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -254,6 +254,23 @@ async def get_leaderboard() -> dict[str, Any]:
             for key, info in saved.get("datasets", {}).items()
         },
     }
+
+
+@app.get("/explanation-quality", summary="Are the explanations and the advice right?")
+async def get_explanation_quality() -> dict[str, Any]:
+    """
+    Every model's explanations and counterfactual advice scored against the simulator's
+    truth, on the test students and on freshly simulated courses. 404 when the quality
+    stage has not run, or was skipped because the data has no such truth.
+    """
+    quality = svc().explanation_quality()
+    if not quality:
+        raise HTTPException(
+            status_code=404,
+            detail="No explanation quality results. Run `xai-ed quality` (it needs the "
+            "simulator's complete records of the whole window).",
+        )
+    return quality
 
 
 @app.get("/models/{name}/manifest", summary="Provenance of a trained model")

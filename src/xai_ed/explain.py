@@ -41,6 +41,7 @@ from .glassbox import additive_shap, is_additive
 from .train_model import base_score, column_owners, score_space
 
 TREE_MODELS = {"RandomForestClassifier", "XGBClassifier", "LGBMClassifier"}
+INTERVENTIONAL_CHUNK = 20  # students explained per call
 CALIBRATED_OUTPUT_SPACE = "calibrated log-odds of mastery"
 STORE_META_COLUMNS = [ID_COLUMN, "base_value", "model_output", "p_mastery", "output_space"]
 
@@ -94,9 +95,58 @@ def _extract_class1_shap(shap_output) -> np.ndarray:
     return arr
 
 
+def _class1_rows(shap_output) -> np.ndarray:
+    return np.atleast_2d(np.array(_extract_class1_shap(shap_output), dtype=float))
+
+
 def _class1_expected_value(expected_value) -> float:
     ev = np.ravel(np.asarray(expected_value, dtype=float))
     return float(ev[1] if ev.size == 2 else ev[0])
+
+
+@dataclass
+class SplitRanks:
+    """Replaces a value by its position among a tree ensemble's split points on the feature."""
+
+    splits: list[np.ndarray]  # per feature, every split point in the ensemble, sorted
+    dtype: Any  # the precision the trees read a value in (float32 for a Random Forest)
+
+    def __call__(self, X: np.ndarray) -> np.ndarray:
+        """x <= splits[i] exactly when rank(x) <= i, so every tree decides as before."""
+        seen = np.asarray(X).astype(self.dtype).astype(np.float64)
+        ranks = [np.searchsorted(s, seen[:, j], side="left") for j, s in enumerate(self.splits)]
+        return np.column_stack(ranks).astype(np.float64)
+
+
+def _interventional_explainer(clf, background: np.ndarray) -> tuple[Any, SplitRanks]:
+    """
+    An interventional TreeExplainer that is exact for values lying on a split point.
+
+    SHAP's interventional algorithm stores split points in single precision. Features here
+    are rounded when recorded, so students often sit exactly on a split and can take the
+    wrong branch, after which the SHAP values no longer add up to the model's output. Whole
+    numbers survive single precision, so the split points are replaced by their positions
+    in sorted order and the students' values by theirs.
+    """
+    explainer = shap.TreeExplainer(
+        clf,
+        data=shap.maskers.Independent(background, max_samples=len(background)),
+        feature_perturbation="interventional",
+        model_output="raw",
+    )
+    trees = explainer.model
+    inner = np.asarray(trees.children_left) >= 0  # the others are leaves
+    features, thresholds = np.asarray(trees.features), np.asarray(trees.thresholds, dtype=float)
+    ranks, splits = np.zeros(thresholds.shape), []
+    for j in range(background.shape[1]):
+        here = inner & (features == j)
+        points = np.unique(thresholds[here])
+        ranks[here] = np.searchsorted(points, thresholds[here], side="left")
+        splits.append(points)
+    to_splits = SplitRanks(splits, trees.input_dtype)
+    explainer.data = to_splits(background)
+    trees.thresholds = ranks
+    return explainer, to_splits
 
 
 @dataclass
@@ -114,9 +164,21 @@ class ShapExplainer:
     Works with a ``CalibratedModel`` (output: calibrated log-odds of mastery) and,
     for tests and legacy code, with a plain fitted Pipeline (output: the base
     model's own raw score space, uncalibrated).
+
+    What "a feature is unknown" means differs by model. For the glass boxes and logistic
+    regression its value is drawn from the background students, whatever the student's
+    other values are (*interventional*). For the tree ensembles, TreeExplainer follows the
+    paths the training students took (*path-dependent*), which lets correlated features
+    share credit. ``interventional_trees=True`` gives the tree models the first definition
+    too: slower, and comparable with the glass boxes and with ``simulator.true_effects``.
     """
 
-    def __init__(self, model, background: pd.DataFrame | None = None):
+    def __init__(
+        self,
+        model,
+        background: pd.DataFrame | None = None,
+        interventional_trees: bool = False,
+    ):
         if hasattr(model, "base_") and hasattr(model, "platt_a_"):
             self.base = model.base_
             self.a, self.b = float(model.platt_a_), float(model.platt_b_)
@@ -136,6 +198,7 @@ class ShapExplainer:
         name = clf.__class__.__name__
         self.clf = clf
         self.background_t: np.ndarray | None = None
+        self.to_splits: SplitRanks | None = None
         self.explainer: Any = None
 
         if is_additive(clf):
@@ -149,9 +212,16 @@ class ShapExplainer:
         elif name in TREE_MODELS:
             if name == "XGBClassifier":
                 _fix_xgb_base_score(clf)
-            # Path-dependent TreeExplainer: exact, fast, explains the raw score.
-            self.explainer = shap.TreeExplainer(clf)
-            self.method = "TreeExplainer"
+            if interventional_trees:
+                if background is None:
+                    raise ValueError("Interventional SHAP needs background data.")
+                bg = np.ascontiguousarray(self.preprocess.transform(background), dtype=np.float64)
+                self.explainer, self.to_splits = _interventional_explainer(clf, bg)
+                self.method = "TreeExplainer (interventional)"
+            else:
+                # Path-dependent TreeExplainer: exact, fast, explains the raw score.
+                self.explainer = shap.TreeExplainer(clf)
+                self.method = "TreeExplainer"
         elif name == "LogisticRegression":
             if background is None:
                 raise ValueError("LinearExplainer needs background data for a plain pipeline.")
@@ -188,13 +258,19 @@ class ShapExplainer:
                 output_space=self.output_space,
                 feature_names=feature_names or [f"f{j}" for j in range(phi.shape[1])],
             )
+        if self.to_splits is not None:
+            Xt = self.to_splits(Xt)
         with warnings.catch_warnings():
             # SHAP notes that LightGBM's binary output became a list; _extract_class1_shap handles both.
             warnings.filterwarnings(
                 "ignore", message="LightGBM binary classifier with TreeExplainer"
             )
-            raw = self.explainer.shap_values(Xt)
-        sv = np.array(_extract_class1_shap(raw), dtype=float)
+            if self.to_splits is None:
+                raw = self.explainer.shap_values(Xt)
+                sv = np.array(_extract_class1_shap(raw), dtype=float)
+            else:  # in parts, because SHAP prints a progress bar after ten seconds
+                parts = np.array_split(Xt, int(np.ceil(len(Xt) / INTERVENTIONAL_CHUNK)) or 1)
+                sv = np.vstack([_class1_rows(self.explainer.shap_values(x)) for x in parts])
         if sv.ndim == 1:
             sv = sv.reshape(1, -1)
         sv = self._per_feature(sv)

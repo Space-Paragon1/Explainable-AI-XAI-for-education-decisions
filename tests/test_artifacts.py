@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from xai_ed.agreement import rank_agreement
 from xai_ed.config import (
     DEMOGRAPHIC_COLUMNS,
     FEATURE_COLUMNS,
@@ -44,6 +45,7 @@ from xai_ed.lime_explain import lime_store_path, load_lime_store
 from xai_ed.manifest import read_manifest, verify_model_file
 from xai_ed.service import XaiService
 from xai_ed.settings import Settings
+from xai_ed.simulator import true_effects
 
 
 @pytest.fixture(scope="module")
@@ -502,3 +504,39 @@ def test_the_leaderboard_covers_every_dataset(run):
         for name in run.models:
             first, last = (d["points"][i]["models"][name]["metrics"]["roc_auc"] for i in (0, -1))
             assert last > first, (d["title"], name)
+
+
+def test_explanations_and_advice_are_scored_against_the_truth(run):
+    """
+    explanation_quality.json covers every model. (The small run's records have gaps, so
+    there it is absent, and the report says nothing; ``tests/test_quality.py`` has its own.)
+    """
+    quality = run.svc.explanation_quality()
+    report = (run.settings.outputs_dir / "report.md").read_text()
+    assert ("## Are the explanations right?" in report) == bool(quality)
+    if not run.full:
+        assert not quality
+        return
+    if not quality:
+        pytest.skip("no quality results in this run (switched off, or no known truth)")
+    models = quality["models"]
+    assert set(models) == set(run.models)
+    assert (run.settings.outputs_dir / "figures" / "explanation_quality.png").exists()
+    # The test students' SHAP values are the stored ones, so the scores can be recomputed
+    truth, _ = true_effects(run.X_test, next(iter(run.models.values())).background_)
+    for name, m in models.items():
+        store = load_shap_store(shap_store_path(run.settings.explanations_dir, name))
+        phi = store.loc[run.X_test.index, FEATURE_COLUMNS].to_numpy(float)
+        tau = float(np.nanmean(rank_agreement(phi, truth)))
+        local = m["explanations"]["local"]["metrics"]
+        assert local["rank_correlation"] == pytest.approx(tau, abs=1e-3), name
+        # Quality bars: every model beats chance, on its reasons and on its advice
+        for version, c in m["courses"].items():
+            assert c["rank_correlation"]["interval"][0] > 0.2, (name, version)
+            assert c["right_direction"]["mean"] > 0.85, (name, version)
+            assert c["true_gain"]["mean"] > c["random_gain"]["mean"], (name, version)
+    best = quality["glass_vs_black"]["hand_set"]
+    assert best["glass_box"] in GLASS_BOX_MODELS and best["black_box"] not in GLASS_BOX_MODELS
+    # The best glass box ranks the reasons as the truth does better than one list would
+    c = models[best["glass_box"]]["courses"]["hand_set"]
+    assert c["rank_correlation"]["interval"][0] > c["same_for_everyone"]["mean"]
