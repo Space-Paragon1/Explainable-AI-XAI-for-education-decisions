@@ -3,6 +3,7 @@ conftest.py — Shared pytest fixtures for XAI-ED test suite.
 """
 
 import importlib
+import logging
 import os
 from types import SimpleNamespace
 
@@ -40,6 +41,24 @@ AVAILABLE_MODELS = ["logreg", "rf", "gam", "scorecard"] + [
 # Models trained by the shared pipeline_run fixture (kept small for speed): a glass box
 # and a black box, so every report section is exercised
 PIPELINE_MODELS = ["logreg", "rf", "scorecard"]
+
+
+@pytest.fixture(autouse=True)
+def _default_logging():
+    """
+    Every test starts with ``xai_ed`` logs reaching caplog. ``configure_logging``, which
+    any test of the command line runs, would otherwise stop that for all tests after it.
+    """
+    logger = logging.getLogger("xai_ed")
+
+    def reset() -> None:
+        logger.handlers.clear()
+        logger.setLevel(logging.NOTSET)
+        logger.propagate = True
+
+    reset()
+    yield
+    reset()
 
 
 @pytest.fixture(scope="session")

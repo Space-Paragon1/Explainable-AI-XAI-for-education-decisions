@@ -276,15 +276,9 @@ def test_data_stage_sync_keeps_an_up_to_date_file(tmp_path):
     assert len(pd.read_csv(path)) == 90
 
 
-def test_data_stage_warns_when_the_kept_dataset_is_not_these_settings(
-    tmp_path, caplog, monkeypatch
-):
-    import logging
-
+def test_data_stage_warns_when_the_kept_dataset_is_not_these_settings(tmp_path, caplog):
     from xai_ed.pipeline import stage_data
 
-    # configure_logging (run by the CLI tests) stops xai_ed logs reaching caplog
-    monkeypatch.setattr(logging.getLogger("xai_ed"), "propagate", True)
     cfg = Settings(data_dir=tmp_path, n_students=80, data_seed=3)
     stage_data(cfg)
     with caplog.at_level("WARNING", logger="xai_ed"):
