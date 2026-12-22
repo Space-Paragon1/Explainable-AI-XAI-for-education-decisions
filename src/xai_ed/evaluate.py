@@ -18,12 +18,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from joblib import Parallel, delayed
 from scipy.stats import rankdata
 from sklearn.calibration import calibration_curve
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import RepeatedStratifiedKFold
 
 from .decision import decision_threshold, mastery_proba, predict_on_track
-from .inference import delong_test, mcnemar_at_flag_rate
+from .inference import corrected_resampled_test, delong_test, mcnemar_at_flag_rate
 from .policy import capacity_metrics, expected_cost
 
 # ── Metric primitives ─────────────────────────────────────────────────────────
@@ -211,47 +212,50 @@ def cross_validate_model(
     y,
     n_splits: int = 5,
     seed: int = 42,
+    n_repeats: int = 1,
+    level: float = 0.95,
+    workers: int = 1,
 ) -> dict:
     """
-    Stratified k-fold cross-validation returning mean ± std for key metrics.
+    Stratified k-fold cross-validation, repeated ``n_repeats`` times with new folds, for
+    key metrics.
 
     ``model_factory`` is a zero-argument callable returning a fresh unfitted model.
     Calibrated models choose their threshold inside each training fold, so the
-    validation fold never influences it.
+    validation fold never influences it. ``workers`` folds run at once, in processes.
 
-    Returns a dict mapping metric name -> {mean, std, folds}.
+    Returns a dict mapping metric name -> {mean, std, ci, folds}; ``ci`` allows for the
+    folds sharing training students (``inference.corrected_resampled_test``).
     """
-    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
-    fold_metrics: dict[str, list[float]] = {m: [] for m in CV_METRICS}
-
+    cv = RepeatedStratifiedKFold(n_splits=n_splits, n_repeats=n_repeats, random_state=seed)
     X_df = X if hasattr(X, "iloc") else None
     X_arr = np.asarray(X)
     y_arr = np.asarray(y)
 
-    for train_idx, val_idx in skf.split(X_arr, y_arr):
+    def one_fold(train_idx, val_idx) -> dict[str, float]:
         if X_df is not None:
             X_tr, X_val = X_df.iloc[train_idx], X_df.iloc[val_idx]
         else:
             X_tr, X_val = X_arr[train_idx], X_arr[val_idx]
-        y_tr, y_val = y_arr[train_idx], y_arr[val_idx]
-
         model = model_factory()
-        model.fit(X_tr, y_tr)
-
+        model.fit(X_tr, y_arr[train_idx])
         proba = mastery_proba(model, X_val)
         pred = predict_on_track(model, X_val, proba=proba)
-        m = _metrics_from_predictions(y_val, proba, pred, decision_threshold(model))
-        for key in CV_METRICS:
-            fold_metrics[key].append(m[key])
+        m = _metrics_from_predictions(y_arr[val_idx], proba, pred, decision_threshold(model))
+        return {key: float(m[key]) for key in CV_METRICS}
 
-    return {
-        metric: {
+    folds = Parallel(n_jobs=workers)(delayed(one_fold)(tr, va) for tr, va in cv.split(X_arr, y_arr))
+    out = {}
+    for metric in CV_METRICS:
+        vals = [f[metric] for f in folds]
+        t = corrected_resampled_test(vals, 1.0 / (n_splits - 1), level)
+        out[metric] = {
             "mean": float(np.mean(vals)),
             "std": float(np.std(vals)),
+            "ci": [t["lower"], t["upper"]],
             "folds": vals,
         }
-        for metric, vals in fold_metrics.items()
-    }
+    return out
 
 
 def compare_models_mcnemar(

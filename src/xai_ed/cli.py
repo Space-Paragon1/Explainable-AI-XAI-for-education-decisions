@@ -101,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--skip-cv", action="store_true")
     p_eval.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
 
+    p_nested = sub.add_parser(
+        "nested", parents=[common], help="Is tuning worth it? Nested cross-validation with Optuna"
+    )
+    p_nested.add_argument("--trials", type=int, dest="tuning_trials", help="Trials per search")
+    p_nested.add_argument("--workers", type=int, help="Processes (-1: every core)")
+
     p_timeline = sub.add_parser(
         "timeline", parents=[common], help="How early can we predict? Models refitted each week"
     )
@@ -136,6 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--skip-lime", action="store_true")
     p_run.add_argument("--lime-n", type=int)
     p_run.add_argument("--skip-cv", action="store_true")
+    p_run.add_argument("--skip-nested", action="store_true")
     p_run.add_argument("--skip-timeline", action="store_true")
     p_run.add_argument("--skip-missing", action="store_true")
 
@@ -162,6 +169,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "decision_policy",
         "bootstrap_samples",
         "lime_n",
+        "tuning_trials",
+        "workers",
     ):
         value = getattr(args, key, None)
         if value is not None:
@@ -170,6 +179,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["run_lime"] = False
     if getattr(args, "skip_cv", False):
         overrides["run_cv"] = False
+    if getattr(args, "skip_nested", False):
+        overrides["run_nested"] = False
     if getattr(args, "skip_timeline", False):
         overrides["run_timeline"] = False
     if getattr(args, "skip_missing", False):
@@ -204,6 +215,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.stage_explain(cfg)
         elif command == "evaluate":
             pipeline.stage_evaluate(cfg)
+        elif command == "nested":
+            pipeline.stage_nested(cfg)
         elif command == "timeline":
             pipeline.stage_timeline(cfg)
         elif command == "missing":

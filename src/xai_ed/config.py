@@ -142,3 +142,5 @@ DEFAULT_TARGET_AT_RISK_RECALL = 0.80
 
 SPLIT_SEED = 42
 TEST_SIZE = 0.20
+# Students held out for the fairness report alone: no model, threshold or comparison sees them
+AUDIT_SIZE = 0.20

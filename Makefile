@@ -35,7 +35,7 @@ CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/policy.py $(PKG)/data_loa
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
-.PHONY: all data train explain evaluate timeline missing fairness report verify pipeline-clean
+.PHONY: all data train explain evaluate nested timeline missing fairness report verify pipeline-clean
 
 all: report explain ## Run every pipeline stage (cached)
 
@@ -43,6 +43,7 @@ data: $(STAMPS)/data ## Generate the synthetic dataset (kept if already up to da
 train: $(STAMPS)/train ## Split, train and calibrate the models
 explain: $(STAMPS)/explain ## SHAP for every test student, LIME for a sample
 evaluate: $(OUTPUTS_DIR)/metrics/metrics.json ## Test metrics with CIs, decision policies, CV, model tests
+nested: $(OUTPUTS_DIR)/metrics/nested_cv.json ## Is tuning worth it? Nested cross-validation with Optuna
 timeline: $(OUTPUTS_DIR)/metrics/timeline.json ## How early can we predict? Models refitted at each week
 missing: $(OUTPUTS_DIR)/metrics/missing.json ## What do missing records cost? Each model trained four ways
 fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
@@ -50,9 +51,9 @@ report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 
 # The effective settings, rewritten only when they change, so that editing .env
 # or an XAI_ED_* variable invalidates the stages that depend on it. Logging options
-# are left out: they change no artifact.
+# and the number of worker processes are left out: they change no artifact.
 $(CONFIG): FORCE | $(STAMPS)
-	@$(XAI) config --log-level WARNING --exclude log_level,log_format > $@.tmp
+	@$(XAI) config --log-level WARNING --exclude log_level,log_format,workers > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; echo "settings changed -> $@"; fi
 
 $(DATA_CONFIG): FORCE | $(STAMPS)
@@ -78,6 +79,10 @@ $(STAMPS)/explain: $(STAMPS)/train $(PKG)/explain.py $(PKG)/glassbox.py $(PKG)/l
 $(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/decision.py $(PKG)/inference.py $(PKG)/conformal.py
 	$(XAI) evaluate
 
+# Needs the split only, not the trained models: every model is fitted anew in the folds
+$(OUTPUTS_DIR)/metrics/nested_cv.json: $(STAMPS)/train $(PKG)/tuning.py $(PKG)/evaluate.py $(PKG)/inference.py
+	$(XAI) nested
+
 $(OUTPUTS_DIR)/metrics/timeline.json: $(STAMPS)/train $(PKG)/timeline.py $(PKG)/weekly.py $(PKG)/inference.py
 	$(XAI) timeline
 
@@ -87,7 +92,7 @@ $(OUTPUTS_DIR)/metrics/missing.json: $(STAMPS)/train $(PKG)/missing_data.py $(PK
 $(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py
 	$(XAI) fairness
 
-$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json
+$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json
 	$(XAI) report > /dev/null
 
 verify: ## Check the artifacts of the current run (tests/test_artifacts.py)
@@ -136,7 +141,8 @@ cov: ## Tests with coverage (fails under 85%)
 NB_RUN ?= $(abspath .nb-run)
 
 notebooks: ## Execute every notebook against a small fresh run (what CI does)
-	env XAI_ED_N_STUDENTS=600 XAI_ED_LIME_N=20 XAI_ED_RUN_CV=false \
+	env XAI_ED_N_STUDENTS=600 XAI_ED_LIME_N=20 XAI_ED_RUN_CV=false XAI_ED_CV_REPEATS=1 \
+	    XAI_ED_NESTED_FOLDS=2 XAI_ED_NESTED_REPEATS=1 XAI_ED_INNER_FOLDS=2 XAI_ED_TUNING_TRIALS=3 \
 	    $(MAKE) --no-print-directory all DATA_DIR=$(NB_RUN)/data OUTPUTS_DIR=$(NB_RUN)/outputs
 	env XAI_ED_DATA_DIR=$(NB_RUN)/data XAI_ED_OUTPUTS_DIR=$(NB_RUN)/outputs \
 	    $(PYTHON) -m pytest --nbmake --nbmake-timeout=900 notebooks -p no:cacheprovider

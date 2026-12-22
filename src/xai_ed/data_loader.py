@@ -1,9 +1,15 @@
 """
-data_loader.py — Dataset loading and the single source of truth for the train/test split.
+data_loader.py — Dataset loading and the single source of truth for the split.
 
 ``scripts/run_all.py`` creates the split once and writes it to ``outputs/splits.json``
 as lists of student IDs. The API, the dashboard, the notebooks and the helper scripts
-read that file instead of re-deriving the split themselves.
+read that file instead of re-deriving the split themselves. It has three parts:
+
+* **train**: models, calibration, thresholds, cross-validation and tuning;
+* **test**: the metrics, model comparisons and explanations of a run;
+* **audit**: the fairness report and nothing else. Models get compared on the test set
+  again and again while they are developed; the audit students stay unseen, so the
+  fairness report does not flatter whatever that development favoured.
 """
 
 from __future__ import annotations
@@ -11,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +25,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 
 from .config import (
+    AUDIT_SIZE,
     FEATURE_COLUMNS,
     ID_COLUMN,
     SPLIT_SEED,
@@ -26,7 +33,7 @@ from .config import (
     TEST_SIZE,
 )
 
-SPLITS_VERSION = 1
+SPLITS_VERSION = 2  # 2: an audit set next to train and test
 
 
 def load_frame(csv_path: str | Path) -> pd.DataFrame:
@@ -83,17 +90,22 @@ class Split:
     seed: int = SPLIT_SEED
     test_size: float = TEST_SIZE
     data_sha256: str | None = None
+    audit_ids: list[str] = field(default_factory=list)
+    audit_size: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "version": SPLITS_VERSION,
             "seed": self.seed,
             "test_size": self.test_size,
+            "audit_size": self.audit_size,
             "data_sha256": self.data_sha256,
             "n_train": len(self.train_ids),
             "n_test": len(self.test_ids),
+            "n_audit": len(self.audit_ids),
             "train_ids": list(self.train_ids),
             "test_ids": list(self.test_ids),
+            "audit_ids": list(self.audit_ids),
         }
 
 
@@ -102,18 +114,31 @@ def make_split(
     test_size: float = TEST_SIZE,
     seed: int = SPLIT_SEED,
     data_sha256: str | None = None,
+    audit_size: float = AUDIT_SIZE,
 ) -> Split:
-    """Stratified train/test split of student IDs."""
+    """
+    Stratified train/test/audit split of student IDs; the sizes are shares of all
+    students. The audit students are drawn after the test students, from the rest, so
+    ``audit_size`` never changes who is in the test set (0: no audit set).
+    """
     ids = df[ID_COLUMN].astype(str).to_numpy()
-    train_ids, test_ids = train_test_split(
-        ids, test_size=test_size, random_state=seed, stratify=df[TARGET_COLUMN]
+    y = df[TARGET_COLUMN].to_numpy()
+    train_ids, test_ids, y_train, _ = train_test_split(
+        ids, y, test_size=test_size, random_state=seed, stratify=y
     )
+    audit_ids: list[str] = []
+    if audit_size > 0:
+        train_ids, audit_ids = train_test_split(
+            train_ids, test_size=round(audit_size * len(ids)), random_state=seed, stratify=y_train
+        )
     return Split(
         train_ids=[str(i) for i in train_ids],
         test_ids=[str(i) for i in test_ids],
         seed=seed,
         test_size=test_size,
         data_sha256=data_sha256,
+        audit_ids=[str(i) for i in audit_ids],
+        audit_size=audit_size,
     )
 
 
@@ -131,6 +156,8 @@ def load_split(path: str | Path) -> Split:
         seed=int(data.get("seed", SPLIT_SEED)),
         test_size=float(data.get("test_size", TEST_SIZE)),
         data_sha256=data.get("data_sha256"),
+        audit_ids=[str(i) for i in data.get("audit_ids", [])],
+        audit_size=float(data.get("audit_size", 0.0)),
     )
 
 
@@ -154,7 +181,7 @@ def load_split_frames(
                 "Re-run scripts/run_all.py so models, splits and explanations match.",
                 stacklevel=2,
             )
-        unknown = set(split.train_ids + split.test_ids) - set(df.index)
+        unknown = set(split.train_ids + split.test_ids + split.audit_ids) - set(df.index)
         if unknown:
             raise ValueError(
                 f"{len(unknown)} student IDs in {splits_path} are not in {csv_path}. "
@@ -168,3 +195,14 @@ def load_split_frames(
         split = make_split(df)
 
     return df.loc[split.train_ids], df.loc[split.test_ids]
+
+
+def load_audit_frame(csv_path: str | Path, splits_path: str | Path) -> pd.DataFrame | None:
+    """
+    The audit students, indexed by student_id, or None when the stored split has none.
+    For the fairness report only.
+    """
+    if not Path(splits_path).exists():
+        return None
+    audit_ids = load_split(splits_path).audit_ids
+    return load_frame(csv_path).loc[audit_ids] if audit_ids else None

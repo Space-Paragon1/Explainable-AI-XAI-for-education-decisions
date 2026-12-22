@@ -41,7 +41,8 @@ dependencies = [
 [project.optional-dependencies]
 api = ["fastapi>=0.111", "uvicorn>=0.30"]
 dashboard = ["plotly>=5.22", "streamlit>=1.35"]
-all = ["xai-ed[api,dashboard]"]
+tuning = ["optuna>=4.0"]
+all = ["xai-ed[api,dashboard,tuning]"]
 
 [project.scripts]
 xai-ed = "xai_ed.cli:main"
@@ -144,5 +145,5 @@ warn_return_any = true
 no_implicit_reexport = true
 
 [[tool.mypy.overrides]]
-module = ["shap.*", "lime.*", "sklearn.*", "scipy.*", "joblib.*", "interpret.*"]
+module = ["shap.*", "lime.*", "sklearn.*", "scipy.*", "joblib.*", "interpret.*", "optuna.*"]
 ignore_missing_imports = true

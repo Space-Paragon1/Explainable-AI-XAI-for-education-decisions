@@ -24,6 +24,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .config import (
     ALL_MODELS,
+    AUDIT_SIZE,
     DEFAULT_TARGET_AT_RISK_RECALL,
     PROJECT_ROOT,
     SPLIT_SEED,
@@ -45,6 +46,7 @@ class FairnessTolerances(BaseModel):
 
 
 class LogRegParams(BaseModel):
+    C: float = Field(1.0, gt=0, description="inverse L2 penalty")
     max_iter: int = 2000
     solver: str = "lbfgs"
 
@@ -54,6 +56,7 @@ class RandomForestParams(BaseModel):
     max_depth: int | None = None
     min_samples_split: int = 4
     min_samples_leaf: int = 2
+    max_features: float | Literal["sqrt", "log2"] = "sqrt"
     n_jobs: int = -1
 
 
@@ -66,11 +69,27 @@ class BoostingParams(BaseModel):
     n_jobs: int = -1
 
 
+class XGBParams(BoostingParams):
+    min_child_weight: float = Field(1.0, ge=0)
+    reg_lambda: float = Field(1.0, ge=0, description="L2 penalty on leaf values")
+
+
+class LGBMParams(BoostingParams):
+    num_leaves: int = Field(31, ge=2)
+    min_child_samples: int = Field(20, ge=1)
+    reg_lambda: float = Field(0.0, ge=0, description="L2 penalty on leaf values")
+    # LightGBM ignores ``subsample`` unless it is told how often to resample; 0 = never
+    subsample_freq: int = Field(0, ge=0)
+
+
 class EBMParams(BaseModel):
     """Explainable Boosting Machine (InterpretML); other arguments keep its defaults."""
 
     outer_bags: int = Field(8, ge=1)
     interactions: int = Field(3, ge=0, description="pairwise terms; 0 for a pure GAM")
+    learning_rate: float = Field(0.015, gt=0)
+    max_leaves: int = Field(2, ge=2)
+    min_samples_leaf: int = Field(4, ge=1)
     n_jobs: int = -1
 
 
@@ -92,8 +111,8 @@ class ScorecardParams(BaseModel):
 class Hyperparameters(BaseModel):
     logreg: LogRegParams = LogRegParams()
     rf: RandomForestParams = RandomForestParams()
-    xgb: BoostingParams = BoostingParams()
-    lgbm: BoostingParams = BoostingParams()
+    xgb: XGBParams = XGBParams()
+    lgbm: LGBMParams = LGBMParams()
     ebm: EBMParams = EBMParams()
     gam: GAMParams = GAMParams()
     scorecard: ScorecardParams = ScorecardParams()
@@ -130,6 +149,8 @@ class Settings(BaseSettings):
     missing_data: MissingData = "none"
     split_seed: int = SPLIT_SEED
     test_size: float = Field(TEST_SIZE, gt=0, lt=1)
+    # Students only the fairness report sees (0: report fairness on the test set)
+    audit_size: float = Field(AUDIT_SIZE, ge=0, lt=1)
 
     # Models and the decision rule
     models: list[ModelName] = Field(default_factory=lambda: list(ALL_MODELS))
@@ -160,6 +181,7 @@ class Settings(BaseSettings):
     capacity_report: list[float] = Field(default_factory=lambda: [0.05, 0.1, 0.2])
     matched_flag_rate: float | None = Field(None, gt=0, lt=1)  # None: training at-risk rate
     cv_folds: int = Field(5, ge=2)
+    cv_repeats: int = Field(3, ge=1)
     run_cv: bool = True
     run_lime: bool = True
     lime_n: int = Field(100, ge=0)
@@ -174,6 +196,21 @@ class Settings(BaseSettings):
     # on the same students (None: every trained model)
     run_missing: bool = True
     missing_models: list[ModelName] | None = None
+
+    # "Is tuning worth it?": nested cross-validation on the training students. Each outer
+    # fold tunes every model on its own training part (tuning_trials Optuna trials, scored
+    # by an inner CV) and is scored next to the hand-set hyperparameters (None: every
+    # trained model). See xai_ed.tuning.
+    run_nested: bool = True
+    nested_models: list[ModelName] | None = None
+    nested_folds: int = Field(5, ge=2)
+    nested_repeats: int = Field(2, ge=1)
+    inner_folds: int = Field(3, ge=2)
+    tuning_trials: int = Field(20, ge=1)
+
+    # Processes for cross-validation and tuning (-1: every core). Models are fitted on one
+    # thread each there, so this changes how long a run takes, never its results.
+    workers: int = -1
 
     # Logging
     log_level: str = "INFO"
@@ -197,6 +234,21 @@ class Settings(BaseSettings):
         if not value or any(not 0 < a < 1 for a in value):
             raise ValueError("conformal_alphas_report needs values in (0, 1), e.g. [0.1, 0.2]")
         return sorted(set(value))
+
+    @field_validator("workers")
+    @classmethod
+    def _workers(cls, value: int) -> int:
+        if value == 0:
+            raise ValueError("workers must be a number of processes, or -1 for every core")
+        return value
+
+    @model_validator(mode="after")
+    def _leaves_students_to_train_on(self) -> Settings:
+        if self.test_size + self.audit_size > 0.8:
+            raise ValueError(
+                "test_size + audit_size must leave at least 20% of the students for training"
+            )
+        return self
 
     @model_validator(mode="after")
     def _weeks_need_the_weekly_simulator(self) -> Settings:

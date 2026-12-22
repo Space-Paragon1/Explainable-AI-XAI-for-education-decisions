@@ -123,6 +123,20 @@ def test_weeks_are_shown_for_a_student_and_for_the_models(dashboard):
     assert any("No significant loss" in c.value for c in at.caption)
 
 
+def test_comparison_page_shows_whether_tuning_is_worth_it(dashboard):
+    at = _open(dashboard, "model_comparison.py")
+    assert not _errors(at)
+    assert any("Is tuning worth it?" in m.value for m in at.markdown)
+    assert any("Delivered" in df.value.columns for df in at.dataframe)
+
+
+def test_fairness_page_says_which_students_it_measures(dashboard, pipeline_run):
+    at = _open(dashboard, "fairness.py")
+    assert not _errors(at)
+    n = round(pipeline_run.settings.audit_size * pipeline_run.settings.n_students)
+    assert any(f"{n} audit students" in c.value for c in at.caption)
+
+
 def test_comparison_page_shows_when_to_refer(dashboard):
     at = _open(dashboard, "model_comparison.py")
     text = " ".join(m.value for m in at.markdown)

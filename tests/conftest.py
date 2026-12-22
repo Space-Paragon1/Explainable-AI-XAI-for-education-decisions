@@ -99,6 +99,12 @@ def pipeline_run(tmp_path_factory):
         models=PIPELINE_MODELS,
         lime_n=8,
         run_cv=False,
+        nested_models=["logreg", "scorecard"],
+        nested_folds=2,
+        nested_repeats=1,
+        inner_folds=2,
+        tuning_trials=2,
+        workers=1,
         bootstrap_samples=200,
         missing_data="mnar",
     )

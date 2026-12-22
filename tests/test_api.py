@@ -10,6 +10,7 @@ from scipy.special import expit
 
 import app as api
 from xai_ed.config import FEATURE_COLUMNS
+from xai_ed.data_loader import load_split
 from xai_ed.translator import risk_tier
 
 STUDENT = {
@@ -229,6 +230,19 @@ def test_lime_refuses_gaps_and_fields_cannot_be_left_out(client):
         "/predict", json={"model": "rf", "features": {**STUDENT, "attendance_rate": None}}
     )
     assert response.status_code == 422
+
+
+def test_metrics_include_nested_cross_validation(client, pipeline_run):
+    nested = client.get("/models/metrics").json()["nested_cv"]
+    assert set(nested["models"]) == set(pipeline_run.settings.nested_models)
+    assert {"gain", "promised_gain", "search_on_all"} <= set(nested["models"]["logreg"])
+
+
+def test_fairness_is_measured_on_the_audit_students(client, pipeline_run):
+    body = client.post("/fairness", json={"model": "rf", "group_col": "gender"}).json()
+    audit = load_split(pipeline_run.settings.splits_path).audit_ids
+    assert body["evaluated_on"] == {"set": "audit", "n": len(audit)}
+    assert sum(g["n"] for g in body["group_metrics"].values()) == len(audit)
 
 
 def test_metrics_include_the_missing_data_comparison(client):

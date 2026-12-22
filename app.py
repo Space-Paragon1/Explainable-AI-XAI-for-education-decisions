@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))  # run from a checkout without installing
 
-from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS
+from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS, TARGET_COLUMN
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.evaluate import compare_models as compare_two_models
 from xai_ed.evaluate import evaluate_binary
@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.4.0"
+API_VERSION = "3.5.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -230,6 +230,8 @@ async def get_metrics() -> dict[str, Any]:
         "timeline": service.timeline(),
         # What do records missing not at random cost? Each model trained four ways
         "missing_data": service.missing_data(),
+        # Is tuning worth it? Nested cross-validation, hand-set against tuned
+        "nested_cv": service.nested_cv(),
     }
 
 
@@ -341,9 +343,9 @@ async def explain_lime(req: LIMERequest) -> dict[str, Any]:
 async def fairness(req: FairnessRequest) -> dict[str, Any]:
     service = svc()
     data = service.require_data()
-    demo = data.demo_test
+    demo = data.demo_fairness
     if demo is None:
-        raise HTTPException(status_code=503, detail="Test dataset has no demographic columns.")
+        raise HTTPException(status_code=503, detail="The dataset has no demographic columns.")
     if req.group_col not in demo.columns:
         raise HTTPException(
             status_code=400,
@@ -352,13 +354,15 @@ async def fairness(req: FairnessRequest) -> dict[str, Any]:
     trained = service.model(req.model)
     result = compute_fairness_metrics(
         trained.pipeline,
-        data.X_test,
-        data.y_test,
+        data.fairness_df[FEATURE_COLUMNS],
+        data.fairness_df[TARGET_COLUMN],
         demo,
         req.group_col,
         tolerances=service.settings.fairness,
     )
-    return {"model": req.model, **result}
+    # The audit students: no model, threshold or comparison has seen them
+    evaluated_on = {"set": data.fairness_set, "n": len(data.fairness_df)}
+    return {"model": req.model, "evaluated_on": evaluated_on, **result}
 
 
 @app.post(

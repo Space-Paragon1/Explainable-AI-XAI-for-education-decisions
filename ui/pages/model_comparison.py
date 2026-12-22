@@ -86,7 +86,8 @@ st.caption(
     "when calibrated P(mastery) is below its threshold, chosen on out-of-fold training "
     f"predictions {policy_text}. ECE = expected calibration error (lower is better)."
     + (
-        f" Brackets: {level:.0%} bootstrap confidence intervals over test students."
+        f" Brackets: {level:.0%} bootstrap confidence intervals over test students. Resampling "
+        "makes ECE look larger, so its interval can lie wholly above the estimate."
         if level
         else ""
     )
@@ -216,6 +217,44 @@ if conformal_rows and conformal_level is not None:
         "out-of-fold training predictions and tested here. A student in the band could be "
         "either: the model cannot tell, so an advisor should decide. Coverage is how often "
         "the set holds the student's real outcome."
+    )
+
+# ── Is tuning worth it? ───────────────────────────────────────────────────────
+
+nested = get_service().nested_cv()
+if nested.get("models"):
+    st.markdown("#### Is tuning worth it?")
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Model": label(n),
+                "Hand-set": f"{m['default']['roc_auc']['mean']:.3f}",
+                "Tuned": f"{m['tuned']['roc_auc']['mean']:.3f}",
+                "Promised": f"{m['promised_gain']['mean']:+.3f}",
+                "Delivered": f"{m['gain']['mean']:+.3f} "
+                f"[{m['gain']['lower']:+.3f}, {m['gain']['upper']:+.3f}]",
+                "p (Holm)": p_text(m["gain"]["p_holm"]),
+            }
+            for n, m in nested["models"].items()
+        ),
+        width="stretch",
+        hide_index=True,
+    )
+    n_outer = nested["outer_folds"] * nested["outer_repeats"]
+    best = nested["pick_best"]
+    truth_text = (
+        f" The true P(mastery) reaches {nested['truth']['roc_auc']['mean']:.3f}."
+        if "truth" in nested
+        else ""
+    )
+    st.caption(
+        f"Nested cross-validation on the {nested['n_train']} training students: in each of "
+        f"{n_outer} outer folds a model is tuned on one part ({nested['trials']} Optuna trials) "
+        "and scored by ROC-AUC on the part held out, next to the hand-set hyperparameters. "
+        "*Promised* is the gain the search itself reported; *delivered* is what was left on "
+        f"students it never saw, with a {nested['ci_level']:.0%} interval. Picking the best tuned model in "
+        f"each fold gives {best['roc_auc']['mean']:.3f}.{truth_text} The models in this "
+        "dashboard keep the hand-set hyperparameters."
     )
 
 # ── How early can we predict? ─────────────────────────────────────────────────

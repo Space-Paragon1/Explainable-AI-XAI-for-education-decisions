@@ -47,6 +47,7 @@ from .config import (
 from .conformal import conformal_rule, coverage_curve, set_metrics
 from .data_loader import (
     file_sha256,
+    load_audit_frame,
     load_frame,
     load_split,
     load_split_frames,
@@ -89,6 +90,7 @@ from .train_model import (
     save_model,
     train,
 )
+from .tuning import optuna_available, plot_nested_cv, run_nested_cv, single_threaded
 from .weekly import WINDOW_WEEKS
 
 logger = logging.getLogger(__name__)
@@ -128,6 +130,7 @@ def _model_config(cfg: Settings, name: str, target_recall: float) -> dict[str, A
         "background_size": cfg.background_size,
         "split_seed": cfg.split_seed,
         "test_size": cfg.test_size,
+        "audit_size": cfg.audit_size,
     }
 
 
@@ -219,7 +222,13 @@ def stage_train(cfg: Settings) -> dict[str, TrainedModel]:
         raise FileNotFoundError(f"No dataset at {cfg.dataset_path}. Run the data stage first.")
     df = load_frame(cfg.dataset_path)
     data_sha = file_sha256(cfg.dataset_path)
-    split = make_split(df, test_size=cfg.test_size, seed=cfg.split_seed, data_sha256=data_sha)
+    split = make_split(
+        df,
+        test_size=cfg.test_size,
+        seed=cfg.split_seed,
+        data_sha256=data_sha,
+        audit_size=cfg.audit_size,
+    )
     save_split(split, cfg.splits_path)
 
     train_df = df.loc[split.train_ids]
@@ -229,6 +238,7 @@ def stage_train(cfg: Settings) -> dict[str, TrainedModel]:
         extra={
             "n_train": len(split.train_ids),
             "n_test": len(split.test_ids),
+            "n_audit": len(split.audit_ids),
             "mastery_rate": float(df[TARGET_COLUMN].mean()),
             "path": str(cfg.splits_path),
         },
@@ -343,6 +353,7 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
         "split": {
             "n_train": len(train_df),
             "n_test": len(test_df),
+            "n_audit": len(load_split(cfg.splits_path).audit_ids),
             "seed": cfg.split_seed,
             "data_sha256": file_sha256(cfg.dataset_path),
         },
@@ -362,6 +373,9 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
             "prediction_week": cfg.prediction_week,
             "window_weeks": WINDOW_WEEKS,
             "missing_data": cfg.missing_data,
+            "cv": f"stratified {_cv_text(cfg.cv_folds, cfg.cv_repeats)}, on the training students"
+            if cfg.run_cv
+            else None,
             "multiple_comparisons": "Holm–Bonferroni within each family of pairwise tests",
         },
         "decision_curve": {
@@ -377,6 +391,7 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
     if p_true is not None:
         results["truth"] = _truth_ceiling(cfg, train_df, y, p_true, costs)
 
+    one_thread = single_threaded(cfg)  # cross-validation folds run in parallel instead
     p_test: dict[str, np.ndarray] = {}
     for name, trained in models.items():
         model = trained.pipeline
@@ -407,11 +422,14 @@ def stage_evaluate(cfg: Settings, models: dict[str, TrainedModel] | None = None)
         if cfg.run_cv:
             target = float(getattr(model, "target_at_risk_recall", cfg.target_at_risk_recall))
             cv = cross_validate_model(
-                model_factory=lambda mn=name, t=target: build_calibrated_model(mn, t, settings=cfg),
+                model_factory=lambda mn=name, t=target: build_calibrated_model(mn, t, one_thread),
                 X=X_train,
                 y=y_train,
                 n_splits=cfg.cv_folds,
                 seed=cfg.random_state,
+                n_repeats=cfg.cv_repeats,
+                level=cfg.ci_level,
+                workers=cfg.workers,
             )
             logger.info(
                 "model_cross_validated",
@@ -610,18 +628,27 @@ def _decision(model: Any, y: np.ndarray, p: np.ndarray, threshold: float, cfg: S
 
 
 def stage_fairness(cfg: Settings, models: dict[str, TrainedModel] | None = None) -> dict[str, Any]:
-    """Group fairness for every model and demographic column → fairness.json."""
+    """
+    Group fairness for every model and demographic column → fairness.json, measured on
+    the audit students: the only stage that reads them (without an audit set, on the
+    test students).
+    """
     models = models if models is not None else _trained_models(cfg)
-    _, test_df = _frames(cfg)
-    demo_cols = [c for c in DEMOGRAPHIC_COLUMNS if c in test_df.columns]
-    X_test, y_test = test_df[FEATURE_COLUMNS], test_df[TARGET_COLUMN].astype(int)
+    audit_df = load_audit_frame(cfg.dataset_path, cfg.splits_path)
+    df = audit_df if audit_df is not None else _frames(cfg)[1]
+    demo_cols = [c for c in DEMOGRAPHIC_COLUMNS if c in df.columns]
+    X, y = df[FEATURE_COLUMNS], df[TARGET_COLUMN].astype(int)
 
-    report: dict[str, Any] = {"tolerances": cfg.fairness.model_dump(), "models": {}}
+    report: dict[str, Any] = {
+        "evaluated_on": {"set": "test" if audit_df is None else "audit", "n": len(df)},
+        "tolerances": cfg.fairness.model_dump(),
+        "models": {},
+    }
     for name, trained in models.items():
         per_group: dict[str, Any] = {}
         for col in demo_cols:
             result = compute_fairness_metrics(
-                trained.pipeline, X_test, y_test, test_df[demo_cols], col, tolerances=cfg.fairness
+                trained.pipeline, X, y, df[demo_cols], col, tolerances=cfg.fairness
             )
             result.pop("tolerances", None)
             per_group[col] = result
@@ -770,6 +797,75 @@ def _report_timeline(timeline: dict[str, Any]) -> list[str]:
             f"The true P(mastery), which knows the whole window, reaches {timeline['truth']['roc_auc']:.3f}.",
         ]
     lines += ["", "Plot: `figures/timeline.png`."]
+    return lines
+
+
+def _cv_text(folds: int, repeats: int) -> str:
+    return f"{folds}-fold" + (f", repeated {repeats} times" if repeats > 1 else "")
+
+
+def _param_text(params: dict[str, Any]) -> str:
+    return ", ".join(
+        f"{k} {v:.3g}" if isinstance(v, float) else f"{k} {v}" for k, v in params.items()
+    )
+
+
+def _report_nested(result: dict[str, Any]) -> list[str]:
+    """The report section on tuning: nested cross-validation, hand-set against tuned."""
+    if not result or not result.get("models"):
+        return []
+    k, r = result["outer_folds"], result["outer_repeats"]
+    lines = [
+        "",
+        "## Is tuning worth it?",
+        "",
+        f"Nested cross-validation on the {result['n_train']} training students: in each of "
+        f"{k * r} outer folds ({_cv_text(k, r)}) every model is tuned on the outer "
+        f"training part alone ({result['trials']} Optuna trials scored by an inner "
+        f"{result['inner_folds']}-fold CV), then scored on the part held out, next to the "
+        "hand-set hyperparameters. Promised: the gain the inner CV reported. Delivered: the "
+        f"gain on the held-out part, with a {result['ci_level']:.0%} interval and p-value from "
+        "the corrected resampled t-test (Nadeau & Bengio), Holm-adjusted across models.",
+        "",
+        "| Model | ROC-AUC, hand-set | ROC-AUC, tuned | Gain promised | Gain delivered | "
+        "Holm p-value |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, m in result["models"].items():
+        g = m["gain"]
+        lines.append(
+            f"| {name} | {m['default']['roc_auc']['mean']:.3f} | "
+            f"{m['tuned']['roc_auc']['mean']:.3f} | {m['promised_gain']['mean']:+.3f} | "
+            f"{g['mean']:+.3f} [{g['lower']:+.3f}, {g['upper']:+.3f}] | {_fmt(g['p_holm'], 4)} |"
+        )
+    best = result["pick_best"]
+    picked = ", ".join(f"{n} {c}×" for n, c in best["picked"].items())
+    lines += [
+        "",
+        "Choosing the model is a search too. Taking the tuned model with the best inner score "
+        f"in each outer fold ({picked}) gives {best['roc_auc']['mean']:.3f} on the held-out "
+        f"parts, where the inner scores said {best['inner_score']:.3f}.",
+    ]
+    if "truth" in result:
+        lines.append(
+            f"The true P(mastery) reaches {result['truth']['roc_auc']['mean']:.3f} on the same folds."
+        )
+    lines += [
+        "",
+        "The pipeline's models keep the hand-set hyperparameters. The same search on all "
+        "training students finds:",
+        "",
+        "| Model | Hyperparameters found |",
+        "|---|---|",
+    ]
+    for name, m in result["models"].items():
+        s = m["search_on_all"]
+        lines.append(
+            f"| {name} | {_param_text(s['params'])} |"
+            if s["improved"]
+            else f"| {name} | no trial beat the hand-set ones |"
+        )
+    lines += ["", "Plot: `figures/nested_cv.png`."]
     return lines
 
 
@@ -980,7 +1076,8 @@ def stage_report(cfg: Settings) -> Path:
     lines = [
         "# XAI-ED run report",
         "",
-        f"Students: {split.get('n_train', '?')} train / {split.get('n_test', '?')} test "
+        f"Students: {split.get('n_train', '?')} train / {split.get('n_test', '?')} test / "
+        f"{split.get('n_audit', 0)} audit "
         f"(split seed {split.get('seed', '?')}, data sha256 `{str(split.get('data_sha256', ''))[:12]}`).",
         "",
         _report_policy_line(ev)
@@ -993,7 +1090,12 @@ def stage_report(cfg: Settings) -> Path:
     if records:
         lines += ["", records]
     if level:
-        lines += ["", f"Brackets: {level:.0%} confidence intervals ({ev.get('ci_method')})."]
+        lines += [
+            "",
+            f"Brackets: {level:.0%} confidence intervals ({ev.get('ci_method')}). A resample "
+            "repeats students, which makes calibration error (ECE) look larger, so its interval "
+            "sits high and can lie wholly above the estimate.",
+        ]
     lines += [
         "",
         "## Test metrics",
@@ -1016,6 +1118,7 @@ def stage_report(cfg: Settings) -> Path:
         )
 
     lines += _report_truth(metrics, model_names)
+    lines += _report_nested(svc.nested_cv())
     lines += _report_timeline(svc.timeline())
     lines += _report_missing(svc.missing_data())
     lines += _report_glass_box(metrics, model_names)
@@ -1122,9 +1225,15 @@ def stage_report(cfg: Settings) -> Path:
 
     if fairness.get("models"):
         tol = fairness.get("tolerances", {})
+        on = fairness.get("evaluated_on", {})
         lines += [
             "",
             "## Fairness",
+            "",
+            f"Measured on the {on.get('n')} audit students, whom no model, threshold or "
+            "comparison above has seen."
+            if on.get("set") == "audit"
+            else "Measured on the test students (there is no audit set).",
             "",
             f"Pass rules: disparate impact ≥ {tol.get('disparate_impact_min')}, "
             f"equal-opportunity gap ≤ {tol.get('equal_opportunity_max_gap')}, "
@@ -1191,6 +1300,35 @@ def stage_timeline(
     return result
 
 
+def stage_nested(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    Is tuning worth it? Nested cross-validation on the training students
+    (``xai_ed.tuning``) → metrics/nested_cv.json and figures/nested_cv.png. Skipped, and
+    any earlier result removed, when it is switched off or Optuna is not installed.
+    ``models`` only gives the names: every model is fitted anew inside the folds.
+    """
+    out_path = cfg.metrics_dir / "nested_cv.json"
+    if not cfg.run_nested or not optuna_available():
+        if cfg.run_nested:
+            logger.warning(
+                "nested_cv_skipped",
+                extra={"reason": "Optuna is not installed (pip install 'xai-ed[tuning]')"},
+            )
+        else:
+            logger.info("nested_cv_skipped", extra={"reason": "switched off (run_nested = false)"})
+        out_path.unlink(missing_ok=True)
+        return None
+
+    train_df, _ = _frames(cfg)
+    result = run_nested_cv(cfg, train_df, list(models if models is not None else cfg.models))
+    save_metrics(result, out_path)
+    plot_nested_cv(result, cfg.outputs_dir / "figures" / "nested_cv.png")
+    logger.info("nested_cv_written", extra={"path": str(out_path)})
+    return result
+
+
 def stage_missing(
     cfg: Settings, models: dict[str, TrainedModel] | None = None
 ) -> dict[str, Any] | None:
@@ -1241,6 +1379,7 @@ def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     models = stage_train(cfg)
     stage_explain(cfg, models)
     results = stage_evaluate(cfg, models)
+    stage_nested(cfg, models)
     stage_timeline(cfg, models)
     stage_missing(cfg, models)
     stage_fairness(cfg, models)

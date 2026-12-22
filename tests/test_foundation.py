@@ -306,7 +306,7 @@ def test_run_pipeline_compatibility_wrapper(tmp_path):
         regen_data=True,
         n_students=300,
     )
-    assert results["split"]["n_train"] + results["split"]["n_test"] == 300
+    assert sum(results["split"][k] for k in ("n_train", "n_test", "n_audit")) == 300
     assert "logreg" in results and "rf" not in results
     assert (tmp_path / "out" / "report.md").exists()
     with pytest.raises(ValueError, match=r"student_data\.csv"):

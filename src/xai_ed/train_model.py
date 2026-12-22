@@ -26,6 +26,7 @@ model's columns back to the ten features, so explanations stay per feature.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -145,7 +146,7 @@ def build_model(
         return Pipeline(
             steps=[
                 ("preprocess", preprocessor),
-                ("clf", LogisticRegression(random_state=random_state, **params)),
+                ("clf", LogisticRegression(random_state=random_state, **_logreg_params(params))),
             ]
         )
 
@@ -174,6 +175,18 @@ def build_model(
         clf = PointsScorecard(**params)
 
     return Pipeline(steps=[("preprocess", preprocessor), ("clf", clf)])
+
+
+def _logreg_params(params: dict[str, Any]) -> dict[str, Any]:
+    """scikit-learn 1.10 renamed the inverse penalty ``C`` to ``alpha`` = 1 / C."""
+    out = dict(params)
+    C = out.pop("C", 1.0)
+    if C != 1.0:  # 1 is the default under either name
+        if "alpha" in inspect.signature(LogisticRegression).parameters:
+            out["alpha"] = 1.0 / C
+        else:
+            out["C"] = C
+    return out
 
 
 # ── Missing values ────────────────────────────────────────────────────────────

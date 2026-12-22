@@ -1,5 +1,5 @@
 """
-test_data_loader.py — Student IDs and the single stored train/test split.
+test_data_loader.py — Student IDs and the single stored train/test/audit split.
 """
 
 import json
@@ -11,6 +11,7 @@ from xai_ed.config import FEATURE_COLUMNS, ID_COLUMN, TARGET_COLUMN
 from xai_ed.data_gen import generate_student_dataset, make_student_ids
 from xai_ed.data_loader import (
     file_sha256,
+    load_audit_frame,
     load_frame,
     load_split,
     load_split_frames,
@@ -53,11 +54,35 @@ def test_load_frame_is_indexed_by_id(stored_split):
 
 def test_split_is_disjoint_complete_and_stratified(stored_split):
     df, _, split, _ = stored_split
-    train, test = set(split.train_ids), set(split.test_ids)
-    assert not train & test
-    assert train | test == set(df[ID_COLUMN])
+    parts = [set(split.train_ids), set(split.test_ids), set(split.audit_ids)]
+    assert [len(p) for p in parts] == [180, 60, 60]
+    assert set.union(*parts) == set(df[ID_COLUMN]), "with these sizes: disjoint and complete"
     mastery = df.set_index(ID_COLUMN)[TARGET_COLUMN]
-    assert abs(mastery[split.test_ids].mean() - mastery.mean()) < 0.03
+    for ids in (split.test_ids, split.audit_ids):
+        assert abs(mastery[ids].mean() - mastery.mean()) < 0.03
+
+
+def test_audit_set_comes_out_of_training_not_the_test_set(stored_split):
+    _, csv, split, _ = stored_split
+    without = make_split(load_frame(csv), audit_size=0)
+    assert without.audit_ids == []
+    assert without.test_ids == split.test_ids
+    assert set(without.train_ids) == set(split.train_ids) | set(split.audit_ids)
+
+
+def test_split_files_without_an_audit_set_still_load(stored_split, tmp_path):
+    """Files written before the audit set existed (version 1)."""
+    _, csv, split, splits_path = stored_split
+    data = split.to_dict()
+    for key in ("audit_ids", "audit_size", "n_audit"):
+        data.pop(key)
+    old = tmp_path / "v1.json"
+    old.write_text(json.dumps({**data, "version": 1}))
+    assert load_split(old).audit_ids == []
+    assert load_audit_frame(csv, old) is None
+    assert load_audit_frame(csv, tmp_path / "nowhere.json") is None
+    audit = load_audit_frame(csv, splits_path)
+    assert audit is not None and list(audit.index) == split.audit_ids
 
 
 def test_split_roundtrip(stored_split):

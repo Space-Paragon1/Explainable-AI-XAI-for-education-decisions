@@ -7,11 +7,13 @@ inference.py — How sure we are about each number, and whether two models diffe
   on the same students, using Sun & Xu's (2014) fast algorithm.
 - ``mcnemar_at_flag_rate``: exact McNemar test with both models flagging the same
   number of students, so the test compares the models rather than their thresholds.
+- ``corrected_resampled_test``: mean, interval and t-test for scores from the folds of a
+  (repeated) cross-validation, whose training sets overlap.
 - ``holm``: Holm–Bonferroni adjustment for a family of tests.
 
 References: DeLong, DeLong & Clarke-Pearson (1988), Biometrics 44(3);
-Sun & Xu (2014), IEEE Signal Processing Letters 21(11); Holm (1979),
-Scandinavian Journal of Statistics 6(2).
+Sun & Xu (2014), IEEE Signal Processing Letters 21(11); Nadeau & Bengio (2003),
+Machine Learning 52(3); Holm (1979), Scandinavian Journal of Statistics 6(2).
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from typing import Any
 
 import numpy as np
 from scipy.stats import binomtest, norm, rankdata
+from scipy.stats import t as student_t
 
 MetricFn = Callable[[np.ndarray, np.ndarray], Mapping[str, float]]
 
@@ -161,6 +164,43 @@ def mcnemar_at_flag_rate(
         "flag_rate": float(flag_rate),
         "n_flagged": int(n_flag),
         **mcnemar_exact(flags_a == at_risk, flags_b == at_risk),
+    }
+
+
+# ── Cross-validation folds ────────────────────────────────────────────────────
+
+
+def corrected_resampled_test(
+    values: Sequence[float], test_train_ratio: float, level: float = 0.95
+) -> dict[str, float]:
+    """
+    Mean of fold scores (or paired differences) with an interval and a two-sided t-test
+    against zero.
+
+    The folds of a cross-validation share most of their training students, so their scores
+    are not independent and the usual standard error is far too small. Nadeau & Bengio's
+    correction replaces 1/J by 1/J + n_test/n_train (``test_train_ratio``: 1/(k − 1) for
+    k folds, repeated or not). Values that are all equal give a p-value of 1 at zero.
+    """
+    v = np.asarray(values, dtype=float)
+    n = len(v)
+    if n < 2:
+        raise ValueError("the corrected test needs at least two folds")
+    mean = float(v.mean())
+    se = float(np.sqrt((1.0 / n + test_train_ratio) * v.var(ddof=1)))
+    if se <= 1e-15:
+        return {
+            "mean": mean,
+            "lower": mean,
+            "upper": mean,
+            "p_value": 1.0 if abs(mean) <= 1e-15 else 0.0,
+        }
+    half = float(student_t.ppf(0.5 + level / 2.0, n - 1)) * se
+    return {
+        "mean": mean,
+        "lower": mean - half,
+        "upper": mean + half,
+        "p_value": float(2.0 * student_t.sf(abs(mean) / se, n - 1)),
     }
 
 

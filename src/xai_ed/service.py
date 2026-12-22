@@ -31,7 +31,7 @@ from .config import (
     Paths,
 )
 from .conformal import ConformalRule, conformal_rule
-from .data_loader import load_split_frames
+from .data_loader import load_audit_frame, load_split_frames
 from .decision import decision_threshold
 from .explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
 from .lime_explain import lime_store_path, load_lime_store, make_lime_explainer
@@ -56,10 +56,25 @@ class DataNotLoadedError(RuntimeError):
 
 @dataclass(frozen=True)
 class SplitData:
-    """The stored train/test split, indexed by student_id."""
+    """The stored split, indexed by student_id. ``audit_df`` is for fairness only."""
 
     train_df: pd.DataFrame
     test_df: pd.DataFrame
+    audit_df: pd.DataFrame | None = None
+
+    @property
+    def fairness_set(self) -> str:
+        """Which students the fairness report is about: "audit", or "test" without them."""
+        return "test" if self.audit_df is None else "audit"
+
+    @property
+    def fairness_df(self) -> pd.DataFrame:
+        return self.test_df if self.audit_df is None else self.audit_df
+
+    @property
+    def demo_fairness(self) -> pd.DataFrame | None:
+        cols = [c for c in DEMOGRAPHIC_COLUMNS if c in self.fairness_df.columns]
+        return self.fairness_df[cols] if cols else None
 
     @property
     def X_train(self) -> pd.DataFrame:
@@ -164,7 +179,8 @@ class XaiService:
                 train_df, test_df = load_split_frames(
                     self.paths.dataset_path, self.paths.splits_path
                 )
-                self._data = SplitData(train_df=train_df, test_df=test_df)
+                audit_df = load_audit_frame(self.paths.dataset_path, self.paths.splits_path)
+                self._data = SplitData(train_df=train_df, test_df=test_df, audit_df=audit_df)
         return self._data
 
     def require_data(self) -> SplitData:
@@ -196,6 +212,10 @@ class XaiService:
     def missing_data(self) -> dict[str, Any]:
         """``metrics/missing.json`` written by the missing-data stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "missing.json")
+
+    def nested_cv(self) -> dict[str, Any]:
+        """``metrics/nested_cv.json`` written by the nested stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "nested_cv.json")
 
     def weekly(self, student_id: str) -> pd.DataFrame | None:
         """

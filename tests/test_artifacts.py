@@ -28,7 +28,13 @@ from xai_ed.config import (
 )
 from xai_ed.conformal import conformal_rule, set_metrics
 from xai_ed.counterfactual import generate_counterfactual
-from xai_ed.data_loader import file_sha256, load_frame, load_split, load_split_frames
+from xai_ed.data_loader import (
+    file_sha256,
+    load_audit_frame,
+    load_frame,
+    load_split,
+    load_split_frames,
+)
 from xai_ed.decision import decision_threshold
 from xai_ed.evaluate import roc_auc
 from xai_ed.explain import ShapExplainer, load_shap_store, shap_store_path
@@ -85,8 +91,10 @@ def test_ses_equity_gap_exists(run):
 
 def test_split_is_disjoint_complete_and_matches_the_data(run):
     split = load_split(run.settings.splits_path)
-    assert not set(split.train_ids) & set(split.test_ids)
-    assert len(split.train_ids) + len(split.test_ids) == len(run.df)
+    parts = [split.train_ids, split.test_ids, split.audit_ids]
+    assert set().union(*parts) == set(run.df.index)
+    assert sum(map(len, parts)) == len(run.df)
+    assert len(split.audit_ids) == round(run.settings.audit_size * len(run.df))
     assert split.data_sha256 == file_sha256(run.settings.dataset_path)
 
 
@@ -138,11 +146,14 @@ def test_counterfactual_on_a_test_student(run):
 
 def test_fairness_report_matches_live_computation(run):
     report = json.loads((run.settings.metrics_dir / "fairness.json").read_text())
-    demo = run.test_df[DEMOGRAPHIC_COLUMNS]
+    audit = load_audit_frame(run.settings.dataset_path, run.settings.splits_path)
+    assert audit is not None
+    assert report["evaluated_on"] == {"set": "audit", "n": len(audit)}
+    X, y, demo = audit[FEATURE_COLUMNS], audit[TARGET_COLUMN], audit[DEMOGRAPHIC_COLUMNS]
     for name, model in run.models.items():
         for group in DEMOGRAPHIC_COLUMNS:
             live = compute_fairness_metrics(
-                model, run.X_test, run.y_test, demo, group, tolerances=run.settings.fairness
+                model, X, y, demo, group, tolerances=run.settings.fairness
             )
             stored = report["models"][name][group]
             assert 0 <= stored["disparate_impact_ratio"] <= 1
@@ -214,9 +225,12 @@ def test_metrics_carry_intervals_policies_and_tests(run):
     n_pts = len(metrics["decision_curve"]["risk_thresholds"])
     for name in run.models:
         r = metrics[name]
-        for key in ("roc_auc", "at_risk_recall", "at_risk_precision", "ece", "expected_cost"):
+        for key in ("roc_auc", "at_risk_recall", "at_risk_precision", "expected_cost"):
             lo, hi = r["confidence_intervals"][key]
             assert lo <= r["metrics"][key] <= hi, (name, key)
+        # Repeated students bias ECE upward, so its interval may start above the estimate
+        lo, hi = r["confidence_intervals"]["ece"]
+        assert lo < hi and r["metrics"]["ece"] <= hi, name
         assert "threshold" not in r["confidence_intervals"]  # fixed on training data
         d = r["decision"]
         assert d["policy"] == ev["decision_policy"]
@@ -263,6 +277,7 @@ def test_metrics_files_are_portable(run):
     for path in (
         run.settings.metrics_dir / "metrics.json",
         run.settings.metrics_dir / "fairness.json",
+        run.settings.metrics_dir / "nested_cv.json",
     ):
         assert root not in path.read_text(), path
 
@@ -271,6 +286,21 @@ def test_report_lists_every_model(run):
     report = (run.settings.outputs_dir / "report.md").read_text()
     for name in run.models:
         assert f"| {name} |" in report
+
+
+def test_nested_cv_covers_the_models(run):
+    nested = json.loads((run.settings.metrics_dir / "nested_cv.json").read_text())
+    assert set(nested["models"]) == set(run.settings.nested_models or run.models)
+    assert nested["n_train"] == len(run.train_df)
+    n_outer = run.settings.nested_folds * run.settings.nested_repeats
+    for m in nested["models"].values():
+        assert len(m["chosen"]) == len(m["gain"]["folds"]) == n_outer
+        assert m["gain"]["lower"] <= m["gain"]["mean"] <= m["gain"]["upper"]
+        if run.full:
+            # on held-out students nothing beats the truth, up to sampling noise
+            truth = nested["truth"]["roc_auc"]["mean"]
+            assert 0.70 < m["tuned"]["roc_auc"]["mean"] < truth + 0.01
+    assert "## Is tuning worth it?" in (run.settings.outputs_dir / "report.md").read_text()
 
 
 def test_timeline_matches_the_trained_models(run):
@@ -426,6 +456,8 @@ def test_glass_boxes_are_published_and_compared(run):
         card = metrics["scorecard"]["glass_box"]
         assert "### scorecard: the points scorecard" in report
         model = run.models["scorecard"]
-        total = model.base_.named_steps["clf"].total_points(run.X_test.to_numpy(dtype=float))
+        # points are added up on what the classifier sees: gaps filled, flags appended
+        seen = np.asarray(model.base_.named_steps["preprocess"].transform(run.X_test), dtype=float)
+        total = model.base_.named_steps["clf"].total_points(seen)
         flagged = model.predict(run.X_test) == 0
         np.testing.assert_array_equal(flagged, total >= card["flag_at_points"])

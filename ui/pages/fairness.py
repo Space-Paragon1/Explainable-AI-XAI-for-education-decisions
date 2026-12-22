@@ -10,26 +10,22 @@ from ui.components import (
     DARK_LAYOUT,
 )
 from ui.context import get_context, get_service
+from xai_ed.config import FEATURE_COLUMNS, TARGET_COLUMN
 from xai_ed.fairness import compute_fairness_metrics
 
 ctx = get_context()
-selected_model_name, trained, model_pipeline = ctx.model_name, ctx.trained, ctx.pipeline
-df_train, df_test, X_test, y_test, demo_test = (
-    ctx.df_train,
-    ctx.df_test,
-    ctx.X_test,
-    ctx.y_test,
-    ctx.demo_test,
-)
-n_students, test_ids, threshold = ctx.n_students, ctx.test_ids, ctx.threshold
-student_id, student_df, student_row = ctx.student_id, ctx.student_df, ctx.student_row
-student_true, student_prob = ctx.student_true, ctx.student_prob
-student_pred, student_tier = ctx.student_pred, ctx.student_tier
-all_models = get_service().models()
+df, demo = ctx.data.fairness_df, ctx.data.demo_fairness
 
 st.subheader("Fairness & Bias Analysis")
+if ctx.data.fairness_set == "audit":
+    st.caption(
+        f"Measured on the {len(df)} audit students. They are held out for this report alone: "
+        "no model, threshold or comparison has seen them, and they are not in the student list."
+    )
+else:
+    st.caption(f"Measured on the {len(df)} test students: this run has no audit set.")
 
-if demo_test is None:
+if demo is None:
     st.warning(
         "Demographic columns not found. "
         "Re-run `python -m xai_ed.data_gen` to regenerate the dataset."
@@ -44,10 +40,10 @@ else:
     group_col = group_options[selected_group_label]
 
     fairness = compute_fairness_metrics(
-        model_pipeline,
-        X_test,
-        y_test,
-        demo_test,
+        ctx.pipeline,
+        df[FEATURE_COLUMNS],
+        df[TARGET_COLUMN],
+        demo,
         group_col,
         tolerances=get_service().settings.fairness,
     )
