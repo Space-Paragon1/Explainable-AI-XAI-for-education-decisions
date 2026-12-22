@@ -208,8 +208,19 @@ class Settings(BaseSettings):
     inner_folds: int = Field(3, ge=2)
     tuning_trials: int = Field(20, ge=1)
 
-    # Processes for cross-validation and tuning (-1: every core). Models are fitted on one
-    # thread each there, so this changes how long a run takes, never its results.
+    # Benchmarks on public datasets (see xai_ed.datasets and xai_ed.benchmark). Each is read
+    # from data_dir/external/<name>, where ``xai-ed fetch`` puts it, and listed as not
+    # downloaded when it is not there. None: every dataset, every model of ``models``.
+    run_benchmarks: bool = True
+    benchmark_datasets: list[str] | None = None
+    benchmark_models: list[ModelName] | None = None
+    # Repeats of the cross-validation, for datasets too small for one test set
+    benchmark_repeats: int = Field(5, ge=1)
+    # Your own datasets, as "module:NAME" of a DatasetAdapter (see docs/datasets.md)
+    dataset_adapters: list[str] = Field(default_factory=list)
+
+    # Processes for cross-validation, tuning and benchmarks (-1: every core). Models are fitted
+    # on one thread each there, so this changes how long a run takes, never its results.
     workers: int = -1
 
     # Logging
@@ -272,6 +283,10 @@ class Settings(BaseSettings):
     @property
     def weekly_path(self) -> Path:
         return self.data_dir / "student_weekly.csv"
+
+    @property
+    def external_dir(self) -> Path:
+        return self.data_dir / "external"
 
     @property
     def models_dir(self) -> Path:

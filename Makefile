@@ -35,7 +35,7 @@ CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/policy.py $(PKG)/data_loa
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
-.PHONY: all data train explain evaluate nested timeline missing fairness report verify pipeline-clean
+.PHONY: all data train explain evaluate nested timeline missing fairness benchmark report verify pipeline-clean
 
 all: report explain ## Run every pipeline stage (cached)
 
@@ -47,6 +47,7 @@ nested: $(OUTPUTS_DIR)/metrics/nested_cv.json ## Is tuning worth it? Nested cros
 timeline: $(OUTPUTS_DIR)/metrics/timeline.json ## How early can we predict? Models refitted at each week
 missing: $(OUTPUTS_DIR)/metrics/missing.json ## What do missing records cost? Each model trained four ways
 fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
+benchmark: $(OUTPUTS_DIR)/metrics/benchmarks.json ## The models on public datasets (after `xai-ed fetch`)
 report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 
 # The effective settings, rewritten only when they change, so that editing .env
@@ -92,7 +93,13 @@ $(OUTPUTS_DIR)/metrics/missing.json: $(STAMPS)/train $(PKG)/missing_data.py $(PK
 $(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py
 	$(XAI) fairness
 
-$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json
+# Reads data/external only; nothing here downloads anything
+$(OUTPUTS_DIR)/metrics/benchmarks.json: $(CONFIG) $(CORE_SRC) $(PKG)/benchmark.py $(wildcard $(PKG)/datasets/*.py) \
+		$(PKG)/train_model.py $(PKG)/glassbox.py $(PKG)/evaluate.py $(PKG)/fairness.py $(PKG)/inference.py \
+		$(wildcard $(DATA_DIR)/external/*/*)
+	$(XAI) benchmark
+
+$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/benchmarks.json $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json
 	$(XAI) report > /dev/null
 
 verify: ## Check the artifacts of the current run (tests/test_artifacts.py)

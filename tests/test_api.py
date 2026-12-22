@@ -39,6 +39,7 @@ STRUGGLING = {
 DOCUMENTED_CALLS = [
     ("GET", "/", None),
     ("GET", "/models/metrics", None),
+    ("GET", "/leaderboard", None),
     ("POST", "/predict", {"model": "rf", "features": STUDENT}),
     ("POST", "/predict", {"model": "logreg", "features": STRUGGLING}),
     ("POST", "/explain/shap", {"model": "rf", "features": STUDENT}),
@@ -236,6 +237,21 @@ def test_metrics_include_nested_cross_validation(client, pipeline_run):
     nested = client.get("/models/metrics").json()["nested_cv"]
     assert set(nested["models"]) == set(pipeline_run.settings.nested_models)
     assert {"gain", "promised_gain", "search_on_all"} <= set(nested["models"]["logreg"])
+
+
+def test_leaderboard_covers_every_dataset(client):
+    body = client.get("/leaderboard").json()
+    assert {b["dataset"] for b in body["boards"]} == {"synthetic", "oulad", "uci_student"}
+    assert body["datasets"]["oulad"]["status"] == "evaluated"
+    assert body["datasets"]["oulad"]["licence"] == "CC BY 4.0"
+    assert body["datasets"]["oulad"]["same_students"]["n"] > 0
+
+
+def test_fairness_comes_with_intervals(client):
+    body = client.post("/fairness", json={"model": "rf", "group_col": "gender"}).json()
+    lo, hi = body["confidence_intervals"]["disparate_impact_ratio"]
+    assert 0 <= lo <= body["disparate_impact_ratio"] <= hi <= 1
+    assert set(body["group_intervals"]) == set(body["groups"])
 
 
 def test_fairness_is_measured_on_the_audit_students(client, pipeline_run):

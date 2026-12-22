@@ -65,3 +65,6 @@ data/student_weekly.csv
 .idea/
 *.sublime-project
 *.sublime-workspace
+
+# Public datasets fetched by `xai-ed fetch`: not ours to redistribute
+data/external/

@@ -95,6 +95,13 @@ the boosted trees (LightGBM +0.033 ROC-AUC, XGBoost +0.023), by making them almo
 the glass boxes, which they then match but do not beat. Finding 6 gains evidence: 3 of 21
 fairness verdicts change between two random groups of 600 students.
 
+**After the eighth Phase 2 milestone (22 Dec 2026):** the models meet real students. On the
+Open University dataset (OULAD), trained on earlier cohorts and tested on the latest, ROC-AUC
+goes from 0.72 at week 2 to 0.79 at week 8, and the best glass box and the best black box
+cannot be told apart at any week. Finding 6 is fixed for uncertainty: every fairness gap has an
+interval, and a rule the students cannot settle is called undecided. Mitigation remains
+Phase 4 work.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -124,7 +131,7 @@ Each phase is judged by the KPIs below. "Today" is the value measured during thi
 | Reported metrics with confidence intervals | 0 | all | 2 |
 | Calibration (ECE) | uncalibrated (mean p 0.59–0.66 vs 0.765) | ≤ 0.03 | 0, 2 |
 | At-risk recall at the chosen operating point | 0.56 (RF @ 0.5) | set by an explicit cost/capacity policy, reported with CI | 2 |
-| Real-world datasets | 0 | ≥ 1 (OULAD) | 2 |
+| Real-world datasets | 0 (now 2: OULAD and UCI) | ≥ 1 (OULAD) | 2 |
 | Explanation faithfulness vs ground truth | not tracked (0.90 global, RF, ad hoc) | tracked per model, local and global | 3 |
 | SES disparate impact | 0.65 | ≥ 0.80, or a documented, chosen trade-off | 4 |
 | Recourse-cost gap, low vs high SES | 6.8 vs 4.8 steps (unmeasured in repo) | measured with a cost model, reported, reduced | 4 |
@@ -291,8 +298,25 @@ an explainability tool that explains the wrong person is worse than no tool at a
 
 **Goal:** every number survives peer review, and results hold beyond one synthetic dataset.
 
-**Status: in progress.** The first milestone, evaluation that holds up (most of 2c), is done
-(16 Dec 2026):
+**Status: complete (22 Dec 2026).** Evidence for the exit criteria:
+- *Every reported metric has a CI:* every model metric on the test students, repeated and
+  nested cross-validation, the timeline, the missing-data comparison, conformal coverage and
+  both benchmarks have 95% intervals, and now so do the fairness gaps and every group's rates.
+  The explanation metrics (SHAP–LIME agreement, counterfactual flip rates) still have none:
+  measuring explanations properly is Phase 3.
+- *A leaderboard covers synthetic and OULAD data:* seven models on seven boards (the simulated
+  course, OULAD at weeks 2, 4 and 8, UCI at three points of the year), in `report.md`, the API
+  (`GET /leaderboard`), the dashboard, notebook 02 and the [README](README.md#real-students).
+- *The operating point is chosen by a stated policy:* `XAI_ED_DECISION_POLICY`, the same one on
+  every dataset, fitted on training predictions only.
+- *The glass-box vs black-box comparison is published:* one test per board, between champions
+  picked on training data. No board shows a significant difference after the Holm correction.
+- One KPI of this phase is not met everywhere: ECE ≤ 0.03 holds for three of the seven models
+  on the simulated course (0.022–0.052 across them) and for none on OULAD (0.04–0.07), where
+  the latest cohort differs from the ones the models learned from.
+
+The eight milestones, in order. The first, evaluation that holds up (most of 2c), was done on
+16 Dec 2026:
 - Every test metric in `metrics.json`, the report, the API and the dashboard carries a 95%
   percentile-bootstrap interval (2,000 resamples of test students, seeded, so reruns are
   byte-identical). The metrics themselves now come from one vectorized implementation, checked
@@ -463,7 +487,51 @@ The seventh milestone, nested cross-validation with tuning and a held-out audit 
   and LightGBM would change every published number for those models, so it is left as a
   decision; the report lists what the search found. The nested stage takes about 15 minutes
   on 8 cores, most of it in the EBM and the sparse GAM.
-- Next: the real datasets (2b).
+
+The eighth milestone, real data (2b), is done (22 Dec 2026):
+- `xai_ed.datasets`: one interface for every dataset. A `DatasetSpec` declares the features,
+  demographics and prediction points, and a `read` function turns the files into one table per
+  point; `pandera` checks both the source files and the tables and reports every problem at
+  once. A demographic cannot be declared as a feature. `docs/datasets.md` shows how an
+  institution adds its own data, and a test runs that example.
+- `xai-ed fetch` downloads OULAD (47 MB) and UCI Student Performance (41 KB) from the UCI
+  archive, only when asked, and keeps a file only if its SHA-256 matches. Neither is in the
+  repository or the Docker image.
+- `xai_ed.benchmark` trains the seven models with the same hyperparameters, calibration and
+  policy as on the simulated course. OULAD is split by time: the models learn from earlier
+  cohorts and are tested on 2014J, with nobody on both sides and half of the cohort kept for
+  the fairness audit. UCI is too small for a test set, so it gets repeated cross-validation.
+- What a model sees at week *k* is what was known then: a test changes everything recorded
+  after the cutoff and checks that no input moves, and the OULAD features of 60 random
+  enrolments were recomputed from the raw files by separate code with no mismatch. Students who
+  have already left are not predicted (spotting them is easy and useless).
+- Finding: **on real students, waiting pays off.** On the same 4,206 OULAD students ROC-AUC
+  rises by 0.05–0.08 from week 2 to week 8 for every model, each interval above zero.
+- Finding: **readable models cost nothing here either.** The best glass box is the EBM at every
+  week, level with the best black box (differences 0.001, 0.004 and 0.000; all p ≥ 0.20). On
+  UCI the best glass box is ahead by 0.034, 0.012 and 0.008, not significant after the Holm
+  correction. The scorecard costs 0.03–0.05 ROC-AUC on OULAD against the best model.
+- Finding: **a threshold does not travel perfectly to a new cohort.** Set for 80% recall on
+  earlier cohorts, it catches 74–84% on the latest, and probabilities are 0.04–0.07 off (ECE).
+  The at-risk rate fell from 44–47% to 38–41%, but that is not the whole story. In a one-off
+  check on logistic regression and LightGBM, correcting the average alone brings ECE at week 2
+  from 0.06 down to 0.01–0.02, but raises it at week 8 (0.05–0.07 to 0.07–0.08): by then, what
+  a given behaviour says about the outcome has changed too.
+- Finding: **age is the clearest fairness gap.** At every week every model misses more of the
+  at-risk students of 35 and over (21–36%) than of the younger ones (15–24%). Gaps by declared
+  disability and by area deprivation are mostly undecided: 400 to 900 students per group cannot
+  settle them.
+- Fairness intervals came forward from Phase 4 (ticket 10), because the exit criteria ask for
+  an interval on every metric. A model passes only when it clearly keeps every rule and fails
+  when it clearly breaks one; otherwise it is undecided.
+- Finding: **600 students are too few to clear a model.** On the simulated course none of the 63
+  checks (seven models, three groups, three rules) is a clear pass, 15 are clear fails and 48
+  are undecided. Every model clearly fails on first-generation status, logistic regression and
+  the EBM also on SES, and gender, which affects nothing in the simulator, cannot be cleared.
+- Open: a tutor's mark is assumed to be known 14 days after hand-in, as OULAD does not record
+  when it was returned. The nightly workflow does not download the datasets, so the benchmark
+  is only checked on made-up files in the same format there. Drift between cohorts needs more
+  than a correction of the average (see above); it belongs with monitoring in Phase 5.
 
 ### 2a. Simulator 2.0: a structural causal model
 - [x] Write the causal DAG down explicitly (SES → device, study time; first-gen → prerequisite mastery; study time → quiz score …) and generate data by sampling it.
@@ -475,9 +543,9 @@ The seventh milestone, nested cross-validation with tuning and a held-out audit 
 - [x] Define *prediction time*. `avg_quiz_score` sits very close to the outcome, so decide which features are legitimately observable at week *k*.
 
 ### 2b. Real data
-- [ ] **OULAD** (Open University Learning Analytics Dataset: about 32k students, demographics including IMD deprivation band, disability and age, daily VLE clickstream) as the primary real benchmark, framed as early warning at weeks 2, 4 and 8.
-- [ ] UCI Student Performance as a small secondary benchmark.
-- [ ] Dataset adapters with schema validation (`pandera`), so new institutions plug in through one interface.
+- [x] **OULAD** (Open University Learning Analytics Dataset: about 32k students, demographics including IMD deprivation band, disability and age, daily VLE clickstream) as the primary real benchmark, framed as early warning at weeks 2, 4 and 8.
+- [x] UCI Student Performance as a small secondary benchmark.
+- [x] Dataset adapters with schema validation (`pandera`), so new institutions plug in through one interface.
 
 ### 2c. Evaluation that holds up
 - [x] Nested cross-validation with Optuna tuning, repeated stratified CV, and a held-out audit set used only for the final fairness report.
@@ -485,7 +553,7 @@ The seventh milestone, nested cross-validation with tuning and a held-out audit 
   shows promised and delivered gains. The audit set is 600 students no other stage reads.
 - [x] Bootstrap 95% CIs on every metric. DeLong's test for AUC differences. McNemar only at matched operating points, with Holm correction.
   Test metrics, capacity metrics and expected cost have intervals; DeLong reports the AUC
-  difference with its own interval. Fairness gaps get theirs in Phase 4 (ticket 10).
+  difference with its own interval. Fairness gaps got theirs with the eighth milestone.
 - [x] Calibration: ECE, reliability diagrams, Brier decomposition.
 - [x] **Decision-focused evaluation:** pick the threshold from an explicit cost of a missed at-risk student versus an unnecessary outreach; report precision@k under advisor capacity (e.g. top 10% of a cohort); decision-curve analysis (net benefit).
   Three policies (`recall`, `cost`, `capacity`), each fitted on out-of-fold training
@@ -534,7 +602,8 @@ The seventh milestone, nested cross-validation with tuning and a held-out audit 
 **Fairness measurement**
 - [ ] Move to Fairlearn's `MetricFrame`. Frame harms explicitly: **missed support** (at-risk students not flagged) and **stigma** (on-track students flagged). Equalized odds on both, plus calibration within groups.
 - [ ] Bootstrap CIs on every gap, a minimum group size, and **intersectional** groups (SES × first-gen × gender).
-- [ ] Make tolerances configurable instead of hard-coded 0.10 / 0.80 ([fairness.py:135](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/src/fairness.py#L135)), and show "inconclusive" when the CI straddles the threshold.
+  *Partly done in Phase 2:* every gap and every group's rates have intervals.
+- [x] Make tolerances configurable instead of hard-coded 0.10 / 0.80 ([fairness.py:135](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/src/fairness.py#L135)), and show "inconclusive" when the CI straddles the threshold.
 - [ ] Proxy audit: how well do the academic features predict SES or first-gen status? Do attributions differ systematically by group?
 
 **Mitigation**
@@ -639,7 +708,7 @@ The seventh milestone, nested cross-validation with tuning and a held-out audit 
 7. ✅ Take stress and device reliability out of student-facing actions; rewrite the student copy (finding 7).
 8. ✅ Add `pyproject.toml`, a lockfile, ruff, and a GitHub Actions workflow that runs the test suite.
 9. ✅ Document `libomp` and the Python version; remove the empty `outputs/metrics.json`.
-10. Add bootstrap CIs to the fairness gaps and show "inconclusive" when a CI crosses its threshold (finding 6).
+10. ✅ Add bootstrap CIs to the fairness gaps and show "inconclusive" when a CI crosses its threshold (finding 6).
 
 ---
 

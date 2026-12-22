@@ -71,7 +71,13 @@ counterfactual recommendations and group-level fairness auditing.
 12. **Honest tuning and an untouched audit set** — nested cross-validation keeps the
    hyperparameter search (Optuna) apart from the scoring, so the report shows the gain a
    search promised next to the gain it delivered. The fairness report is measured on 600
-   students held out for it alone: no model, threshold or comparison ever reads them.
+   students held out for it alone: no model, threshold or comparison ever reads them. Every
+   fairness gap has an interval, and a verdict the students cannot settle is called undecided.
+13. **Real students** — the same models, calibration and decision policy run on the Open
+   University dataset (OULAD: early warning at weeks 2, 4 and 8, trained on earlier cohorts
+   and tested on the latest) and on UCI Student Performance, with one leaderboard for all of
+   them. A new institution plugs in with one adapter and a validated schema
+   ([docs/datasets.md](docs/datasets.md)).
 
 The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
 
@@ -119,7 +125,8 @@ make all
 | Nested CV | `make nested` | `outputs/metrics/nested_cv.json`: every model tuned inside each outer fold and scored on the part held out, against the hand-set hyperparameters (the slowest stage: about 15 minutes on 8 cores) |
 | Timeline | `make timeline` | `outputs/metrics/timeline.json`: every model refitted at weeks 1–6 and tested against week 6 |
 | Missing data | `make missing` | `outputs/metrics/missing.json`: every model trained four ways on records with gaps (no gaps, filled and flagged, filled only, complete records only) and tested on the same students |
-| Fairness | `make fairness` | `outputs/metrics/fairness.json`: group metrics per model on the audit students, with the tolerances used |
+| Fairness | `make fairness` | `outputs/metrics/fairness.json`: group metrics per model on the audit students, with 95% intervals and the tolerances used |
+| Benchmark | `make benchmark` | `outputs/metrics/benchmarks.json`: every model on the public datasets that have been fetched; the others are listed with the command that fetches them (about 10 minutes for both on 8 cores) |
 | Report | `make report` | `outputs/report.md`: a readable summary of the run |
 
 Make runs only what is out of date. A second `make all` does nothing; editing
@@ -147,6 +154,10 @@ uv run xai-ed run --week 3 --regen-data    # predict at the end of week 3
 uv run xai-ed missing                      # what do missing records cost?
 uv run xai-ed run --missing mnar --regen-data   # train on records with gaps
 uv run xai-ed data --n 5000 --seed 7 --regen
+uv run xai-ed datasets                     # the public datasets, and which are here
+uv run xai-ed fetch oulad                  # download one (47 MB; uci_student is 41 KB)
+uv run xai-ed datasets --check oulad       # read it and validate every table
+uv run xai-ed benchmark                    # every model on every dataset that is here
 uv run xai-ed config                       # the effective settings, as JSON
 ```
 
@@ -160,9 +171,8 @@ dataset already exists: without it the run keeps that dataset and logs a
 
 Every setting lives in one place, `xai_ed.settings.Settings`: dataset size and seeds, the
 split, the prediction week, missing records, the models and their hyperparameters, the decision policy and
-its costs, bootstrap intervals, cross-validation, the tuning budget, LIME sample sizes, fairness tolerances and
-logging. Highest priority first, a setting comes
-from:
+its costs, bootstrap intervals, cross-validation, the tuning budget, the benchmark datasets, LIME
+sample sizes, fairness tolerances and logging. Highest priority first, a setting comes from:
 
 1. a command-line option (`--target-recall 0.85`, `--policy cost`);
 2. an environment variable `XAI_ED_<FIELD>`, with `__` for nested fields
@@ -428,7 +438,7 @@ XAI-ED/
 │   ├── settings.py          Every setting, from defaults, .env, environment or CLI
 │   ├── config.py            Paths, feature lists, model names
 │   ├── cli.py               `xai-ed`: one pipeline stage or all of them
-│   ├── pipeline.py          Stages: data → train → explain → evaluate → nested → timeline → missing → fairness → report
+│   ├── pipeline.py          Stages: data → train → explain → evaluate → nested → timeline → missing → fairness → benchmark → report
 │   ├── service.py           XaiService: verified models, data and explanations for the apps
 │   ├── manifest.py          Model manifests and SHA-256 verification
 │   ├── logs.py              Structured logging (text or JSON lines)
@@ -438,6 +448,8 @@ XAI-ED/
 │   ├── missingness.py       Records missing not at random, with the mechanism known
 │   ├── missing_data.py      What do missing records cost? Each model trained four ways
 │   ├── tuning.py            Is tuning worth it? Nested cross-validation with Optuna
+│   ├── datasets/            Dataset adapters: schema validation, OULAD, UCI, your own
+│   ├── benchmark.py         The models on public datasets, and one leaderboard for all
 │   ├── data_loader.py       CSV loading, student IDs, the stored train/test/audit split
 │   ├── train_model.py       7 base pipelines + CalibratedModel (Platt + threshold)
 │   ├── glassbox.py          Sparse GAM, points scorecard, exact SHAP for additive models
@@ -450,7 +462,7 @@ XAI-ED/
 │   ├── lime_explain.py      LIME explanations and their Parquet store
 │   ├── counterfactual.py    Greedy hill-climbing over 6 controllable behaviours
 │   ├── translator.py        Student view + instructor view text, risk tiers
-│   └── fairness.py          Group-level fairness metrics + SES auto-binning
+│   └── fairness.py          Group-level fairness metrics with intervals + SES auto-binning
 ├── app.py                   FastAPI REST API
 ├── dashboard.py             Streamlit entry point: navigation and sidebar
 ├── ui/                      Dashboard context, shared components and charts
@@ -461,17 +473,19 @@ XAI-ED/
 │   └── render_notebooks.py  Execute the notebooks into docs/notebooks/
 ├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
 ├── docs/
+│   ├── datasets.md          The public datasets, and how to add your own
 │   ├── notebooks/           The same notebooks, rendered with their outputs
-│   └── images/              Dashboard screenshots
+│   └── images/              Dashboard screenshots, the leaderboard figure
 ├── tests/                   pytest suite; golden texts in tests/golden/
 ├── data/
-│   └── student_data.csv     3,000 synthetic students with IDs and demographics
+│   ├── student_data.csv     3,000 synthetic students with IDs and demographics
+│   └── external/            Public datasets, once fetched (gitignored)
 ├── outputs/                 Written by the pipeline (gitignored)
 │   ├── splits.json          Train/test/audit student IDs, seed, dataset SHA-256
 │   ├── models/              {model}.joblib + {model}.manifest.json
-│   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), nested_cv.json, timeline.json, missing.json, fairness.json
+│   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), nested_cv.json, timeline.json, missing.json, fairness.json, benchmarks.json
 │   ├── explanations/        SHAP/LIME Parquet stores, index.json, summary and shape PNGs
-│   ├── figures/             Figures saved by the notebooks
+│   ├── figures/             The leaderboard, and figures saved by the notebooks
 │   └── report.md            Summary of the run
 ├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility)
 ├── Makefile                 Cached pipeline and dev tasks (`make help`)
@@ -547,6 +561,8 @@ same Platt calibration as every other model.
 | Conformal sets | Coverage for each outcome, the share referred to a human, and accuracy when the set is one outcome, with 95% intervals; the share referred at 95, 90, 85, 80 and 70% |
 | Calibration curves | Reliability diagrams |
 | Missing records | Each model with no gaps, gaps filled and flagged, filled only, and trained on complete records only: ROC-AUC, and for the students with a gap at-risk recall, flag rate and bias against the true P(mastery), with intervals; DeLong against the default, Holm-adjusted |
+| Leaderboard | Every model on every dataset and prediction point: ROC-AUC, at-risk PR-AUC, recall, precision and ECE with 95% intervals, and one glass box against black box test per point, Holm-adjusted |
+| Fairness gaps | Each gap and each group's rates with a 95% bootstrap interval; a model passes, fails or stays undecided on each audit axis |
 
 ### Results
 
@@ -711,6 +727,83 @@ students with a gap, against 57–71% when nothing is missing.
 `outputs/report.md` has the full tables, and the Model Comparison page lets you try other
 costs and capacities.
 
+### Real students
+
+The same seven models, with the same hyperparameters, calibration and 80% recall policy, on two
+public datasets. ROC-AUC with its 95% interval; the best of each column in bold:
+
+![ROC-AUC of every model on every dataset, with 95% intervals](docs/images/leaderboard.png)
+
+**Open University (OULAD).** Seven distance-learning courses. At risk: failed or withdrew. The
+models learn from earlier cohorts (about 17,000 enrolments) and are tested on about 4,300
+students of the latest one (October 2014), with nobody on both sides. At each week they see only
+what was known by then, and only students still enrolled are predicted.
+
+| Model | End of week 2 | End of week 4 | End of week 8 |
+|---|---|---|---|
+| Logistic Regression | 0.718 [0.703, 0.733] | 0.743 [0.728, 0.758] | 0.765 [0.750, 0.780] |
+| Random Forest | 0.715 [0.699, 0.730] | 0.750 [0.735, 0.764] | **0.791 [0.777, 0.805]** |
+| XGBoost | 0.720 [0.705, 0.736] | 0.751 [0.736, 0.765] | 0.779 [0.765, 0.793] |
+| LightGBM | 0.718 [0.703, 0.733] | 0.750 [0.735, 0.764] | 0.781 [0.766, 0.794] |
+| Explainable Boosting | **0.721 [0.706, 0.736]** | **0.753 [0.739, 0.768]** | 0.779 [0.765, 0.793] |
+| Sparse GAM | 0.717 [0.703, 0.733] | 0.749 [0.734, 0.764] | 0.790 [0.775, 0.804] |
+| Points Scorecard | 0.691 [0.675, 0.705] | 0.705 [0.690, 0.721] | 0.740 [0.724, 0.756] |
+
+**UCI Student Performance.** 649 pupils of two Portuguese schools. At risk: a final grade below
+10 of 20. Five-fold cross-validation repeated five times, with intervals that allow for the
+folds sharing students.
+
+| Model | Start of the year | After the first period | After the second period |
+|---|---|---|---|
+| Logistic Regression | 0.760 [0.701, 0.820] | 0.944 [0.929, 0.960] | 0.969 [0.954, 0.983] |
+| Random Forest | 0.741 [0.700, 0.781] | 0.937 [0.918, 0.956] | 0.963 [0.944, 0.982] |
+| XGBoost | 0.724 [0.678, 0.770] | 0.928 [0.909, 0.948] | 0.957 [0.939, 0.975] |
+| LightGBM | 0.724 [0.677, 0.772] | 0.925 [0.905, 0.945] | 0.954 [0.936, 0.972] |
+| Explainable Boosting | 0.745 [0.684, 0.807] | 0.938 [0.918, 0.957] | 0.964 [0.945, 0.982] |
+| Sparse GAM | **0.787 [0.747, 0.826]** | **0.948 [0.933, 0.964]** | **0.971 [0.958, 0.985]** |
+| Points Scorecard | 0.664 [0.601, 0.727] | 0.912 [0.888, 0.937] | 0.950 [0.928, 0.973] |
+
+**A readable model costs nothing measurable on real students either.** The best of each kind,
+picked on training data, one test per prediction point:
+
+| Dataset | Predicted at | Glass box | Black box | Difference in ROC-AUC | Holm p |
+|---|---|---|---|---|---|
+| Simulated course | End of week 6 | Sparse GAM | Random Forest | +0.003 [−0.018, +0.024] | 0.80 |
+| OULAD | End of week 2 | Explainable Boosting | XGBoost | +0.001 [−0.006, +0.007] | 1.00 |
+| OULAD | End of week 4 | Explainable Boosting | LightGBM | +0.004 [−0.002, +0.009] | 0.60 |
+| OULAD | End of week 8 | Explainable Boosting | XGBoost | +0.000 [−0.005, +0.005] | 1.00 |
+| UCI | Start of the year | Sparse GAM | Random Forest | +0.034 [−0.005, +0.073] | 0.16 |
+| UCI | After the first period | Sparse GAM | Random Forest | +0.012 [+0.000, +0.025] | 0.13 |
+| UCI | After the second period | Sparse GAM | Random Forest | +0.008 [−0.004, +0.020] | 0.19 |
+
+With 4,000 test students the OULAD intervals are narrow: if a black box has an edge there, it is
+at most about 0.006 ROC-AUC. The scorecard is the exception again, 0.03 to 0.05 below the best model.
+
+**Waiting pays off more than changing the model.** On the same 4,206 students, ROC-AUC rises by
+0.05 to 0.08 from week 2 to week 8 for every model, each interval above zero.
+
+**A new cohort is not the old one.** Thresholds set for 80% recall on earlier cohorts catch
+74–84% of at-risk students in the latest, about half of those flagged are truly at risk
+(precision 0.48–0.58), and the probabilities are off by 0.04–0.07 (ECE), worse than on the
+simulated course. The at-risk rate fell from 44–47% to 38–41%, which explains most of the error
+at week 2 but not at week 8. A school that applies last year's model should expect this.
+
+**Who is missed?** On the OULAD audit students, age is the clearest gap. At every week every
+model misses more of the at-risk students of 35 and over (21–36%) than of the younger ones
+(15–24%). No model clearly passes any age rule, and at week 2 six of the seven clearly fail the
+80% rule. Gender passes at week 4 for every model. Declared disability and area deprivation are
+mostly undecided: with about 400 students who declared a disability and 800 per deprivation
+fifth, the intervals are too wide for a verdict. On UCI, at the start of the year, six of seven
+models clearly fail the 80% rule by parents' education.
+
+`outputs/report.md` has every metric for every dataset, and [docs/datasets.md](docs/datasets.md)
+shows how to add your own. The data is not part of this repository:
+
+- Kuzilek, J., Hlosta, M. & Zdrahal, Z. (2017). Open University Learning Analytics dataset.
+  *Scientific Data* 4, 170171. https://doi.org/10.1038/sdata.2017.171 (CC BY 4.0)
+- Cortez, P. (2008). Student Performance [Dataset]. UCI Machine Learning Repository.
+  https://doi.org/10.24432/C5TG7T (CC BY 4.0)
+
 ### Fairness Analysis
 
 Group-level metrics across three demographic axes (demographics are never model inputs):
@@ -729,19 +822,26 @@ Computed per group, with "positive" meaning *predicted on track*:
 The tolerances are settings (`XAI_ED_FAIRNESS__DISPARATE_IMPACT_MIN` and so on), and
 `outputs/metrics/fairness.json` records the ones used next to each result.
 
+Every gap, and every group's rates, has a 95% bootstrap interval. A model **passes** when it
+clearly keeps all three rules and **fails** when it clearly breaks one. Otherwise it is
+**undecided**: an interval holds the limit, so another group of students could change the
+verdict. A gap cannot be negative and chance only widens it, so its interval leans upward.
+
 The report is measured on the 600 audit students, which no other stage reads. In the current
-run every model fails on first-generation status (disparate impact 0.64–0.69) and all but the
-scorecard fail on SES (0.68–0.81; the sparse GAM only on the parity gap), glass boxes included, because the gaps built into the data
-(more stress, less study time and weaker preparation for low-SES and first-generation
-students) carry through to the predictions. Every model passes on gender, which affects
-nothing in the simulator.
+run every model clearly fails on first-generation status (disparate impact 0.64–0.69), and
+logistic regression and the EBM also on SES. The gaps built into the data (more stress, less
+study time and weaker preparation for low-SES and first-generation students) carry through to
+the predictions, glass boxes included.
 
-A pass or a fail on 600 students is still a noisy verdict. Measured on the test students
-instead, the same models get a different answer in 3 of the 21 checks: XGBoost fails on gender
-and passes on first-generation status, and the scorecard fails on SES. Intervals for fairness
-metrics and mitigation are Phase 4 of the [roadmap](ROADMAP.md).
+The rest is undecided. On SES the other five models have disparate impact 0.70–0.82 with
+intervals on both sides of 0.80. On gender, which affects nothing in the simulator, every
+estimate passes but no interval clears all three limits. Across the 63 checks (seven models,
+three groups, three rules) 15 are clear fails, 48 are undecided and none is a clear pass: 600
+students can show that a model is unfair, but not that it is fair. The larger OULAD audit set
+does settle some ([Real students](#real-students)). Mitigation is Phase 4 of the
+[roadmap](ROADMAP.md).
 
-### Dashboard (9 pages)
+### Dashboard (10 pages)
 
 Each page is its own module in `ui/pages/` with its own URL. The model and student chosen
 in the sidebar stay selected as you move between pages, and every page reads models,
@@ -755,7 +855,8 @@ data and stored explanations through the same verified service as the API.
 | Counterfactual | Smallest set of behaviour changes that reaches the threshold |
 | What-If Simulator | 10 sliders with live prediction; a value that can go unrecorded has a "recorded" box, so you can see what a missing survey or quiz does |
 | Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), the best glass box against the best black box and the points scorecard, each model's refer band and coverage, what tuning promised and delivered, how early each model can predict (ROC-AUC by week with intervals, against the true ceiling), what missing records cost each model, every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
-| Fairness Analysis | Gender / first-gen / SES group metrics on the audit students, with pass/fail indicators |
+| Leaderboard | Every model on the simulated course and on each public dataset that has been fetched, with intervals; the best glass box against the best black box; how much waiting helps; what "at risk" means in each dataset, with its licence and citation |
+| Fairness Analysis | Gender / first-gen / SES group metrics on the audit students with 95% intervals; each rule passes, fails or is undecided |
 | Research Metrics | CV stability, Brier decomposition, SHAP–LIME agreement (joined on `student_id`), counterfactual flip rates by tier |
 | Instructor Report | Technical report with the week the data was recorded, the conformal set, structural factors and a recommended action (an advisor first when the model cannot decide), downloadable JSON with the full SHAP vector |
 
@@ -775,7 +876,8 @@ replaced.
 | POST | `/explain/shap` | Exact SHAP explanation, computed live |
 | POST | `/explain/counterfactual` | Minimal edits to reach the threshold |
 | POST | `/explain/lime` | LIME local explanation (students with every value recorded) |
-| POST | `/fairness` | Group-level fairness analysis on the audit students |
+| GET | `/leaderboard` | Every model on the simulated course and on the public datasets that have been fetched, and what each dataset is |
+| POST | `/fairness` | Group-level fairness analysis on the audit students, with 95% intervals |
 | POST | `/models/compare` | DeLong's ROC-AUC test and McNemar's test at a matched flag rate |
 
 `/predict` and `/explain/shap` return:
@@ -851,7 +953,9 @@ week of the window). Since 3.4.0, the four record-based features may be `null`, 
 return `missing_features`, and `GET /models/metrics` returns `missing_data` (each model
 trained four ways on records with gaps). Since 3.5.0, `POST /fairness` is measured on the
 audit students and says so in `evaluated_on`, and `GET /models/metrics` returns `nested_cv`
-(hand-set against tuned hyperparameters).
+(hand-set against tuned hyperparameters). Since 3.6.0, `GET /leaderboard` returns the models on
+every dataset, and `POST /fairness` returns `confidence_intervals` for the gaps and
+`group_intervals` for each group's rates.
 
 ---
 
@@ -988,8 +1092,8 @@ says structural support is likely needed.
 | Notebook | Contents |
 |----------|----------|
 | `01_data_exploration.ipynb` | Feature distributions by class, correlation heatmap, equity gaps, feature–mastery correlations, the true outcome model, scenarios, weekly records by outcome and how much each week reveals, who has missing records and how skipped quizzes flatter the quiz average |
-| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics with bootstrap intervals, repeated 5-fold CV, whether tuning is worth it, ROC + at-risk precision–recall + calibration curves, DeLong and matched McNemar tests with Holm correction, decision policies, capacity metrics and decision curves, the truth comparison, glass box against black box, conformal sets and referrals by confidence level, how early each model can predict, what missing records cost, learning curves |
-| `03_xai_deep_dive.ipynb` | SHAP global/local (with additivity check), SHAP–LIME agreement by `student_id`, counterfactual flip rates by tier, fairness on all 3 axes for the audit students |
+| `02_model_comparison.ipynb` | Calibrated models, at-risk metrics with bootstrap intervals, repeated 5-fold CV, whether tuning is worth it, ROC + at-risk precision–recall + calibration curves, DeLong and matched McNemar tests with Holm correction, decision policies, capacity metrics and decision curves, the truth comparison, glass box against black box, conformal sets and referrals by confidence level, how early each model can predict, what missing records cost, the models on real students, learning curves |
+| `03_xai_deep_dive.ipynb` | SHAP global/local (with additivity check), SHAP–LIME agreement by `student_id`, counterfactual flip rates by tier, fairness on all 3 axes for the audit students, with intervals |
 | `04_case_studies.ipynb` | Four students chosen by rule (strong, near the threshold, elevated risk, high risk): profiles, SHAP, counterfactuals, student and instructor text, radar chart |
 
 Rendered copies with every output are in [`docs/notebooks/`](docs/notebooks/). The
@@ -1000,7 +1104,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-507 tests across 22 modules, up to ten minutes with coverage (95%). CI fails below 85%.
+562 tests across 24 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1008,15 +1112,15 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
 | `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
 | `test_foundation.py` | 30 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, a warning when a kept dataset is not what the settings generate, the CLI |
-| `test_api.py` | 33 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison, the glass boxes, the conformal sets, the timeline, the missing-data comparison and nested cross-validation are served; fairness is measured on the audit students; each prediction's set agrees with the refer band; model comparison matches `metrics.json`; `null` accepted for record-based features and reported, a gap explained by SHAP and left alone by counterfactuals, LIME's 422 for a gap; 404/422 handling |
+| `test_api.py` | 36 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison, the glass boxes, the conformal sets, the timeline, the missing-data comparison and nested cross-validation are served; the leaderboard covers every dataset; fairness is measured on the audit students, with intervals; each prediction's set agrees with the refer band; model comparison matches `metrics.json`; `null` accepted for record-based features and reported, a gap explained by SHAP and left alone by counterfactuals, LIME's 422 for a gap; 404/422 handling |
 | `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
 | `test_explain.py` | 30 | Each model gets its exact explainer; SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed |
 | `test_counterfactual.py` | 15 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits |
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
 | `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
 | `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
-| `test_artifacts.py` | 22 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report on the audit students, nested cross-validation, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, a timeline that scores the trained models at the prediction week and weekly records that add up to each test student's features, a missing-data comparison that reuses the trained models, students with a gap whose SHAP adds up and who have no LIME rows, portable metrics files |
-| `test_fairness.py` | 11 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection |
+| `test_artifacts.py` | 23 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report on the audit students, nested cross-validation, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, a timeline that scores the trained models at the prediction week and weekly records that add up to each test student's features, a missing-data comparison that reuses the trained models, students with a gap whose SHAP adds up and who have no LIME rows, a leaderboard with every model and an interval on every number, portable metrics files |
+| `test_fairness.py` | 15 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection; intervals that match resampling students one by one, leave the estimates alone and narrow with more students; when a model passes, fails or is undecided |
 | `test_data_loader.py` | 13 | Stable IDs, split round-trip, stratification, three disjoint parts, an audit set taken from training and never from the test set, split files from before the audit set, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
 | `test_glassbox.py` | 25 | Closed-form SHAP equals brute-force Shapley values (all 1,024 coalitions) for the GAM, the scorecard and the EBM with its pairwise terms; terms add up; refits are identical; the GAM drops a noise feature and recovers a U shape and a line; its penalty comes from cross-validation; the scorecard's points are whole numbers from 0 to 5, its cut points round, its features capped; settings and a missing InterpretML; the report's verdicts |
 | `test_weekly.py` | 29 | Week 6 reproduces every feature exactly in every scenario; records in bounds, seeded and reproducible; the committed dataset unchanged; scrambling later weeks moves nothing at week *k*; features at week *k* by their definition; attempts only accumulate; each week reveals more; stress makes a fade more likely; the prediction-week settings; the data stage at an earlier week; a small timeline end to end; when no loss is significant; the report section; the week in the instructor report |
@@ -1024,9 +1128,11 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_simulator.py` | 20 | The graph is acyclic and each equation sees only its parents; gender and device reliability have no direct effect; labels follow the true probability; true effects equal brute-force Shapley values and add up; the device loan changes only low-SES students and their descendants and never lowers anyone's chances; the new cohort shifts students, not mechanisms |
 | `test_data_gen.py` | 41 | Shape, ranges, target balance, SES and first-gen gaps and reproducibility in every scenario; the legacy scenario reproduces the first simulator byte for byte |
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
-| `test_dashboard.py` | 11 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown; a student with a gap renders on every page, shown as "not recorded"; the tuning comparison; the fairness page says it measures the audit students |
+| `test_dashboard.py` | 13 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown; a student with a gap renders on every page, shown as "not recorded"; the tuning comparison; the fairness page says it measures the audit students; the leaderboard shows every dataset, or how to get one that is not here |
 | `test_tuning.py` | 38 | The corrected t-test is the ordinary one without overlap and widens with it; repeated CV keeps its first repeat; nested CV and repeated CV give the same numbers with one worker or two; every search space holds valid hyperparameters, and exposing them changed no default; searches are seeded, the hand-set hyperparameters win ties, and no search sees the part it is scored on; promised and delivered gains add up; the stage, its options and its report; scrambling everything recorded about the audit students moves no metric, comparison or tuning result, only the fairness report |
 | `test_missing.py` | 31 | Only the four record-based features go missing, the survey's two together; seeded, inputs untouched; each record missing more often when its own value is worse, and gappy students more often at risk; skipped quizzes flatter the average, which is missing only when no quiz was taken; no missing data is the published dataset; complete data gives the same model bit for bit; flags only for features with gaps; every model predicts through gaps; SHAP keeps ten values and adds up; counterfactuals and LIME leave gaps alone; the texts ask for the record and never praise a gap; four strategies with reuse, tests and intervals; the stage skips and cleans up |
+| `test_datasets.py` | 33 | A valid table passes and every problem of a bad one is reported at once; demographics can never be features; your own adapter plugs in, and the example in `docs/datasets.md` runs; a download is kept only if its size and SHA-256 match, never overwrites and needs HTTPS; UCI grades appear only once they exist; changing everything recorded in OULAD after a week moves nothing the model sees at that week; OULAD features match a direct count; students who have left are not predicted; the command line |
+| `test_benchmark.py` | 12 | The latest cohort is held out with nobody on both sides, and one person's rows share a fold; an interval on every metric; finalists picked on training data and compared by DeLong's test; the same students followed from week to week; identical results with any number of workers; a dataset that is not here is listed, not evaluated; the leaderboard in the report and its figure |
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
 dataset in a temporary folder, with records missing not at random, so they all meet
@@ -1059,7 +1165,7 @@ stripping, mypy), so most problems are caught before a commit.
 | Dashboard | Streamlit (multipage), Plotly |
 | API | FastAPI, Pydantic v2, uvicorn |
 | Configuration | pydantic-settings (defaults, `.env`, environment, CLI) |
-| Data | pandas ≥ 2.2, numpy ≥ 2.1, pyarrow (Parquet stores) |
+| Data | pandas ≥ 2.2, numpy ≥ 2.1, pyarrow (Parquet stores), pandera ≥ 0.24 (dataset schemas) |
 | Statistics | NumPy and SciPy (Platt scaling, bootstrap, DeLong, exact McNemar, Holm) |
 | Testing | pytest, Hypothesis, pytest-cov, nbmake, httpx |
 | Tooling | uv (locked installs), ruff, mypy, pre-commit, nbstripout, Make |
@@ -1069,6 +1175,5 @@ stripping, mypy), so most problems are caught before a commit.
 
 ## Future Work
 
-See [ROADMAP.md](ROADMAP.md) for the phased plan: real LMS data and temporal features,
-uncertainty and robustness, fairness mitigation, user studies of the explanations,
-deployment and governance.
+See [ROADMAP.md](ROADMAP.md) for the phased plan: explanations scored against the truth,
+fairness mitigation and recourse, user studies of the explanations, deployment and governance.

@@ -11,9 +11,10 @@ Pages (ui/pages/):
   4. Counterfactual     — minimal edits to flip at-risk → on-track
   5. What-If Simulator  — live sliders with real-time prediction update
   6. Model Comparison   — metrics table, CV results, ROC and calibration curves
-  7. Fairness Analysis  — group-level bias metrics with pass/fail indicators
-  8. Research Metrics   — SHAP stability, LIME vs SHAP agreement, flip rates
-  9. Instructor Report  — technical view + downloadable JSON
+  7. Leaderboard        — the models on simulated and on real students
+  8. Fairness Analysis  — group-level bias metrics with pass/fail indicators
+  9. Research Metrics   — SHAP stability, LIME vs SHAP agreement, flip rates
+ 10. Instructor Report  — technical view + downloadable JSON
 
 The sidebar (model and student) is drawn here once and shared by every page through
 ``ui.context``; all artifacts are read through ``xai_ed.service.XaiService``.
@@ -42,6 +43,7 @@ PAGES = [
     ("counterfactual.py", "Counterfactual", "🔄"),
     ("what_if.py", "What-If Simulator", "🎛️"),
     ("model_comparison.py", "Model Comparison", "📊"),
+    ("leaderboard.py", "Leaderboard", "🏆"),
     ("fairness.py", "Fairness Analysis", "⚖️"),
     ("research_metrics.py", "Research Metrics", "🔬"),
     ("instructor_report.py", "Instructor Report", "📋"),

@@ -85,12 +85,16 @@ def pipeline_run(tmp_path_factory):
     data, split, calibrated models with manifests, metrics, fairness, SHAP and LIME
     stores, and the report. The API and dashboard tests point at it through
     ``settings`` (or the XAI_ED_* environment variables). Its records go missing not at
-    random, so every consumer meets students with gaps (``xai_ed.missingness``).
+    random, so every consumer meets students with gaps (``xai_ed.missingness``). Made-up
+    files in the formats of the public datasets stand in for the real ones.
     """
+    from tests.fake_datasets import write_oulad, write_uci
     from xai_ed.pipeline import run_all
     from xai_ed.settings import Settings
 
     root = tmp_path_factory.mktemp("xai_ed_run")
+    write_oulad(root / "data" / "external" / "oulad")
+    write_uci(root / "data" / "external" / "uci_student")
     settings = Settings(
         data_dir=root / "data",
         outputs_dir=root / "outputs",
@@ -104,6 +108,8 @@ def pipeline_run(tmp_path_factory):
         nested_repeats=1,
         inner_folds=2,
         tuning_trials=2,
+        cv_folds=2,
+        benchmark_repeats=1,
         workers=1,
         bootstrap_samples=200,
         missing_data="mnar",

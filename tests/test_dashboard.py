@@ -53,7 +53,7 @@ def test_dashboard_renders_without_errors(dashboard):
 
 
 def test_every_page_renders(dashboard):
-    assert len(PAGES) == 9
+    assert len(PAGES) == 10
     for page in PAGES:
         at = _open(dashboard, page)
         assert not _errors(at), (page, _errors(at))
@@ -128,6 +128,36 @@ def test_comparison_page_shows_whether_tuning_is_worth_it(dashboard):
     assert not _errors(at)
     assert any("Is tuning worth it?" in m.value for m in at.markdown)
     assert any("Delivered" in df.value.columns for df in at.dataframe)
+
+
+def test_leaderboard_page_shows_every_dataset(dashboard):
+    at = _open(dashboard, "leaderboard.py")
+    dataset, point = at.main.selectbox[0], at.main.selectbox[1]
+    assert dataset.options == [
+        "Simulated course",
+        "Open University (OULAD)",
+        "UCI Student Performance",
+    ]
+    assert dataset.value == "oulad" and point.value == "week_8", "opens on real students"
+    headings = [m.value for m in at.markdown]
+    assert any("Does a readable model cost accuracy?" in h for h in headings)
+    assert any("How early can we predict?" in h for h in headings)
+    for name in ("synthetic", "uci_student"):
+        at = at.main.selectbox[0].set_value(name).run()
+        assert not _errors(at), (name, _errors(at))
+        assert at.main.selectbox[0].value == name
+
+
+def test_leaderboard_page_says_how_to_get_the_data(dashboard, pipeline_run):
+    path = pipeline_run.settings.metrics_dir / "benchmarks.json"
+    kept = path.read_text()
+    try:
+        path.unlink()
+        at = _open(dashboard, "leaderboard.py")
+        assert not _errors(at), _errors(at)
+        assert any("xai-ed fetch oulad" in i.value for i in at.info)
+    finally:
+        path.write_text(kept)
 
 
 def test_fairness_page_says_which_students_it_measures(dashboard, pipeline_run):

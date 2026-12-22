@@ -1,7 +1,8 @@
 """
-pipeline.py — The XAI-ED pipeline as six stages.
+pipeline.py — The XAI-ED pipeline, stage by stage.
 
-    data → train → explain → evaluate → fairness → report
+    data → train → explain → evaluate → nested → timeline → missing → fairness
+         → benchmark → report
 
 Each stage reads the artifacts of the previous ones from disk, so it can be re-run
 on its own (the Makefile caches stages by their inputs). ``run_pipeline`` runs them
@@ -14,15 +15,22 @@ Artifacts under ``settings.outputs_dir``:
     metrics/metrics.json                      test metrics with confidence intervals, decision
                                               policies and curves, CV, calibration, and
                                               pairwise tests (DeLong, McNemar; Holm-adjusted)
-    metrics/fairness.json                     group fairness per model and demographic
+    metrics/nested_cv.json                    tuned against hand-set hyperparameters
+    metrics/timeline.json                     every model at every week of the window
+    metrics/missing.json                      every model trained four ways on gappy records
+    metrics/fairness.json                     group fairness per model and demographic, with
+                                              confidence intervals
+    metrics/benchmarks.json                   the same models on public datasets (those that
+                                              have been fetched; see xai_ed.benchmark)
+    figures/leaderboard.png                   ROC-AUC of every model on every dataset
     explanations/{model}_shap_values.parquet  full SHAP vectors for every test student
     explanations/{model}_lime_values.parquet  LIME weights for a sample of test students
     explanations/{model}_*_summary.png        global plots
     explanations/{model}_shape_functions.png  what each glass box adds per feature
     report.md                                 human-readable summary of the run
 
-``metrics.json`` and ``fairness.json`` hold no timestamps or absolute paths, so the
-same code, data and settings reproduce them byte for byte.
+The files in ``metrics/`` hold no timestamps or absolute paths, so the same code, data and
+settings reproduce them byte for byte.
 """
 
 from __future__ import annotations
@@ -36,6 +44,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .benchmark import leaderboard, plot_leaderboard, run_benchmarks
 from .config import (
     DEMOGRAPHIC_COLUMNS,
     FEATURE_COLUMNS,
@@ -54,6 +63,7 @@ from .data_loader import (
     make_split,
     save_split,
 )
+from .datasets import pandera_available
 from .decision import decision_threshold, mastery_proba
 from .evaluate import (
     binary_metrics,
@@ -64,7 +74,7 @@ from .evaluate import (
     save_metrics,
 )
 from .explain import explain_with_shap
-from .fairness import compute_fairness_metrics
+from .fairness import compute_fairness_metrics, verdict
 from .glassbox import describe, is_additive, plot_shape_functions
 from .inference import bootstrap_intervals, delong_test, holm, mcnemar_at_flag_rate
 from .manifest import build_manifest, update_manifest_metrics, write_manifest
@@ -648,7 +658,15 @@ def stage_fairness(cfg: Settings, models: dict[str, TrainedModel] | None = None)
         per_group: dict[str, Any] = {}
         for col in demo_cols:
             result = compute_fairness_metrics(
-                trained.pipeline, X, y, df[demo_cols], col, tolerances=cfg.fairness
+                trained.pipeline,
+                X,
+                y,
+                df[demo_cols],
+                col,
+                tolerances=cfg.fairness,
+                n_boot=cfg.bootstrap_samples,
+                level=cfg.ci_level,
+                seed=cfg.random_state,
             )
             result.pop("tolerances", None)
             per_group[col] = result
@@ -1061,6 +1079,122 @@ def _report_glass_box(metrics: dict[str, Any], model_names: list[str]) -> list[s
     return lines
 
 
+FAIR_GAPS = ("disparate_impact_ratio", "equal_opportunity_gap", "demographic_parity_gap")
+
+
+def _with_interval(value: float, ci: list[float] | None, digits: int = 3) -> str:
+    text = _fmt(value, digits)
+    return f"{text} [{_fmt(ci[0], digits)}, {_fmt(ci[1], digits)}]" if ci else text
+
+
+def _report_leaderboard(
+    metrics: dict[str, Any], fairness: dict[str, Any], benchmarks: dict[str, Any]
+) -> list[str]:
+    """Every dataset's board, the glass box against the black box on each, and the sources."""
+    datasets = benchmarks.get("datasets", {})
+    if not datasets:
+        return []
+    boards = leaderboard(metrics, fairness, benchmarks)
+    lines = [
+        "",
+        "## Leaderboard",
+        "",
+        "The same models, hyperparameters, calibration and decision policy on every dataset, "
+        "best ROC-AUC first. *Fairness*: on how many audit axes a model passes, fails or stays "
+        "undecided, by the rules above.",
+    ]
+    for b in boards:
+        before = b["at_risk_rate_train"]
+        trained_on = (
+            f"{b['n_train']} trained on"
+            if before is None
+            else (f"{before:.1%} of the {b['n_train']} trained on")
+        )
+        lines += [
+            "",
+            f"### {b['title']}: {b['label'][0].lower()}{b['label'][1:]}",
+            "",
+            f"At risk: {b['at_risk']} ({b['at_risk_rate']:.1%} of {b['n_test']} students "
+            f"tested; {trained_on}). {b['design']}.",
+            "",
+            "| Model | Kind | ROC-AUC | At-risk PR-AUC | At-risk recall | At-risk precision "
+            "| ECE | Fairness |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for r in b["rows"]:
+            cells = " | ".join(
+                _with_interval(r["metrics"][k], r["confidence_intervals"].get(k))
+                for k in (
+                    "roc_auc",
+                    "at_risk_pr_auc",
+                    "at_risk_recall",
+                    "at_risk_precision",
+                    "ece",
+                )
+            )
+            kind = "glass box" if r["glass_box"] else "black box"
+            lines.append(
+                f"| {r['model']} | {kind} | {cells} | "
+                f"{', '.join(f'{n} {k}' for k, n in r['fairness'].items() if n)} |"
+            )
+    tested = [b for b in boards if b["glass_vs_black"]]
+    if tested:
+        lines += [
+            "",
+            "### Glass box against black box, on every dataset",
+            "",
+            "The best of each kind, picked on training data only. p-values are Holm-adjusted "
+            "across a dataset's prediction points; the simulated course has one.",
+            "",
+            "| Dataset | Prediction point | Glass box | Black box | ROC-AUC difference | p | "
+            "Holm p |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for b in tested:
+            t = b["glass_vs_black"]
+            ci = [t["difference_lower"], t["difference_upper"]]
+            lines.append(
+                f"| {b['title']} | {b['label']} | {t['glass_box']} | {t['black_box']} | "
+                f"{_with_interval(t['difference'], ci)} | {_fmt(t['p_value'], 4)} | "
+                f"{_fmt(t.get('p_holm', t['p_value']), 4)} |"
+            )
+    for info in datasets.values():
+        lines += _report_same_students(info)
+    lines += ["", "### Datasets", ""]
+    for info in datasets.values():
+        if info["status"] == "evaluated":
+            source = f" {info['citation']} Licence: {info['licence']}." if info["citation"] else ""
+            lines.append(f"- **{info['title']}**: {info['summary']}{source}")
+            lines += [f"  - {note}" for note in info["notes"]]
+        else:
+            lines.append(f"- **{info['title']}**: not evaluated (`{info['how_to_get']}`).")
+    return lines
+
+
+def _report_same_students(info: dict[str, Any]) -> list[str]:
+    """How much later predictions help, on the students present at every point."""
+    same = info.get("same_students")
+    if not same:
+        return []
+    labels = {p["key"]: p["label"] for p in info["points"]}
+    keys = [p["key"] for p in info["points"]]
+    lines = [
+        "",
+        f"### {info['title']}: how early?",
+        "",
+        f"The tables above are about whoever was enrolled at each point. Here every column is "
+        f"about the same {same['n']} students, those present at all of them "
+        f"({same['at_risk_rate']:.1%} at risk).",
+        "",
+        "| Model | " + " | ".join(labels[k] for k in keys) + " | Gain, first to last |",
+        "|---" * (len(keys) + 2) + "|",
+    ]
+    for name, m in same["models"].items():
+        cells = " | ".join(_with_interval(m["roc_auc"][k], m["roc_auc_ci"][k]) for k in keys)
+        lines.append(f"| {name} | {cells} | {_with_interval(m['gain'], m['gain_ci'])} |")
+    return lines
+
+
 def stage_report(cfg: Settings) -> Path:
     """A Markdown summary of metrics.json and fairness.json → report.md."""
     svc = XaiService(cfg)
@@ -1237,18 +1371,34 @@ def stage_report(cfg: Settings) -> Path:
             "",
             f"Pass rules: disparate impact ≥ {tol.get('disparate_impact_min')}, "
             f"equal-opportunity gap ≤ {tol.get('equal_opportunity_max_gap')}, "
-            f"demographic-parity gap ≤ {tol.get('demographic_parity_max_gap')}.",
+            f"demographic-parity gap ≤ {tol.get('demographic_parity_max_gap')}. "
+            "A model passes when it clearly keeps all three and fails when it clearly breaks "
+            "one. *Undecided*: an interval holds the limit itself, or lies on the other side of it "
+            "from the estimate, so another group of students of this size could change the verdict. A gap cannot be negative and chance only "
+            "widens it, so its interval leans upward: it does not reach zero, and with several "
+            "groups it can lie above the estimate.",
             "",
             "| Model | Group | Disparate impact | EO gap | DP gap | Passes |",
             "|---|---|---|---|---|---|",
         ]
+        words = {"pass": "yes", "fail": "**no**", "undecided": "undecided"}
         for name, groups in fairness["models"].items():
             for col, r in groups.items():
-                ok = "yes" if all(r["fairness_flags"].values()) else "**no**"
-                lines.append(
-                    f"| {name} | {col} | {_fmt(r['disparate_impact_ratio'])} | "
-                    f"{_fmt(r['equal_opportunity_gap'])} | {_fmt(r['demographic_parity_gap'])} | {ok} |"
+                ok = words[verdict({**r, "tolerances": tol})]
+                gaps = " | ".join(
+                    _with_interval(r[k], r.get("confidence_intervals", {}).get(k))
+                    for k in FAIR_GAPS
                 )
+                lines.append(f"| {name} | {col} | {gaps} | {ok} |")
+
+    benchmarks = svc.benchmarks()
+    lines += _report_leaderboard(metrics, fairness, benchmarks)
+    figure = cfg.outputs_dir / "figures" / "leaderboard.png"
+    boards = leaderboard(metrics, fairness, benchmarks)
+    if len(boards) > 1:
+        plot_leaderboard(boards, figure)
+    else:  # no public dataset here: one panel would repeat the test metrics
+        figure.unlink(missing_ok=True)
 
     path = cfg.outputs_dir / "report.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1373,6 +1523,30 @@ def stage_missing(
     return result
 
 
+def stage_benchmark(cfg: Settings) -> dict[str, Any] | None:
+    """
+    The models on public datasets (``xai_ed.benchmark``) → metrics/benchmarks.json.
+    Nothing is downloaded here: a dataset that has not been fetched is listed as such.
+    Skipped, and any earlier result removed, when it is switched off or pandera is not
+    installed.
+    """
+    out_path = cfg.metrics_dir / "benchmarks.json"
+    if not cfg.run_benchmarks or not pandera_available():
+        if cfg.run_benchmarks:
+            logger.warning(
+                "benchmarks_skipped",
+                extra={"reason": "pandera is not installed (pip install 'xai-ed[datasets]')"},
+            )
+        else:
+            logger.info("benchmarks_skipped", extra={"reason": "switched off (run_benchmarks)"})
+        out_path.unlink(missing_ok=True)
+        return None
+    result = run_benchmarks(cfg)
+    save_metrics(result, out_path)
+    logger.info("benchmarks_written", extra={"path": str(out_path)})
+    return result
+
+
 def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     """Run every stage in order with ``cfg``; returns the contents of metrics.json."""
     stage_data(cfg, regen=regen_data)
@@ -1383,6 +1557,7 @@ def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     stage_timeline(cfg, models)
     stage_missing(cfg, models)
     stage_fairness(cfg, models)
+    stage_benchmark(cfg)
     stage_report(cfg)
     return results
 

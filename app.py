@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.5.0"
+API_VERSION = "3.6.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -181,6 +181,7 @@ async def root() -> dict[str, Any]:
         "endpoints": [
             "GET  /",
             "GET  /models/metrics",
+            "GET  /leaderboard",
             "GET  /models/{name}/manifest",
             "POST /predict",
             "POST /explain/shap",
@@ -232,6 +233,26 @@ async def get_metrics() -> dict[str, Any]:
         "missing_data": service.missing_data(),
         # Is tuning worth it? Nested cross-validation, hand-set against tuned
         "nested_cv": service.nested_cv(),
+    }
+
+
+@app.get("/leaderboard", summary="The models on every dataset, simulated and public")
+async def get_leaderboard() -> dict[str, Any]:
+    """
+    One board per dataset and prediction point, with confidence intervals and the best
+    glass box tested against the best black box. Public datasets that have not been
+    downloaded are listed under ``datasets`` with ``"status": "not_downloaded"``.
+    """
+    service = svc()
+    saved = service.benchmarks()
+    about = ("title", "summary", "at_risk", "status", "url", "licence", "citation", "notes")
+    return {
+        "boards": service.leaderboard(),
+        "ci_level": saved.get("ci_level") or service.settings.ci_level,
+        "datasets": {
+            key: {k: info[k] for k in about} | {"same_students": info.get("same_students")}
+            for key, info in saved.get("datasets", {}).items()
+        },
     }
 
 
@@ -359,6 +380,9 @@ async def fairness(req: FairnessRequest) -> dict[str, Any]:
         demo,
         req.group_col,
         tolerances=service.settings.fairness,
+        n_boot=service.settings.bootstrap_samples,
+        level=service.settings.ci_level,
+        seed=service.settings.random_state,
     )
     # The audit students: no model, threshold or comparison has seen them
     evaluated_on = {"set": data.fairness_set, "n": len(data.fairness_df)}

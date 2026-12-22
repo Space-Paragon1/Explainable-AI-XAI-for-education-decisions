@@ -161,6 +161,10 @@ def test_fairness_report_matches_live_computation(run):
                 live["disparate_impact_ratio"], abs=1e-9
             )
             assert stored["fairness_flags"] == live["fairness_flags"]
+            # Every gap has its interval, and so does every rate of every group
+            for low, high in stored["confidence_intervals"].values():
+                assert 0 <= low <= high <= 1
+            assert set(stored["group_intervals"]) == set(stored["group_metrics"])
 
 
 # ── Explanation stores ────────────────────────────────────────────────────────
@@ -461,3 +465,40 @@ def test_glass_boxes_are_published_and_compared(run):
         total = model.base_.named_steps["clf"].total_points(seen)
         flagged = model.predict(run.X_test) == 0
         np.testing.assert_array_equal(flagged, total >= card["flag_at_points"])
+
+
+def test_the_leaderboard_covers_every_dataset(run):
+    """benchmarks.json: complete, with an interval on every number, and served as it is."""
+    stored = json.loads((run.settings.metrics_dir / "benchmarks.json").read_text())
+    boards = run.svc.leaderboard()
+    evaluated = {k: d for k, d in stored["datasets"].items() if d["status"] == "evaluated"}
+    if not run.full:
+        assert set(evaluated) == {"oulad", "uci_student"}
+    assert len(boards) == 1 + sum(len(d["points"]) for d in evaluated.values())
+    for board in boards:
+        assert {r["model"] for r in board["rows"]} == set(run.models)
+        aucs = [r["metrics"]["roc_auc"] for r in board["rows"]]
+        assert aucs == sorted(aucs, reverse=True)
+        for row in board["rows"]:
+            for metric in ("roc_auc", "at_risk_recall", "at_risk_precision", "ece"):
+                low, high = row["confidence_intervals"][metric]
+                assert 0 <= low <= high <= 1, (board["dataset"], row["model"], metric)
+        test = board["glass_vs_black"]
+        assert test["glass_box"] in GLASS_BOX_MODELS and test["black_box"] not in GLASS_BOX_MODELS
+        assert test["difference_lower"] <= test["difference"] <= test["difference_upper"]
+    # The simulated course is the pipeline's own result, not a second run
+    metrics = json.loads((run.settings.metrics_dir / "metrics.json").read_text())
+    for row in boards[0]["rows"]:
+        assert row["metrics"]["roc_auc"] == metrics[row["model"]]["metrics"]["roc_auc"]
+    if len(boards) > 1:
+        assert (run.settings.outputs_dir / "figures" / "leaderboard.png").exists()
+    if not run.full:
+        return
+    # Quality bars, on real students: better than chance everywhere, and more is known later
+    for d in evaluated.values():
+        for point in d["points"]:
+            for name, r in point["models"].items():
+                assert r["confidence_intervals"]["roc_auc"][0] > 0.5, (d["title"], name)
+        for name in run.models:
+            first, last = (d["points"][i]["models"][name]["metrics"]["roc_auc"] for i in (0, -1))
+            assert last > first, (d["title"], name)

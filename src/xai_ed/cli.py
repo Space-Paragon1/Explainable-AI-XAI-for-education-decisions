@@ -1,8 +1,11 @@
 """
 cli.py — ``xai-ed``: run the pipeline, one stage or all of them.
 
-    xai-ed run                        # data → train → explain → evaluate → fairness → report
+    xai-ed run                        # every stage, from the data to the report
     xai-ed train --models logreg,rf   # one stage
+    xai-ed datasets                   # the datasets, and which of them are here
+    xai-ed fetch oulad                # download a public dataset (asks for nothing else)
+    xai-ed benchmark                  # the models on every dataset that is here
     xai-ed config                     # print the effective settings as JSON
 
 Options given here override the environment (``XAI_ED_*``) and ``.env``.
@@ -16,9 +19,11 @@ import logging
 import sys
 from collections.abc import Sequence
 from typing import Any, get_args
+from urllib.error import URLError
 
 from .config import ALL_MODELS
 from .data_gen import SCENARIO_NAMES
+from .datasets import DatasetAdapter, DatasetError
 from .logs import configure_logging
 from .missingness import MissingData
 from .policy import POLICIES
@@ -36,6 +41,10 @@ def _models(value: str) -> list[str]:
     if unknown:
         raise argparse.ArgumentTypeError(f"unknown model(s) {unknown}; choose from {ALL_MODELS}")
     return names
+
+
+def _names(value: str) -> list[str]:
+    return [v.strip() for v in value.split(",") if v.strip()]
 
 
 def _common_options(*, suppress: bool) -> argparse.ArgumentParser:
@@ -116,6 +125,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_missing.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
     sub.add_parser("fairness", parents=[common], help="Group fairness per model")
+    p_bench = sub.add_parser(
+        "benchmark", parents=[common], help="The models on public datasets already fetched"
+    )
+    p_bench.add_argument(
+        "--datasets", type=_names, dest="benchmark_datasets", help="Comma-separated names"
+    )
+    p_bench.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
+    p_bench.add_argument("--workers", type=int, help="Processes (-1: every core)")
+    p_fetch = sub.add_parser(
+        "fetch", parents=[common], help="Download a public dataset into data/external"
+    )
+    p_fetch.add_argument("dataset", help="Its name, as listed by xai-ed datasets")
+    p_datasets = sub.add_parser(
+        "datasets", parents=[common], help="List the datasets, or check one against its format"
+    )
+    p_datasets.add_argument("--check", metavar="NAME", help="Read NAME and validate every table")
     sub.add_parser("report", parents=[common], help="Write outputs/report.md")
 
     p_run = sub.add_parser("run", parents=[common], help="Every stage in order")
@@ -145,6 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--skip-nested", action="store_true")
     p_run.add_argument("--skip-timeline", action="store_true")
     p_run.add_argument("--skip-missing", action="store_true")
+    p_run.add_argument("--skip-benchmarks", action="store_true")
 
     p_config = sub.add_parser("config", parents=[common], help="Print the effective settings")
     p_config.add_argument("--only", help="Comma-separated fields to print")
@@ -171,6 +197,7 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "lime_n",
         "tuning_trials",
         "workers",
+        "benchmark_datasets",
     ):
         value = getattr(args, key, None)
         if value is not None:
@@ -185,7 +212,56 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["run_timeline"] = False
     if getattr(args, "skip_missing", False):
         overrides["run_missing"] = False
+    if getattr(args, "skip_benchmarks", False):
+        overrides["run_benchmarks"] = False
     return Settings(**overrides)
+
+
+def _fetch(cfg: Settings, name: str) -> None:
+    """Download one public dataset, saying where it comes from and on what terms."""
+    from .datasets import dataset_folder, fetch
+
+    adapter = _adapter(cfg, name)
+    spec, folder = adapter.spec, dataset_folder(cfg, adapter)
+    for f in spec.files:
+        print(f"{f.name} ({f.size / 1e6:.1f} MB) from {f.url}")
+    if spec.licence:
+        print(f"Licence: {spec.licence}. Please cite: {spec.citation}")
+    for path in fetch(spec, folder):
+        print(f"Ready: {path}")
+
+
+def _list_datasets(cfg: Settings) -> None:
+    from .datasets import adapters, dataset_folder, missing_files
+
+    for key, adapter in adapters(cfg).items():
+        spec, folder = adapter.spec, dataset_folder(cfg, adapter)
+        if spec.evaluation == "pipeline":
+            here = cfg.dataset_path.exists()
+        else:
+            here = folder.is_dir() and any(folder.iterdir()) and not missing_files(spec, folder)
+        points = ", ".join(p.label.lower() for p in spec.points)
+        print(f"{key:<14}{'here' if here else 'not here':<10}{spec.title} ({points})")
+
+
+def _check_dataset(cfg: Settings, name: str) -> None:
+    from .datasets import dataset_folder, load_tables
+
+    adapter = _adapter(cfg, name)
+    for key, table in load_tables(adapter, dataset_folder(cfg, adapter)).items():
+        print(
+            f"{name}, {key}: {len(table.frame)} rows, {table.X.shape[1]} features, "
+            f"{(table.y == 0).mean():.1%} at risk. Format OK."
+        )
+
+
+def _adapter(cfg: Settings, name: str) -> DatasetAdapter:
+    from .datasets import adapters
+
+    known = adapters(cfg)
+    if name not in known:
+        raise DatasetError(f"Unknown dataset {name!r}; choose from {sorted(known)}")
+    return known[name]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -221,6 +297,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.stage_timeline(cfg)
         elif command == "missing":
             pipeline.stage_missing(cfg)
+        elif command == "benchmark":
+            pipeline.stage_benchmark(cfg)
+        elif command == "fetch":
+            _fetch(cfg, args.dataset)
+        elif command == "datasets":
+            if args.check:
+                _check_dataset(cfg, args.check)
+            else:
+                _list_datasets(cfg)
         elif command == "fairness":
             pipeline.stage_fairness(cfg)
         elif command == "report":
@@ -229,6 +314,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.run_all(cfg, regen_data=args.regen_data)
     except FileNotFoundError as exc:
         logger.error("missing_input", extra={"error": str(exc)})
+        return 2
+    except (DatasetError, URLError) as exc:
+        logger.error("dataset_problem", extra={"error": str(exc)})
         return 2
     return 0
 

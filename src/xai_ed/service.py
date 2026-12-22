@@ -217,6 +217,16 @@ class XaiService:
         """``metrics/nested_cv.json`` written by the nested stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "nested_cv.json")
 
+    def benchmarks(self) -> dict[str, Any]:
+        """``metrics/benchmarks.json`` written by the benchmark stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "benchmarks.json")
+
+    def leaderboard(self) -> list[dict[str, Any]]:
+        """Every dataset's board, the simulated course first (``xai_ed.benchmark``)."""
+        from .benchmark import leaderboard
+
+        return leaderboard(self.metrics(), self.fairness_report(), self.benchmarks())
+
     def weekly(self, student_id: str) -> pd.DataFrame | None:
         """
         A student's weekly records up to the prediction week, or None when there are none

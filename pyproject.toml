@@ -42,7 +42,8 @@ dependencies = [
 api = ["fastapi>=0.111", "uvicorn>=0.30"]
 dashboard = ["plotly>=5.22", "streamlit>=1.35"]
 tuning = ["optuna>=4.0"]
-all = ["xai-ed[api,dashboard,tuning]"]
+datasets = ["pandera[pandas]>=0.24"]
+all = ["xai-ed[api,dashboard,tuning,datasets]"]
 
 [project.scripts]
 xai-ed = "xai_ed.cli:main"

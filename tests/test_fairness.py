@@ -6,7 +6,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from xai_ed.fairness import _bin_continuous, compute_fairness_metrics
+from xai_ed.fairness import (
+    _bin_continuous,
+    compute_fairness_metrics,
+    group_fairness,
+    undecided,
+    verdict,
+)
 
 # ── _bin_continuous ───────────────────────────────────────────────────────────
 
@@ -142,3 +148,96 @@ def test_known_gap_detected():
     result = compute_fairness_metrics(model, X, y, demo, "group")
     assert result["disparate_impact_ratio"] < 0.5
     assert result["fairness_flags"]["disparate_impact_ok"] is False
+
+
+# ── Confidence intervals ──────────────────────────────────────────────────────
+
+
+def _two_groups(n=400, seed=0):
+    rng = np.random.default_rng(seed)
+    groups = pd.Series(rng.choice(["a", "b", "c"], n, p=[0.5, 0.4, 0.1]))
+    y = rng.binomial(1, 0.7, n)
+    pred = np.where(rng.random(n) < 0.8, y, 1 - y)
+    return y, pred, groups
+
+
+def test_intervals_match_resampling_students_within_groups():
+    """The multinomial shortcut gives the same intervals as resampling rows one by one."""
+    y, pred, groups = _two_groups()
+    fast = group_fairness(y, pred, groups, "g", n_boot=20_000, seed=1)
+    rng = np.random.default_rng(2)
+    rows = [np.flatnonzero(groups == g) for g in "abc"]
+    draws = []
+    for _ in range(3000):
+        rates, tprs = [], []
+        for idx in rows:
+            i = rng.choice(idx, len(idx))
+            rates.append(pred[i].mean())
+            tprs.append(pred[i][y[i] == 1].mean())
+        draws.append((min(rates) / max(rates), np.ptp(tprs), np.ptp(rates)))
+    slow = np.percentile(np.array(draws), [2.5, 97.5], axis=0).T
+    keys = ("disparate_impact_ratio", "equal_opportunity_gap", "demographic_parity_gap")
+    for key, expected in zip(keys, slow, strict=True):
+        assert fast["confidence_intervals"][key] == pytest.approx(expected, abs=0.015), key
+
+
+def test_intervals_are_optional_reproducible_and_leave_the_estimates_alone():
+    y, pred, groups = _two_groups()
+    plain = group_fairness(y, pred, groups, "g")
+    a, b = (group_fairness(y, pred, groups, "g", n_boot=300, seed=4) for _ in range(2))
+    assert "confidence_intervals" not in plain and undecided(plain) == []
+    assert a == b
+    assert {k: a[k] for k in plain} == plain
+    for g, m in a["group_metrics"].items():
+        for k, (lo, hi) in a["group_intervals"][g].items():
+            assert lo <= m[k] <= hi, (g, k)
+
+
+def test_a_rule_is_undecided_when_the_interval_holds_its_limit():
+    tol = {
+        "disparate_impact_min": 0.8,
+        "equal_opportunity_max_gap": 0.1,
+        "demographic_parity_max_gap": 0.1,
+    }
+    ci = {
+        "disparate_impact_ratio": [0.7, 0.9],
+        "equal_opportunity_gap": [0.01, 0.05],
+        "demographic_parity_gap": [0.12, 0.3],
+    }
+    flags = {
+        "disparate_impact_ok": False,
+        "equal_opportunity_ok": True,
+        "demographic_parity_ok": False,
+    }
+    result = {
+        "fairness_flags": flags,
+        "disparate_impact_ratio": 0.78,
+        "equal_opportunity_gap": 0.03,
+        "demographic_parity_gap": 0.2,
+        "confidence_intervals": ci,
+        "tolerances": tol,
+    }
+    assert undecided(result) == ["disparate_impact_ratio"]
+    assert verdict(result) == "fail"  # one rule clearly broken is enough
+    # A gap that passes while its whole interval fails is not a clear pass either
+    result["demographic_parity_gap"] = 0.09
+    flags["demographic_parity_ok"] = True
+    assert undecided(result) == ["disparate_impact_ratio", "demographic_parity_gap"]
+    assert verdict(result) == "undecided"
+    ci.update(disparate_impact_ratio=[0.85, 0.99], demographic_parity_gap=[0.01, 0.095])
+    result["disparate_impact_ratio"] = 0.9
+    flags["disparate_impact_ok"] = True
+    assert undecided(result) == [] and verdict(result) == "pass"
+    # Without intervals the estimates decide
+    flags["equal_opportunity_ok"] = False
+    del result["confidence_intervals"]
+    assert verdict(result) == "fail"
+
+
+def test_more_students_give_narrower_intervals():
+    widths = []
+    for n in (300, 6000):
+        result = group_fairness(*_two_groups(n), "g", n_boot=1000)
+        lo, hi = result["confidence_intervals"]["demographic_parity_gap"]
+        widths.append(hi - lo)
+    assert widths[1] < widths[0] / 2

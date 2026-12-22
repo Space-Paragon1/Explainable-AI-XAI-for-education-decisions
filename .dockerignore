@@ -11,6 +11,8 @@
 !dashboard.py
 !Makefile
 !data/
+# Public datasets fetched by `xai-ed fetch`: not ours to redistribute in an image
+data/external
 
 **/__pycache__
 **/*.py[cod]

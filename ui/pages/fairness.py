@@ -11,7 +11,7 @@ from ui.components import (
 )
 from ui.context import get_context, get_service
 from xai_ed.config import FEATURE_COLUMNS, TARGET_COLUMN
-from xai_ed.fairness import compute_fairness_metrics
+from xai_ed.fairness import compute_fairness_metrics, undecided
 
 ctx = get_context()
 df, demo = ctx.data.fairness_df, ctx.data.demo_fairness
@@ -39,14 +39,23 @@ else:
     selected_group_label = st.selectbox("Analyze fairness by:", list(group_options.keys()))
     group_col = group_options[selected_group_label]
 
+    settings = get_service().settings
     fairness = compute_fairness_metrics(
         ctx.pipeline,
         df[FEATURE_COLUMNS],
         df[TARGET_COLUMN],
         demo,
         group_col,
-        tolerances=get_service().settings.fairness,
+        tolerances=settings.fairness,
+        n_boot=settings.bootstrap_samples,
+        level=settings.ci_level,
+        seed=settings.random_state,
     )
+    ci = fairness["confidence_intervals"]
+    open_rules = undecided(fairness)
+
+    def verdict(rule: str, ok: bool) -> str:
+        return "❔" if rule in open_rules else ("✅" if ok else "❌")
 
     if fairness.get("is_binned"):
         st.info(
@@ -60,29 +69,38 @@ else:
 
     with col_f1:
         di = fairness["disparate_impact_ratio"]
-        icon = "✅" if flags["disparate_impact_ok"] else "❌"
+        icon = verdict("disparate_impact_ratio", flags["disparate_impact_ok"])
         st.metric(
             f"{icon} Disparate Impact Ratio",
             f"{di:.3f}",
             help=f"≥ {tol['disparate_impact_min']:.2f} required. Ratio of min/max positive prediction rate.",
         )
+        st.caption("[{:.3f}, {:.3f}]".format(*ci["disparate_impact_ratio"]))
     with col_f2:
         eo_gap = fairness["equal_opportunity_gap"]
-        icon = "✅" if flags["equal_opportunity_ok"] else "❌"
+        icon = verdict("equal_opportunity_gap", flags["equal_opportunity_ok"])
         st.metric(
             f"{icon} Equal Opportunity Gap",
             f"{eo_gap:.3f}",
             help=f"Max - Min TPR across groups. Should be ≤ {tol['equal_opportunity_max_gap']:.2f}.",
         )
+        st.caption("[{:.3f}, {:.3f}]".format(*ci["equal_opportunity_gap"]))
     with col_f3:
         dp_gap = fairness["demographic_parity_gap"]
-        icon = "✅" if flags["demographic_parity_ok"] else "❌"
+        icon = verdict("demographic_parity_gap", flags["demographic_parity_ok"])
         st.metric(
             f"{icon} Demographic Parity Gap",
             f"{dp_gap:.3f}",
             help=f"Max - Min positive rate across groups. Should be ≤ {tol['demographic_parity_max_gap']:.2f}.",
         )
+        st.caption("[{:.3f}, {:.3f}]".format(*ci["demographic_parity_gap"]))
 
+    st.caption(
+        f"Brackets: {settings.ci_level:.0%} bootstrap confidence intervals. ✅ passes, ❌ fails, "
+        "❔ undecided: the interval holds the limit itself, so another group of students of this "
+        "size could change the verdict. A gap cannot be negative and chance only widens it, so "
+        "its interval leans upward."
+    )
     st.markdown("---")
     group_data = fairness["group_metrics"]
     group_labels = fairness["groups"]
@@ -114,14 +132,23 @@ else:
     display_labels = [label_group(g) for g in group_labels]
     vals = [group_data[g].get(selected_metric, 0.0) for g in group_labels]
     ns = [group_data[g].get("n", 0) for g in group_labels]
+    bounds = [fairness["group_intervals"][g][selected_metric] for g in group_labels]
 
     bar_fig = go.Figure(
         go.Bar(
             x=display_labels,
             y=vals,
             text=[f"{v:.3f} (n={n})" for v, n in zip(vals, ns, strict=True)],
-            textposition="outside",
+            textposition="inside",
+            insidetextanchor="start",
             marker_color=["#42a5f5"] * len(vals),
+            error_y={
+                "type": "data",
+                "symmetric": False,
+                "array": [max(0.0, hi - v) for v, (_, hi) in zip(vals, bounds, strict=True)],
+                "arrayminus": [max(0.0, v - lo) for v, (lo, _) in zip(vals, bounds, strict=True)],
+                "color": "#cfd8dc",
+            },
         )
     )
     bar_fig.update_layout(
