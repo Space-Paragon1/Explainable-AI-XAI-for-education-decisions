@@ -133,6 +133,10 @@ def pipeline_run(tmp_path_factory):
         checks_students=20,
         checks_removal_students=10,
         checks_refits=2,
+        confidence_refits=3,
+        confidence_courses=1,
+        methods_students=15,
+        methods_related=3,
         workers=1,
         bootstrap_samples=200,
         missing_data="mnar",
@@ -151,6 +155,7 @@ def quality_run(tmp_path_factory):
     from xai_ed.pipeline import (
         stage_data,
         stage_explain,
+        stage_methods,
         stage_nested,
         stage_quality,
         stage_train,
@@ -172,6 +177,8 @@ def quality_run(tmp_path_factory):
         tuning_trials=2,
         cv_folds=2,
         quality_cohorts=2,
+        methods_students=15,
+        methods_related=3,
         workers=1,
         bootstrap_samples=100,
     )
@@ -180,6 +187,7 @@ def quality_run(tmp_path_factory):
     stage_explain(settings, models)
     stage_nested(settings, models)
     result = stage_quality(settings, models)
+    stage_methods(settings, models)
     return SimpleNamespace(settings=settings, models=PIPELINE_MODELS, result=result)
 
 

@@ -22,6 +22,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .coalitions import interaction_values, marginal_values
+from .confidence import (
+    StudentConfidence,
+    confidence_store_path,
+    load_confidence_store,
+    lookup_confidence,
+)
 from .config import (
     ALL_MODELS,
     DEMOGRAPHIC_COLUMNS,
@@ -36,6 +43,7 @@ from .decision import decision_threshold
 from .explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
 from .lime_explain import lime_store_path, load_lime_store, make_lime_explainer
 from .manifest import read_manifest, verify_model_file
+from .rules import Rule, RuleFinder, SimilarStudents, similar_students
 from .settings import Settings
 from .train_model import TrainedModel, missing_flags
 from .translator import risk_tier
@@ -44,6 +52,8 @@ logger = logging.getLogger(__name__)
 
 # Rows sampled from the training split when a (legacy) model carries no background
 LEGACY_BACKGROUND_SIZE = 200
+# Students an unknown feature is averaged over for one student's interactions
+INTERACTION_BACKGROUND = 50
 
 
 class ModelNotFoundError(KeyError):
@@ -110,6 +120,8 @@ class XaiService:
         self._data_loaded = False
         self._shap_stores: dict[str, pd.DataFrame | None] = {}
         self._lime_stores: dict[str, pd.DataFrame | None] = {}
+        self._confidence_stores: dict[str, pd.DataFrame | None] = {}
+        self._rule_finders: dict[str, RuleFinder] = {}
         self._shap_explainers: dict[str, ShapExplainer] = {}
         self._lime_explainer: Any = None
         self._conformal: dict[str, ConformalRule | None] = {}
@@ -225,6 +237,14 @@ class XaiService:
         """``metrics/explanation_checks.json`` written by the checks stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "explanation_checks.json")
 
+    def explanation_confidence(self) -> dict[str, Any]:
+        """``metrics/explanation_confidence.json`` written by the confidence stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "explanation_confidence.json")
+
+    def explanation_methods(self) -> dict[str, Any]:
+        """``metrics/explanation_methods.json`` written by the methods stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "explanation_methods.json")
+
     def benchmarks(self) -> dict[str, Any]:
         """``metrics/benchmarks.json`` written by the benchmark stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "benchmarks.json")
@@ -326,6 +346,54 @@ class XaiService:
             self.shap_store(name), self.shap_explainer(name), student_id, x_row, FEATURE_COLUMNS
         )
         return np.asarray(values, dtype=float), float(base_value), str(source)
+
+    def student_confidence(
+        self, name: str, student_id: str, x_row: pd.DataFrame
+    ) -> StudentConfidence | None:
+        """
+        How sure the student's SHAP values are (``xai_ed.confidence``), for a test student
+        with their recorded features; None for anyone else, whom no refit has explained.
+        """
+        if name not in self._confidence_stores:
+            self._confidence_stores[name] = load_confidence_store(
+                confidence_store_path(self.paths.explanations_dir, name)
+            )
+        output = float(self.shap_explainer(name).model_output(x_row[FEATURE_COLUMNS])[0])
+        store = self._confidence_stores[name]
+        return lookup_confidence(store, student_id, output, FEATURE_COLUMNS)
+
+    def student_rule(self, name: str, x_row: pd.DataFrame) -> Rule:
+        """The short rule that decides this student's prediction (``xai_ed.rules``)."""
+        model = self.model(name).pipeline
+        threshold = decision_threshold(model)
+
+        def flagged(X: pd.DataFrame) -> np.ndarray:
+            return np.asarray(model.predict_proba(X)[:, 1] < threshold)
+
+        if name not in self._rule_finders:
+            X_train = self.require_data().X_train
+            self._rule_finders[name] = RuleFinder(X_train, flagged(X_train))
+        x_row = x_row[FEATURE_COLUMNS]
+        return self._rule_finders[name].find(x_row.iloc[0], bool(flagged(x_row)[0]))
+
+    def student_peers(self, x_row: pd.DataFrame) -> SimilarStudents:
+        """What similar training students who succeeded did (``xai_ed.rules``)."""
+        data = self.require_data()
+        return similar_students(data.X_train, data.y_train, x_row[FEATURE_COLUMNS].iloc[0])
+
+    def student_interactions(self, name: str, x_row: pd.DataFrame) -> np.ndarray:
+        """
+        Shapley interaction values (features × features) against a few background students:
+        a pair's effect is split between its two cells (``xai_ed.coalitions``).
+        """
+        model = self.model(name).pipeline
+        background = getattr(model, "background_", None)
+        if background is None:
+            background = self.require_data().X_train
+        background = background[FEATURE_COLUMNS].iloc[:INTERACTION_BACKGROUND]
+        output = self.shap_explainer(name).model_output
+        v = marginal_values(output, x_row[FEATURE_COLUMNS], background)
+        return np.asarray(interaction_values(v)[0])
 
     def student_lime(self, name: str, student_id: str, p_mastery: float) -> np.ndarray | None:
         """Stored LIME weights for one student, or None if absent or from another model."""

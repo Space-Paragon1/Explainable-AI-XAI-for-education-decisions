@@ -15,8 +15,9 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ui.components import MODEL_LABELS
-from xai_ed.config import ALL_MODELS
+from ui.components import FRIENDLY, MODEL_LABELS
+from xai_ed.confidence import StudentConfidence, is_firm
+from xai_ed.config import ALL_MODELS, FEATURE_COLUMNS
 from xai_ed.decision import decision_threshold
 from xai_ed.service import SplitData, XaiService
 from xai_ed.settings import Settings
@@ -45,6 +46,44 @@ def load_metrics() -> dict[str, Any]:
 def student_shap(model_name: str, student_id: str, x_row: pd.DataFrame):
     """(SHAP values aligned with FEATURE_COLUMNS, base value, "stored" | "live")."""
     return get_service().student_shap(model_name, student_id, x_row)
+
+
+def student_confidence(
+    model_name: str, student_id: str, x_row: pd.DataFrame
+) -> StudentConfidence | None:
+    return get_service().student_confidence(model_name, student_id, x_row)
+
+
+def confidence_note(confidence: StudentConfidence, values: np.ndarray) -> str:
+    """How sure one student's explanation is, in words."""
+    n, same = confidence.n_refits, confidence.same_main_reason
+    k = get_service().settings.quality_top_k
+    top = np.argsort(-np.abs(values), kind="stable")[:k]
+    firm = is_firm(values, confidence.margin)
+    main = FRIENDLY.get(FEATURE_COLUMNS[top[0]], FEATURE_COLUMNS[top[0]])
+    verdict = (
+        "a firm main reason"
+        if same >= 0.8
+        else "a fairly firm one"
+        if same >= 0.5
+        else "a weak one"
+    )
+    text = (
+        f"**How sure is this?** The model was trained {n} more times, each on a different random "
+        f"half of the students. {main} stayed the main reason in {round(same * n)} of {n}: "
+        f"{verdict}."
+    )
+    if doubtful := [
+        FRIENDLY.get(FEATURE_COLUMNS[j], FEATURE_COLUMNS[j]) for j in top if not firm[j]
+    ]:
+        text += (
+            f" Of the top {k}, {', '.join(doubtful)} may as well push the other way "
+            "(faded bars): do not act on that alone."
+        )
+    return text + (
+        f" The lines are {confidence.level:.0%} ranges. They show how much the reasons depend on "
+        "who was in the training data, not whether the model is right."
+    )
 
 
 def student_lime(model_name: str, student_id: str, p_mastery: float) -> np.ndarray | None:

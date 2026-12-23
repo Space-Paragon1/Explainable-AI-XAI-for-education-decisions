@@ -49,7 +49,9 @@ import numpy as np
 import pandas as pd
 
 from .benchmark import leaderboard, plot_leaderboard, run_benchmarks
+from .confidence import confidence_store_path, run_confidence
 from .config import (
+    ALL_MODELS,
     DEMOGRAPHIC_COLUMNS,
     FEATURE_COLUMNS,
     GLASS_BOX_MODELS,
@@ -93,6 +95,7 @@ from .groundtruth import Course
 from .inference import bootstrap_intervals, delong_test, holm, mcnemar_at_flag_rate
 from .lime_explain import lime_store_path, load_lime_store
 from .manifest import build_manifest, update_manifest_metrics, write_manifest
+from .methods import plot_effect_curves, run_methods
 from .missing_data import plot_missing_data, run_missing_data, simulate_both
 from .missingness import simulate_records
 from .policy import (
@@ -1029,6 +1032,154 @@ def _report_validity(validity: dict[str, Any] | None, ev: dict[str, Any]) -> lis
     return lines
 
 
+def _report_confidence(result: dict[str, Any]) -> list[str]:
+    """How sure the explanations are, and whether their ranges keep their promise."""
+    if not result:
+        return []
+    ev, validity = result["evaluation"], result["validity"]
+    level = f"{ev['ci_level']:.0%}"
+    lines = [
+        "",
+        "## How sure is each explanation?",
+        "",
+        f"Every model was fitted again on {ev['refits']} random halves of the training students. "
+        f"The spread of a student's SHAP value over them gives its {level} range: how far it "
+        "might move had other students been in the training data. A reason is firm when its "
+        f"range excludes zero. Over {ev['n_students']} test students and their top "
+        f"{ev['top_k']} reasons.",
+        "",
+        "| Model | Firm reasons | Firm main reason | Refits with the same main reason | "
+        "Range, relative to the value |",
+        "|---|---|---|---|---|",
+    ]
+    for name, m in result["models"].items():
+        lines.append(
+            f"| {name} | {m['firm_reasons']:.0%} | {m['firm_main_reason']:.0%} | "
+            f"{m['same_main_reason']:.0%} | ±{m['relative_margin']:.0%} |"
+        )
+    if validity:
+        lines += [
+            "",
+            f"Tested on {validity['n_courses']} simulated courses: how many of the {level} ranges "
+            f"hold the average explanation of {validity['n_new_classes']} models trained on new "
+            "classes (what they promise), and the true effect (what they do not promise: a "
+            "model can be wrong in the same way whoever it learns from). And how often one of "
+            f"the top {ev['top_k']} reasons is wrong, when firm and when not (– when too few are). "
+            "In brackets, the lowest and the highest course.",
+            "",
+            "| Model | Hold the average of new classes | Hold the truth | "
+            "Wrong reason, if firm | Wrong reason, if not |",
+            "|---|---|---|---|---|",
+        ]
+        for name, m in validity["models"].items():
+            cells = (
+                "holds_average", "holds_truth", "wrong_if_firm", "wrong_if_uncertain",
+            )  # fmt: skip
+            shown = [
+                f"{m[c]['mean']:.0%} [{m[c]['lowest']:.0%}, {m[c]['highest']:.0%}]" if m[c] else "–"
+                for c in cells
+            ]
+            lines.append(f"| {name} | " + " | ".join(shown) + " |")
+    return lines
+
+
+def _report_methods(result: dict[str, Any]) -> list[str]:
+    """Rules, the small tree, the curves, related features and similar students."""
+    if not result:
+        return []
+    models = result["models"]
+    leaves = next(iter(models.values()))["tree"]["leaves"]
+
+    def share(value: float | None) -> str:
+        return "–" if value is None else f"{value:.0%}"
+
+    lines = [
+        "",
+        "## Other ways to explain",
+        "",
+        "Rule: at most three conditions that decide a student's prediction at least 95% of the "
+        "time among training students who meet them; then the share for test students. Tree: "
+        f"a decision tree of {leaves} leaves that imitates the model, and how much of the "
+        "model's log-odds and how many of its decisions it reproduces for test students.",
+        "",
+        "| Model | Students with a rule | Students it covers | Holds for test students | "
+        "Tree: variance | Tree: same decision (always the same one) |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, m in models.items():
+        r, f = m["rules"], m["tree"]["fidelity"][str(leaves)]
+        lines.append(
+            f"| {name} | {r['found']:.0%} | {share(r['coverage'])} | "
+            f"{share(r['precision_test'])} | {f['variance_explained']:.0%} | "
+            f"{f['same_decision']:.0%} ({f['same_decision_baseline']:.0%}) |"
+        )
+    groups = list(next(iter(models.values()))["groups"])
+    known = result["truth_curves"] is not None
+    lines += [
+        "",
+        "What the explanations are about: each group's share of the absolute SHAP values"
+        + (
+            ". Curve error: how far each feature's effect curve (ALE) is from the true one, in "
+            "log-odds, averaged over the features."
+            if known
+            else "."
+        ),
+        "",
+        "| Model | " + " | ".join(groups) + (" | Curve error |" if known else " |"),
+        "|---|" + "---|" * (len(groups) + known),
+    ]
+    for name, m in models.items():
+        cells = [f"{m['groups'][g]:.0%}" for g in groups]
+        if known:
+            cells.append(f"{np.mean(list(m['curve_error'].values())):.2f}")
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    if any(m["related"] and "right" in m["related"] for m in models.values()):
+        lines += [
+            "",
+            "Two meanings of an unknown feature. Interventional SHAP values ask what the model "
+            "does with a feature; conditional ones what it tells us about the student, related "
+            "features included. Each against its own truth (Kendall's τ of the ranking), how "
+            "alike they are, and the credit each gives device reliability, which has no effect "
+            "of its own.",
+            "",
+            "| Model | Interventional right | Conditional right | Alike | "
+            "Credit to device, interventional | Credit to device, conditional |",
+            "|---|---|---|---|---|---|",
+        ]
+        for name, m in models.items():
+            r = m["related"]
+            if not r or "right" not in r:
+                continue
+            c = r["credit_to_null"]
+            lines.append(
+                f"| {name} | {_with_ci(r['right'], 'interventional', 2)} | "
+                f"{_with_ci(r['right'], 'conditional', 2)} | "
+                f"{_with_ci(r['agreement'], 'rank', 2)} | {c['interventional']:.1%} | "
+                f"{c['conditional']:.1%} |"
+            )
+    if result["similar"]:
+        lines += [
+            "",
+            "Doing as successful similar students did (up to three habits), for the students "
+            "each model flags: the true rise in P(mastery) in points, with everything else held "
+            "still and with knock-on effects.",
+            "",
+            "| Flagged by | Advised | Changes | True gain | With knock-on effects |",
+            "|---|---|---|---|---|",
+        ]
+        for name, s in result["similar"].items():
+
+            def points(key: str, s: dict[str, Any] = s) -> str:
+                lo, hi = s["confidence_intervals"][key]
+                return f"{100 * s['metrics'][key]:.1f} [{100 * lo:.1f}, {100 * hi:.1f}]"
+
+            lines.append(
+                f"| {name} | {s['advised']:.0%} | {s['changes']:.1f} | {points('true_gain')} | "
+                f"{points('knock_on_gain')} |"
+            )
+    return lines
+
+
 def _report_timeline(timeline: dict[str, Any]) -> list[str]:
     """The report section on prediction time: ROC-AUC at every week of the window."""
     if not timeline or not timeline.get("models"):
@@ -1513,6 +1664,8 @@ def stage_report(cfg: Settings) -> Path:
     lines += _report_nested(svc.nested_cv())
     lines += _report_quality(svc.explanation_quality())
     lines += _report_checks(svc.explanation_checks())
+    lines += _report_confidence(svc.explanation_confidence())
+    lines += _report_methods(svc.explanation_methods())
     lines += _report_timeline(svc.timeline())
     lines += _report_missing(svc.missing_data())
     lines += _report_glass_box(metrics, model_names)
@@ -1783,6 +1936,35 @@ def stage_missing(
     return result
 
 
+def _known_course(cfg: Settings, models: dict[str, TrainedModel]) -> Course | str:
+    """
+    The main dataset as a simulated course whose truth is known; or why it is not known. The
+    true effects are those of the whole window's complete records, as the current simulator
+    draws them.
+    """
+    if cfg.scenario == "legacy":
+        return "the legacy simulator does not return true effects"
+    if cfg.prediction_week != WINDOW_WEEKS or cfg.missing_data != "none":
+        return "the true effects are those of complete records of the whole window"
+    cohort = sample(cfg.n_students, cfg.data_seed, cfg.scenario)
+    on_disk = load_frame(cfg.dataset_path)
+    cohort.index = pd.Index(make_student_ids(len(cohort)), name=on_disk.index.name)
+    if not cohort.index.equals(on_disk.index) or not np.allclose(
+        cohort[FEATURE_COLUMNS].to_numpy(float), on_disk[FEATURE_COLUMNS].to_numpy(float)
+    ):
+        return "the dataset is not the one the settings generate; regenerate the data"
+    split = load_split(cfg.splits_path)
+    return Course(
+        cohort=cohort,
+        train=cohort.index.get_indexer(pd.Index(split.train_ids)),
+        test=cohort.index.get_indexer(pd.Index(split.test_ids)),
+        seed=cfg.data_seed,
+        scenario=cfg.scenario,
+        # Every model drew the same background students, so one truth serves them all
+        background=next(iter(models.values())).pipeline.background_,
+    )
+
+
 def stage_quality(
     cfg: Settings, models: dict[str, TrainedModel] | None = None
 ) -> dict[str, Any] | None:
@@ -1795,39 +1977,18 @@ def stage_quality(
     """
     out_path = cfg.metrics_dir / "explanation_quality.json"
     figure = cfg.outputs_dir / "figures" / "explanation_quality.png"
-    reason = None
-    if not cfg.run_quality:
-        reason = "switched off (run_quality = false)"
-    elif cfg.scenario == "legacy":
-        reason = "the legacy simulator does not return true effects"
-    elif cfg.prediction_week != WINDOW_WEEKS or cfg.missing_data != "none":
-        reason = "the true effects are those of complete records of the whole window"
-    else:
-        cohort = sample(cfg.n_students, cfg.data_seed, cfg.scenario)
-        on_disk = load_frame(cfg.dataset_path)
-        cohort.index = pd.Index(make_student_ids(len(cohort)), name=on_disk.index.name)
-        if not cohort.index.equals(on_disk.index) or not np.allclose(
-            cohort[FEATURE_COLUMNS].to_numpy(float), on_disk[FEATURE_COLUMNS].to_numpy(float)
-        ):
-            reason = "the dataset is not the one the settings generate; regenerate the data"
-    if reason is not None:
-        logger.info("quality_skipped", extra={"reason": reason})
+    course: Course | str = "switched off (run_quality = false)"
+    if cfg.run_quality:
+        models = models if models is not None else _trained_models(cfg)
+        course = _known_course(cfg, models)
+    if isinstance(course, str):
+        logger.info("quality_skipped", extra={"reason": course})
         out_path.unlink(missing_ok=True)
         figure.unlink(missing_ok=True)
         return None
 
-    models = models if models is not None else _trained_models(cfg)
-    split = load_split(cfg.splits_path)
+    assert models is not None
     calibrated = {n: t.pipeline for n, t in models.items()}
-    course = Course(
-        cohort=cohort,
-        train=cohort.index.get_indexer(pd.Index(split.train_ids)),
-        test=cohort.index.get_indexer(pd.Index(split.test_ids)),
-        seed=cfg.data_seed,
-        scenario=cfg.scenario,
-        # Every model drew the same background students, so one truth serves them all
-        background=next(iter(calibrated.values())).background_,
-    )
     searched = XaiService(cfg).nested_cv().get("models", {})
     tuned = {n: searched[n]["search_on_all"]["params"] for n in calibrated if n in searched}
     result = run_quality(cfg, course, calibrated, _lime_weights(cfg, course, calibrated), tuned)
@@ -1875,6 +2036,77 @@ def stage_checks(cfg: Settings) -> dict[str, Any] | None:
     save_metrics(result, out_path)
     plot_checks(result, figure)
     logger.info("checks_written", extra={"path": str(out_path)})
+    return result
+
+
+def stage_confidence(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    How sure is each student's explanation? (``xai_ed.confidence``) → a range for every SHAP
+    value in explanations/{model}_shap_confidence.parquet, and a test of the ranges in
+    metrics/explanation_confidence.json. Skipped, and any earlier result removed, when it is
+    switched off.
+    """
+    out_path = cfg.metrics_dir / "explanation_confidence.json"
+    earlier = [confidence_store_path(cfg.explanations_dir, name) for name in ALL_MODELS]
+    if not cfg.run_confidence:
+        logger.info("confidence_skipped", extra={"reason": "switched off"})
+        for path in (out_path, *earlier):
+            path.unlink(missing_ok=True)
+        return None
+    models = models if models is not None else _trained_models(cfg)
+    train_df, test_df = _frames(cfg)
+    stores, result = run_confidence(
+        cfg,
+        {n: t.pipeline for n, t in models.items()},
+        train_df[FEATURE_COLUMNS],
+        train_df[TARGET_COLUMN],
+        test_df[FEATURE_COLUMNS],
+    )
+    cfg.explanations_dir.mkdir(parents=True, exist_ok=True)
+    for path in earlier:  # never leave the ranges of a model that is gone
+        path.unlink(missing_ok=True)
+    for name, store in stores.items():
+        path = confidence_store_path(cfg.explanations_dir, name)
+        store.reset_index().to_parquet(path, index=False)
+    save_metrics(result, out_path)
+    logger.info("confidence_written", extra={"path": str(out_path)})
+    return result
+
+
+def stage_methods(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    Rules, a small tree, effect curves, related features and similar students
+    (``xai_ed.methods``) → metrics/explanation_methods.json and figures/effect_curves.png,
+    compared with the truth where it is known. Skipped, and any earlier result removed, when
+    it is switched off.
+    """
+    out_path = cfg.metrics_dir / "explanation_methods.json"
+    figure = cfg.outputs_dir / "figures" / "effect_curves.png"
+    if not cfg.run_methods:
+        logger.info("methods_skipped", extra={"reason": "switched off"})
+        out_path.unlink(missing_ok=True)
+        figure.unlink(missing_ok=True)
+        return None
+    models = models if models is not None else _trained_models(cfg)
+    train_df, test_df = _frames(cfg)
+    course = _known_course(cfg, models)
+    if isinstance(course, str):
+        logger.info("methods_without_truth", extra={"reason": course})
+    result = run_methods(
+        cfg,
+        {n: t.pipeline for n, t in models.items()},
+        train_df[FEATURE_COLUMNS],
+        train_df[TARGET_COLUMN],
+        test_df[FEATURE_COLUMNS],
+        None if isinstance(course, str) else course,
+    )
+    save_metrics(result, out_path)
+    plot_effect_curves(result, figure)
+    logger.info("methods_written", extra={"path": str(out_path)})
     return result
 
 
@@ -1926,6 +2158,8 @@ def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     stage_nested(cfg, models)
     stage_quality(cfg, models)
     stage_checks(cfg)
+    stage_confidence(cfg, models)
+    stage_methods(cfg, models)
     stage_timeline(cfg, models)
     stage_missing(cfg, models)
     stage_fairness(cfg, models)
@@ -1979,10 +2213,12 @@ __all__ = [
     "run_all",
     "run_pipeline",
     "stage_checks",
+    "stage_confidence",
     "stage_data",
     "stage_evaluate",
     "stage_explain",
     "stage_fairness",
+    "stage_methods",
     "stage_quality",
     "stage_report",
     "stage_train",

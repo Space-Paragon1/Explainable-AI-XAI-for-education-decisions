@@ -237,6 +237,21 @@ class Settings(BaseSettings):
     checks_refits: int = Field(8, ge=2)
     checks_models: list[ModelName] | None = None
 
+    # How sure is each student's explanation? (see xai_ed.confidence) Every trained model is
+    # fitted again on confidence_refits random halves of the training students; the spread of
+    # a SHAP value over them gives its range. confidence_courses simulated courses test
+    # whether the ranges hold what they promise (0: skip the test).
+    run_confidence: bool = True
+    confidence_refits: int = Field(20, ge=2)
+    confidence_courses: int = Field(5, ge=0)
+
+    # More ways to explain, each one tested (see xai_ed.methods): rules for the first
+    # methods_students test students, SHAP values that account for related features for the
+    # first methods_related, a small tree that imitates each model, and effect curves.
+    run_methods: bool = True
+    methods_students: int = Field(200, ge=1)
+    methods_related: int = Field(30, ge=1)
+
     # Your own datasets, as "module:NAME" of a DatasetAdapter (see docs/datasets.md)
     dataset_adapters: list[str] = Field(default_factory=list)
 

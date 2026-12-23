@@ -132,6 +132,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_checks.add_argument("--workers", type=int, help="Processes (-1: every core)")
 
+    p_confidence = sub.add_parser(
+        "confidence", parents=[common], help="How sure is each student's explanation?"
+    )
+    p_confidence.add_argument(
+        "--refits", type=int, dest="confidence_refits", help="Random halves to fit again on"
+    )
+    p_confidence.add_argument("--workers", type=int, help="Processes (-1: every core)")
+
+    p_methods = sub.add_parser(
+        "methods",
+        parents=[common],
+        help="Rules, a small tree, effect curves and related features, each tested",
+    )
+    p_methods.add_argument("--workers", type=int, help="Processes (-1: every core)")
+
     p_nested = sub.add_parser(
         "nested", parents=[common], help="Is tuning worth it? Nested cross-validation with Optuna"
     )
@@ -191,6 +206,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--skip-cv", action="store_true")
     p_run.add_argument("--skip-quality", action="store_true")
     p_run.add_argument("--skip-checks", action="store_true")
+    p_run.add_argument("--skip-confidence", action="store_true")
+    p_run.add_argument("--skip-methods", action="store_true")
     p_run.add_argument("--skip-nested", action="store_true")
     p_run.add_argument("--skip-timeline", action="store_true")
     p_run.add_argument("--skip-missing", action="store_true")
@@ -223,6 +240,7 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "workers",
         "benchmark_datasets",
         "quality_cohorts",
+        "confidence_refits",
     ):
         value = getattr(args, key, None)
         if value is not None:
@@ -235,6 +253,10 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["run_quality"] = False
     if getattr(args, "skip_checks", False):
         overrides["run_checks"] = False
+    if getattr(args, "skip_confidence", False):
+        overrides["run_confidence"] = False
+    if getattr(args, "skip_methods", False):
+        overrides["run_methods"] = False
     if getattr(args, "skip_nested", False):
         overrides["run_nested"] = False
     if getattr(args, "skip_timeline", False):
@@ -324,6 +346,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.stage_quality(cfg)
         elif command == "checks":
             pipeline.stage_checks(cfg)
+        elif command == "confidence":
+            pipeline.stage_confidence(cfg)
+        elif command == "methods":
+            pipeline.stage_methods(cfg)
         elif command == "nested":
             pipeline.stage_nested(cfg)
         elif command == "timeline":

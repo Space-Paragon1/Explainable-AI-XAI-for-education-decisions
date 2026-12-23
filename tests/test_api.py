@@ -50,6 +50,11 @@ DOCUMENTED_CALLS = [
     ("POST", "/explain/shap", {"model": "rf", "features": STUDENT, "student_index": 3}),
     ("POST", "/explain/counterfactual", {"model": "rf", "features": STRUGGLING}),
     ("POST", "/explain/lime", {"model": "rf", "features": STUDENT, "num_samples": 100}),
+    ("POST", "/explain/rule", {"model": "rf", "features": STUDENT}),
+    ("POST", "/explain/similar", {"features": STRUGGLING}),
+    ("POST", "/explain/interactions", {"model": "rf", "features": STUDENT}),
+    ("GET", "/explanation-confidence", None),
+    ("GET", "/explanation-methods", None),
     ("POST", "/fairness", {"model": "rf", "group_col": "gender"}),
     ("POST", "/fairness", {"model": "rf", "group_col": "first_gen"}),
     ("POST", "/fairness", {"model": "logreg", "group_col": "ses_index"}),
@@ -284,6 +289,71 @@ def test_explanation_checks_are_served(client, pipeline_run, quality_run):
         mp.setattr(api, "svc", lambda: XaiService(quality_run.settings))
         missing = client.get("/explanation-checks")
     assert missing.status_code == 404 and "xai-ed checks" in missing.json()["detail"]
+
+
+def _recorded(row):
+    """A test student's features as a request body (null where not recorded)."""
+    values = {k: None if v != v else float(v) for k, v in row.items()}
+    return {**values, "quiz_attempts": int(values["quiz_attempts"])}
+
+
+def test_a_test_students_explanation_says_how_sure_it_is(client, pipeline_run):
+    X = XaiService(pipeline_run.settings).require_data().X_test
+    sid, features = X.index[3], _recorded(X.iloc[3])
+    call = {"model": "rf", "features": features, "student_id": sid}
+    body = client.post("/explain/shap", json=call).json()
+    found = body["confidence"]
+    assert found["n_refits"] == pipeline_run.settings.confidence_refits
+    assert set(found["margins"]) == set(FEATURE_COLUMNS) == set(found["firm"])
+    for f, value in body["shap_values"].items():
+        assert found["firm"][f] == (abs(value) > found["margins"][f])
+    # Not without the id, and not for values the refits never saw
+    assert (
+        client.post("/explain/shap", json={**call, "student_id": None}).json()["confidence"] is None
+    )
+    edited = {**call, "features": {**features, "attendance_rate": 0.123}}
+    assert client.post("/explain/shap", json=edited).json()["confidence"] is None
+
+
+def test_groups_and_interactions_add_up_to_the_explanation(client):
+    call = {"model": "rf", "features": STUDENT}
+    shap = client.post("/explain/shap", json=call).json()
+    assert sum(shap["groups"].values()) == pytest.approx(
+        sum(shap["shap_values"].values()), abs=1e-4
+    )
+    pairs = client.post("/explain/interactions", json=call).json()["pairs"]
+    sizes = [abs(p["effect"]) for p in pairs]
+    assert pairs and sizes == sorted(sizes, reverse=True)
+    flat = client.post("/explain/interactions", json={**call, "model": "logreg"}).json()
+    assert flat["pairs"] == []
+
+
+def test_a_rule_is_about_the_decision_made(client):
+    for features in (STUDENT, STRUGGLING):
+        call = {"model": "logreg", "features": features}
+        rule = client.post("/explain/rule", json=call).json()
+        assert (
+            rule["flagged_at_risk"] == client.post("/predict", json=call).json()["flagged_at_risk"]
+        )
+        assert 1 <= len(rule["conditions"]) <= 3 and rule["n_fitting"] >= 30
+        assert rule["precision_lower"] <= rule["precision"]
+
+
+def test_similar_students_are_groups(client):
+    body = client.post("/explain/similar", json={"features": STRUGGLING}).json()
+    assert min(body["n_succeeded"], body["n_others"]) >= 20
+    assert len(body["habits"]) == 6
+
+
+def test_new_results_are_served_or_say_how_to_get_them(client, pipeline_run, quality_run):
+    for path, name in (("confidence", "confidence"), ("methods", "methods")):
+        body = client.get(f"/explanation-{path}").json()
+        stored = pipeline_run.settings.metrics_dir / f"explanation_{name}.json"
+        assert body == json.loads(stored.read_text())
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(api, "svc", lambda: XaiService(quality_run.settings))
+        missing = client.get("/explanation-confidence")
+    assert missing.status_code == 404 and "xai-ed confidence" in missing.json()["detail"]
 
 
 def test_explanation_quality_is_served_when_the_truth_is_known(client, quality_run):

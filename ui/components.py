@@ -77,7 +77,8 @@ def inject_css() -> None:
     )
 
 
-def shap_bar_chart(feature_names, shap_vals, title="Local SHAP Contributions"):
+def shap_bar_chart(feature_names, shap_vals, title="Local SHAP Contributions", margins=None):
+    """One bar per feature; ``margins`` adds each value's range and fades the uncertain ones."""
     colors = ["#ef5350" if v < 0 else "#42a5f5" for v in shap_vals]
     fig = go.Figure(
         go.Bar(
@@ -85,13 +86,12 @@ def shap_bar_chart(feature_names, shap_vals, title="Local SHAP Contributions"):
             y=feature_names,
             orientation="h",
             marker_color=colors,
-            text=[f"{v:+.4f}" for v in shap_vals],
-            textposition="outside",
+            **_bar_labels(shap_vals, margins),
         )
     )
     fig.update_layout(
         title=title,
-        xaxis_title="SHAP value (calibrated log-odds of mastery; + = toward on track)",
+        xaxis_title="SHAP value (log-odds; + = toward on track)",
         height=380,
         margin={"l": 180, "r": 30, "t": 40, "b": 30},
         yaxis={"autorange": "reversed"},
@@ -100,8 +100,26 @@ def shap_bar_chart(feature_names, shap_vals, title="Local SHAP Contributions"):
     return fig
 
 
+def _bar_labels(values, margins):
+    if margins is None:
+        return {"text": [f"{v:+.4f}" for v in values], "textposition": "outside"}
+    firm = [abs(v) > m for v, m in zip(values, margins, strict=True)]
+    return {
+        # Labels at the end of a bar would sit on top of its range
+        "marker_opacity": [1.0 if f else 0.4 for f in firm],
+        "error_x": {"type": "data", "array": margins, "color": "#c3c2b7", "thickness": 1.5},
+        "customdata": [
+            [m, "holds" if f else "may point the other way"]
+            for m, f in zip(margins, firm, strict=True)
+        ],
+        "hovertemplate": "%{y}: %{x:+.3f} ± %{customdata[0]:.3f}<br>"
+        "Direction %{customdata[1]}<extra></extra>",
+    }
+
+
 def lime_bar_chart(feature_names, lime_vals, title="Local LIME Contributions"):
     colors = ["#ef5350" if v < 0 else "#66bb6a" for v in lime_vals]
+    reach = 1.45 * max(1e-9, *(abs(v) for v in lime_vals))  # room for the numbers
     fig = go.Figure(
         go.Bar(
             x=lime_vals,
@@ -114,10 +132,34 @@ def lime_bar_chart(feature_names, lime_vals, title="Local LIME Contributions"):
     )
     fig.update_layout(
         title=title,
-        xaxis_title="LIME weight (calibrated P(mastery))",
+        xaxis={"title": "LIME weight (+ = toward on track)", "range": [-reach, reach]},
         height=380,
         margin={"l": 180, "r": 30, "t": 40, "b": 30},
         yaxis={"autorange": "reversed"},
+        **DARK_LAYOUT,
+    )
+    return fig
+
+
+def group_chart(groups):
+    """One bar per group of reasons (``xai_ed.effects.group_attributions``)."""
+    fig = go.Figure(
+        go.Bar(
+            x=list(groups.values),
+            y=list(groups.index),
+            orientation="h",
+            marker_color=["#ef5350" if v < 0 else "#42a5f5" for v in groups.values],
+            text=[f"{v:+.2f}" for v in groups.values],
+            textposition="outside",
+            cliponaxis=False,
+        )
+    )
+    reach = max(abs(float(v)) for v in groups.values) * 1.25 or 1.0
+    fig.update_layout(
+        xaxis={"title": "Sum of SHAP values (+ = toward on track)", "range": [-reach, reach]},
+        yaxis={"autorange": "reversed", "automargin": True},
+        height=210,
+        margin={"l": 10, "r": 30, "t": 10, "b": 40},
         **DARK_LAYOUT,
     )
     return fig

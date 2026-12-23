@@ -108,3 +108,38 @@ def test_risk_tier_agrees_with_the_flag(threshold):
         assert (tier != "On track") == flagged
         if flagged:
             assert tier == ("High risk" if p < 0.5 else "Elevated risk")
+
+
+def test_values_and_rules_in_words():
+    from xai_ed.rules import Condition, Rule
+    from xai_ed.translator import describe_rule, describe_value
+
+    assert describe_value("attendance_rate", 0.724) == "72%"
+    assert describe_value("avg_quiz_score", 70.4) == "70/100"
+    assert describe_value("study_time_min", 180.2) == "180 min/wk"
+    assert describe_value("stress_index", 0.4) == "0.40"
+    assert describe_value("stress_index", float("nan")) == "not recorded"
+    conditions = (
+        Condition("attendance_rate", "at most", 0.6),
+        Condition("avg_quiz_score", "not recorded", float("nan")),
+        Condition("quiz_attempts", "more than", 3),
+    )
+    rule = Rule(conditions, True, 0.97, 0.95, 0.1, 60, True)
+    assert describe_rule(rule) == (
+        "attendance at most 60%, average quiz score not recorded and quiz attempts above 3 attempts"
+    )
+
+
+def test_the_instructor_report_marks_uncertain_factors():
+    from types import SimpleNamespace
+
+    values = shap_vector(attendance_rate=-0.8, avg_quiz_score=0.3)
+    margin = np.array(shap_vector(attendance_rate=0.2, avg_quiz_score=0.5))
+    confidence = SimpleNamespace(margin=margin, same_main_reason=0.75, n_refits=20, level=0.95)
+    text = summarize_for_instructor(
+        FEATURE_COLUMNS, FEATURE_VALUES, values, 0.4, "rf", threshold=0.8, confidence=confidence
+    )
+    assert "same main factor in 15 of 20 models" in text
+    lines = {line.split(".")[0].strip(): line for line in text.splitlines() if "SHAP=" in line}
+    assert "±0.2000  (lowers the estimate)" in lines["1"]
+    assert "±0.5000  (raises the estimate; uncertain)" in lines["2"]

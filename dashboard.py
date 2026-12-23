@@ -15,8 +15,9 @@ Pages (ui/pages/):
   8. Fairness Analysis  — group-level bias metrics with pass/fail indicators
   9. Explanation Quality — explanations and advice scored against the simulator's truth
  10. Explanation Checks — are explanations faithful and stable, on real students too
- 11. Research Metrics   — CV stability, SHAP vs LIME agreement, flip rates
- 12. Instructor Report  — technical view + downloadable JSON
+ 11. Other Explanations — a rule, similar students, interactions, effect curves, a small tree
+ 12. Research Metrics   — CV stability, SHAP vs LIME agreement, flip rates
+ 13. Instructor Report  — technical view + downloadable JSON
 
 The sidebar (model and student) is drawn here once and shared by every page through
 ``ui.context``; all artifacts are read through ``xai_ed.service.XaiService``.
@@ -49,6 +50,7 @@ PAGES = [
     ("fairness.py", "Fairness Analysis", "⚖️"),
     ("explanation_quality.py", "Explanation Quality", "🎯"),
     ("explanation_checks.py", "Explanation Checks", "🔁"),
+    ("other_explanations.py", "Other Explanations", "🧩"),
     ("research_metrics.py", "Research Metrics", "🔬"),
     ("instructor_report.py", "Instructor Report", "📋"),
 ]

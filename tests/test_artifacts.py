@@ -569,3 +569,43 @@ def test_the_explanations_are_checked_on_every_dataset(run):
         worth = checks["validity"]["checks"]
         for check in ("deletion", "sensitivity_n", "rank_agreement", "top_k_jaccard"):
             assert worth[check]["interval"][0] > 0, check
+
+
+def test_every_explanation_has_a_range_that_keeps_its_promise(run):
+    """explanation_confidence.json and the stores cover every model and test student."""
+    from xai_ed.confidence import confidence_store_path, load_confidence_store
+
+    result = run.svc.explanation_confidence()
+    names = run.svc.model_names
+    assert set(result["models"]) == set(names)
+    ids = set(run.svc.require_data().X_test.index)
+    for name in names:
+        store = load_confidence_store(confidence_store_path(run.svc.paths.explanations_dir, name))
+        assert store is not None and set(store.index) == ids
+        sid = store.index[0]
+        assert run.svc.student_confidence(name, sid, run.svc.require_data().X_test.loc[[sid]])
+    for name, m in result["validity"]["models"].items():
+        held = m["holds_average"]["mean"]
+        assert 0 <= held <= 1
+        if run.full:
+            assert held > 0.8, f"{name}: the ranges are too narrow"
+            assert m["wrong_if_firm"]["mean"] < 0.15
+    if run.full:
+        report = (run.settings.outputs_dir / "report.md").read_text()
+        assert "How sure is each explanation?" in report
+
+
+def test_other_explanations_cover_every_model(run):
+    """explanation_methods.json: rules hold for new students, and small trees come close."""
+    result = run.svc.explanation_methods()
+    assert set(result["models"]) == set(run.svc.model_names)
+    assert (run.settings.outputs_dir / "figures" / "effect_curves.png").exists()
+    for name, m in result["models"].items():
+        assert set(m["curves"]) == set(FEATURE_COLUMNS)
+        assert sum(m["groups"].values()) == pytest.approx(1)
+        if run.full:
+            assert m["rules"]["precision_test"] > 0.93, name
+            fit = m["tree"]["fidelity"][str(m["tree"]["leaves"])]
+            assert fit["same_decision"] > fit["same_decision_baseline"] + 0.1, name
+            assert m["curve_error"]["prereq_mastery"] < 1.0
+            assert result["similar"][name]["metrics"]["true_gain"] > 0.05

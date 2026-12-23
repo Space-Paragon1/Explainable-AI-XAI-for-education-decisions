@@ -8,19 +8,23 @@ import streamlit as st
 
 from ui.components import (
     FRIENDLY,
+    group_chart,
     lime_bar_chart,
     shap_bar_chart,
     top_k,
 )
 from ui.context import (
+    confidence_note,
     explanation_note,
     get_context,
     get_service,
+    student_confidence,
     student_lime,
     student_shap,
 )
 from xai_ed.agreement import compare
 from xai_ed.config import FEATURE_COLUMNS
+from xai_ed.effects import group_attributions
 from xai_ed.lime_explain import lime_weights_for_row
 
 ctx = get_context()
@@ -67,6 +71,8 @@ lcol1, lcol2 = st.columns(2)
 
 shap_vals, shap_base, shap_source = student_shap(selected_model_name, student_id, student_df)
 lime_vals = student_lime(selected_model_name, student_id, student_prob)
+confidence = student_confidence(selected_model_name, student_id, student_df)
+margin_of = {} if confidence is None else dict(zip(FEATURE_COLUMNS, confidence.margin, strict=True))
 
 with lcol1:
     shap_pairs = top_k(shap_vals, k=len(FEATURE_COLUMNS))
@@ -74,6 +80,7 @@ with lcol1:
         [FRIENDLY.get(f, f) for f, _ in shap_pairs],
         [v for _, v in shap_pairs],
         title=f"SHAP — Student {student_id}",
+        margins=[float(margin_of[f]) for f, _ in shap_pairs] if margin_of else None,
     )
     st.plotly_chart(fig, width="stretch")
     st.caption(
@@ -81,6 +88,8 @@ with lcol1:
         f"+ sum of SHAP values = this student's calibrated log-odds of mastery."
     )
 
+if confidence is not None:
+    st.info(confidence_note(confidence, shap_vals))
 if note := explanation_note(selected_model_name):
     st.info(note)
 
@@ -113,6 +122,16 @@ with lcol2:
             "LIME is precomputed for a sample of test students and this one is not in it. "
             "Use the button above to compute it now (a few seconds)."
         )
+
+# ── The same reasons in three groups ─────────────────────────────────────────
+st.markdown("---")
+st.markdown("#### The same reasons, in groups")
+groups = group_attributions(shap_vals, FEATURE_COLUMNS).iloc[0]
+st.plotly_chart(group_chart(groups), width="stretch")
+st.caption(
+    "The SHAP values above, added up. What the student does can change this week; what the "
+    "student knows takes longer; circumstances call for support, not for effort."
+)
 
 # ── Feature agreement table ──────────────────────────────────────────────
 if lime_vals is not None:

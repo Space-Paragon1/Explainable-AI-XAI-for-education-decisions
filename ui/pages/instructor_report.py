@@ -7,7 +7,7 @@ import json
 import pandas as pd
 import streamlit as st
 
-from ui.context import get_context, get_service, student_shap
+from ui.context import get_context, get_service, student_confidence, student_shap
 from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.translator import (
@@ -35,6 +35,7 @@ shap_vals_r, shap_base_r, shap_source_r = student_shap(selected_model_name, stud
 with st.spinner("Generating counterfactual for instructor report..."):
     cf = generate_counterfactual(model_pipeline, student_row.copy())
 
+confidence_r = student_confidence(selected_model_name, student_id, student_df)
 explainer_r = get_service().shap_explainer(selected_model_name)
 report = summarize_for_instructor(
     FEATURE_COLUMNS,
@@ -47,6 +48,7 @@ report = summarize_for_instructor(
     output_space=explainer_r.output_space,
     conformal=ctx.student_conformal,
     prediction_week=get_service().settings.prediction_week,
+    confidence=confidence_r,
 )
 st.code(report, language=None)
 st.caption(f"SHAP values for student {student_id} ({shap_source_r}).")
@@ -67,6 +69,11 @@ report_json = {
     "shap_output_space": explainer_r.output_space,
     "shap_base_value": float(shap_base_r),
     "shap_values": {f: float(v) for f, v in zip(FEATURE_COLUMNS, shap_vals_r, strict=True)},
+    # Half the width of each value's range; null when no refit has explained this student
+    "shap_margins": None
+    if confidence_r is None
+    else {f: float(m) for f, m in zip(FEATURE_COLUMNS, confidence_r.margin, strict=True)},
+    "same_main_reason": None if confidence_r is None else confidence_r.same_main_reason,
     "counterfactual": cf,
     "instructor_report": report,
 }

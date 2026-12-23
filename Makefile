@@ -35,7 +35,7 @@ CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/policy.py $(PKG)/data_loa
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
-.PHONY: all data train explain evaluate nested quality checks timeline missing fairness benchmark report verify pipeline-clean
+.PHONY: all data train explain evaluate nested quality checks confidence methods timeline missing fairness benchmark report verify pipeline-clean
 
 all: report explain ## Run every pipeline stage (cached)
 
@@ -46,6 +46,8 @@ evaluate: $(OUTPUTS_DIR)/metrics/metrics.json ## Test metrics with CIs, decision
 nested: $(OUTPUTS_DIR)/metrics/nested_cv.json ## Is tuning worth it? Nested cross-validation with Optuna
 quality: $(OUTPUTS_DIR)/metrics/explanation_quality.json ## Are the explanations and the advice right?
 checks: $(OUTPUTS_DIR)/metrics/explanation_checks.json ## Do the explanations hold up, on real students too?
+confidence: $(OUTPUTS_DIR)/metrics/explanation_confidence.json ## How sure is each student's explanation?
+methods: $(OUTPUTS_DIR)/metrics/explanation_methods.json ## Rules, a small tree, effect curves and related features
 timeline: $(OUTPUTS_DIR)/metrics/timeline.json ## How early can we predict? Models refitted at each week
 missing: $(OUTPUTS_DIR)/metrics/missing.json ## What do missing records cost? Each model trained four ways
 fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
@@ -97,6 +99,14 @@ $(OUTPUTS_DIR)/metrics/explanation_checks.json: $(STAMPS)/train $(OUTPUTS_DIR)/m
 		$(PKG)/inference.py $(wildcard $(PKG)/datasets/*.py) $(wildcard $(DATA_DIR)/external/*/*)
 	$(XAI) checks
 
+$(OUTPUTS_DIR)/metrics/explanation_confidence.json: $(STAMPS)/train $(PKG)/confidence.py $(PKG)/explanation_checks.py \
+		$(PKG)/groundtruth.py $(PKG)/agreement.py $(PKG)/explain.py $(PKG)/simulator.py $(PKG)/inference.py
+	$(XAI) confidence
+
+$(OUTPUTS_DIR)/metrics/explanation_methods.json: $(STAMPS)/train $(PKG)/methods.py $(PKG)/rules.py $(PKG)/effects.py \
+		$(PKG)/coalitions.py $(PKG)/groundtruth.py $(PKG)/agreement.py $(PKG)/explain.py $(PKG)/simulator.py
+	$(XAI) methods
+
 $(OUTPUTS_DIR)/metrics/timeline.json: $(STAMPS)/train $(PKG)/timeline.py $(PKG)/weekly.py $(PKG)/inference.py
 	$(XAI) timeline
 
@@ -112,7 +122,7 @@ $(OUTPUTS_DIR)/metrics/benchmarks.json: $(CONFIG) $(CORE_SRC) $(PKG)/benchmark.p
 		$(wildcard $(DATA_DIR)/external/*/*)
 	$(XAI) benchmark
 
-$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/benchmarks.json $(OUTPUTS_DIR)/metrics/explanation_quality.json $(OUTPUTS_DIR)/metrics/explanation_checks.json $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json
+$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/benchmarks.json $(OUTPUTS_DIR)/metrics/explanation_quality.json $(OUTPUTS_DIR)/metrics/explanation_checks.json $(OUTPUTS_DIR)/metrics/explanation_confidence.json $(OUTPUTS_DIR)/metrics/explanation_methods.json $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json
 	$(XAI) report > /dev/null
 
 verify: ## Check the artifacts of the current run (tests/test_artifacts.py)
@@ -164,7 +174,8 @@ notebooks: ## Execute every notebook against a small fresh run (what CI does)
 	env XAI_ED_N_STUDENTS=600 XAI_ED_LIME_N=20 XAI_ED_RUN_CV=false XAI_ED_CV_REPEATS=1 \
 	    XAI_ED_NESTED_FOLDS=2 XAI_ED_NESTED_REPEATS=1 XAI_ED_INNER_FOLDS=2 XAI_ED_TUNING_TRIALS=3 \
 	    XAI_ED_QUALITY_COHORTS=2 XAI_ED_CHECKS_STUDENTS=40 XAI_ED_CHECKS_REMOVAL_STUDENTS=10 \
-	    XAI_ED_CHECKS_REFITS=2 \
+	    XAI_ED_CHECKS_REFITS=2 XAI_ED_CONFIDENCE_REFITS=4 XAI_ED_CONFIDENCE_COURSES=2 \
+	    XAI_ED_METHODS_STUDENTS=40 XAI_ED_METHODS_RELATED=5 \
 	    $(MAKE) --no-print-directory all DATA_DIR=$(NB_RUN)/data OUTPUTS_DIR=$(NB_RUN)/outputs
 	env XAI_ED_DATA_DIR=$(NB_RUN)/data XAI_ED_OUTPUTS_DIR=$(NB_RUN)/outputs \
 	    $(PYTHON) -m pytest --nbmake --nbmake-timeout=900 notebooks -p no:cacheprovider

@@ -64,7 +64,7 @@ def test_dashboard_renders_without_errors(dashboard):
 
 
 def test_every_page_renders(dashboard):
-    assert len(PAGES) == 12
+    assert len(PAGES) == 13
     for page in PAGES:
         at = _open(dashboard, page)
         assert not _errors(at), (page, _errors(at))
@@ -276,3 +276,31 @@ def test_pages_say_how_far_to_trust_an_explanation(quality_dashboard, quality_ru
         if any("What this advice is worth" in i.value for i in at.info):
             return
     raise AssertionError("no student was told what the advice is worth")
+
+
+def test_shap_page_says_how_sure_an_explanation_is(dashboard):
+    at = _open(dashboard, "shap_explanations.py")
+    assert not _errors(at), _errors(at)
+    (note,) = [i.value for i in at.info if "How sure is this?" in i.value]
+    assert "stayed the main reason in" in note and "not whether the model is right" in note
+    assert any("in groups" in m.value for m in at.markdown)
+    at = _open(at, "instructor_report.py")
+    assert "Confidence   :" in at.code[0].value and "±" in at.code[0].value
+
+
+def test_other_explanations_render_for_every_model(quality_dashboard, quality_run):
+    at = _open(quality_dashboard, "other_explanations.py")
+    for name in quality_run.models:
+        at = at.sidebar.selectbox[0].set_value(name).run()
+        assert not _errors(at), (name, _errors(at))
+        assert any("of the time" in m.value for m in [*at.success, *at.warning])
+        assert "Similar, succeeded" in at.dataframe[0].value.columns
+        assert "P(mastery) about" in at.code[0].value
+    captions = " ".join(c.value for c in at.caption)
+    assert "truly raised" in captions and "Two kinds of SHAP value" in captions
+
+
+def test_other_explanations_work_with_gaps(dashboard):
+    at = _open(dashboard, "other_explanations.py")
+    assert not _errors(at), _errors(at)
+    assert len(at.dataframe) == 1

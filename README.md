@@ -89,6 +89,12 @@ counterfactual recommendations and group-level fairness auditing.
    them when the model is trained on other students, and does the model need them? The simulator
    then says what such checks are worth
    ([docs/explanation-checks.md](docs/explanation-checks.md)).
+16. **Every explanation says how sure it is** — each SHAP value has a range from models trained
+   on other halves of the students, and the dashboard fades the reasons that might as well
+   point the other way. A prediction can also be explained by a short rule, by what similar
+   students who succeeded did, by effect curves, by pairs of features and by a small tree, each
+   shown with how far it was measured to hold
+   ([docs/explanation-methods.md](docs/explanation-methods.md)).
 
 The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
 
@@ -136,6 +142,8 @@ make all
 | Nested CV | `make nested` | `outputs/metrics/nested_cv.json`: every model tuned inside each outer fold and scored on the part held out, against the hand-set hyperparameters (about 15 minutes on 8 cores) |
 | Quality | `make quality` | `outputs/metrics/explanation_quality.json` and a figure: every model's explanations and advice against the simulator's truth, on the test students and on 10 fresh courses, with hand-set and tuned hyperparameters (2 to 3 minutes on 8 cores) |
 | Checks | `make checks` | `outputs/metrics/explanation_checks.json` and a figure: are every model's explanations faithful to it, and stable when it is fitted again, on the simulated course and on the public datasets that have been fetched; and how well such checks find wrong explanations on 10 simulated courses (about 15 minutes for all on 8 cores, most of it on OULAD) |
+| Confidence | `make confidence` | `outputs/explanations/{model}_shap_confidence.parquet`: a range for every SHAP value of every test student, from 20 refits; `outputs/metrics/explanation_confidence.json`: whether the ranges hold what they promise, tested on 5 simulated courses (about 5 minutes on 8 cores) |
+| Methods | `make methods` | `outputs/metrics/explanation_methods.json` and a figure: rules, a small tree, effect curves, SHAP values that account for related features and the example of similar students, each tested (about a minute) |
 | Timeline | `make timeline` | `outputs/metrics/timeline.json`: every model refitted at weeks 1–6 and tested against week 6 |
 | Missing data | `make missing` | `outputs/metrics/missing.json`: every model trained four ways on records with gaps (no gaps, filled and flagged, filled only, complete records only) and tested on the same students |
 | Fairness | `make fairness` | `outputs/metrics/fairness.json`: group metrics per model on the audit students, with 95% intervals and the tolerances used |
@@ -164,6 +172,8 @@ uv run xai-ed nested --trials 50           # is tuning worth it?
 uv run xai-ed run --skip-nested --skip-checks   # without the two slowest stages
 uv run xai-ed quality                      # are the explanations and the advice right?
 uv run xai-ed checks                       # do the explanations hold up, on real students too?
+uv run xai-ed confidence                   # how sure is each student's explanation?
+uv run xai-ed methods                      # rules, a small tree, effect curves, each tested
 uv run xai-ed timeline                     # how early can we predict?
 uv run xai-ed run --week 3 --regen-data    # predict at the end of week 3
 uv run xai-ed missing                      # what do missing records cost?
@@ -453,7 +463,7 @@ XAI-ED/
 │   ├── settings.py          Every setting, from defaults, .env, environment or CLI
 │   ├── config.py            Paths, feature lists, model names
 │   ├── cli.py               `xai-ed`: one pipeline stage or all of them
-│   ├── pipeline.py          Stages: data → train → explain → evaluate → nested → quality → checks → timeline → missing → fairness → benchmark → report
+│   ├── pipeline.py          Stages: data → train → explain → evaluate → nested → quality → checks → confidence → methods → timeline → missing → fairness → benchmark → report
 │   ├── service.py           XaiService: verified models, data and explanations for the apps
 │   ├── manifest.py          Model manifests and SHA-256 verification
 │   ├── logs.py              Structured logging (text or JSON lines)
@@ -481,6 +491,11 @@ XAI-ED/
 │   ├── quality.py           The benchmark on every model, and on fresh courses
 │   ├── faithfulness.py      Checks that need no truth: deletion, insertion, sensitivity-n, refits
 │   ├── explanation_checks.py  Those checks on every model and dataset, and what they are worth
+│   ├── confidence.py        How sure is each SHAP value? Ranges from refits, and their test
+│   ├── coalitions.py        Exact Shapley values and interactions, also for related features
+│   ├── effects.py           Reasons in groups; effect curves (ICE, PDP, ALE)
+│   ├── rules.py             A rule per student, a small tree per model, similar students
+│   ├── methods.py           Those methods on every model, each tested
 │   ├── translator.py        Student view + instructor view text, risk tiers
 │   └── fairness.py          Group-level fairness metrics with intervals + SES auto-binning
 ├── app.py                   FastAPI REST API
@@ -496,6 +511,7 @@ XAI-ED/
 │   ├── datasets.md          The public datasets, and how to add your own
 │   ├── explanation-benchmark.md  Score your own model or explanation method against the truth
 │   ├── explanation-checks.md  Check explanations of students whose true reasons nobody knows
+│   ├── explanation-methods.md  How sure an explanation is, rules, curves, similar students
 │   ├── notebooks/           The same notebooks, rendered with their outputs
 │   └── images/              Dashboard screenshots, the leaderboard and the explanation figures
 ├── tests/                   pytest suite; golden texts in tests/golden/
@@ -505,9 +521,9 @@ XAI-ED/
 ├── outputs/                 Written by the pipeline (gitignored)
 │   ├── splits.json          Train/test/audit student IDs, seed, dataset SHA-256
 │   ├── models/              {model}.joblib + {model}.manifest.json
-│   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), nested_cv.json, explanation_quality.json, explanation_checks.json, timeline.json, missing.json, fairness.json, benchmarks.json
-│   ├── explanations/        SHAP/LIME Parquet stores, index.json, summary and shape PNGs
-│   ├── figures/             The leaderboard, explanation quality and checks, and figures saved by the notebooks
+│   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), nested_cv.json, explanation_quality.json, explanation_checks.json, explanation_confidence.json, explanation_methods.json, timeline.json, missing.json, fairness.json, benchmarks.json
+│   ├── explanations/        SHAP/LIME Parquet stores with the SHAP ranges, index.json, summary and shape PNGs
+│   ├── figures/             The leaderboard, explanation quality and checks, effect curves, and figures saved by the notebooks
 │   └── report.md            Summary of the run
 ├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility)
 ├── Makefile                 Cached pipeline and dev tasks (`make help`)
@@ -556,6 +572,12 @@ same Platt calibration as every other model.
 | SHAP (exact) | Global + local | All | Beeswarm PNG, per-student Parquet for every test student |
 | LIME | Local (+ global summary) | All (model-agnostic) | Summary PNG, per-student Parquet |
 | Counterfactual | Local | All | Minimal edits, steps taken, change in probability |
+| Ranges of the SHAP values | Local | All | Per-student Parquet: margin, share of refits that agree |
+| Rule (after anchors) | Local | All | At most three conditions that decide the prediction |
+| Similar students | Local | All | What those who succeeded did, as medians of groups |
+| Shapley interactions | Local | All | What pairs of features add together, exactly |
+| Effect curves (ALE, ICE) | Global | All | How the prediction changes with each feature |
+| Surrogate tree | Global | All | Eight leaves, with its fidelity on test students |
 
 Each is scored against the simulator's truth:
 [Are the explanations right?](#are-the-explanations-right) On real students, where nobody
@@ -953,6 +975,90 @@ was compared with how right the explanations are, over 14 models (seven, hand-se
   whose reasons change most after a refit are given a wrong one more often than those whose
   reasons hold still: 42% against 15% for LightGBM, 9% against 2% for the sparse GAM.
 
+### How sure is each explanation?
+
+Would another class have given a student the same reasons? Every model is fitted again on 20
+random halves of its training students. The spread of a SHAP value over the refits gives its
+95% range. A reason is *firm* when the range excludes zero: its direction holds up. The first
+two columns are about the 600 test students, the rest about 5 simulated courses, where models
+can be trained on any number of new classes and the truth is known.
+
+| Model | Firm reasons | Refits with the same main reason | Range holds the average of new classes | Range holds the truth | Wrong, if firm | Wrong, if not |
+|---|---|---|---|---|---|---|
+| Sparse GAM | 100% | 80% | 92% | 50% | 2% | 1% |
+| Logistic regression | 100% | 82% | 94% | 63% | 3% | – |
+| EBM | 89% | 67% | 96% | 79% | 1% | 6% |
+| Points scorecard | 62% | 66% | 90% | 49% | 1% | 17% |
+| Random Forest | 93% | 70% | 90% | 14% | 4% | 18% |
+| XGBoost | 66% | 56% | 93% | 89% | 4% | 16% |
+| LightGBM | 33% | 50% | 96% | 96% | 3% | 15% |
+
+- **The ranges keep their promise.** At a nominal 95%, they hold the average explanation of
+  models trained on new classes 90–96% of the time.
+- **They do not promise the truth.** The Random Forest is the clearest case: its ranges are
+  narrow, and hold the true effect 14% of the time, because it understates every effect
+  whichever students it learns from. A narrow range means "the data keep saying this", not
+  "this is so".
+- **Firm reasons are rarely wrong.** One of a student's top three reasons is wrong 1–4% of the
+  time when it is firm. When it is not, it is wrong 15–18% of the time for the scorecard and the
+  black boxes, and 6% for the EBM. The dashboard fades uncertain bars and the instructor report marks them.
+- **The models differ in how much they are sure of.** Two thirds of the reasons LightGBM gives
+  could as well point the other way; the sparse GAM's and logistic regression's all hold.
+
+### Other ways to explain
+
+| Model | Students a short rule explains | The rules hold for new students | Eight-leaf tree: same decision | Effect curves, distance from the truth | Following similar students, true gain |
+|---|---|---|---|---|---|
+| Sparse GAM | 91% | 97% | 84% (baseline 57%) | 0.13 | 14 [12, 15] |
+| Logistic regression | 90% | 96% | 80% (baseline 55%) | 0.14 | 13 [12, 14] |
+| EBM | 80% | 96% | 80% (baseline 59%) | 0.13 | 14 [13, 15] |
+| Points scorecard | 92% | 98% | 88% (baseline 54%) | 0.24 | 12 [11, 13] |
+| Random Forest | 38% | 98% | 80% (baseline 55%) | 0.16 | 13 [12, 14] |
+| XGBoost | 26% | 98% | 77% (baseline 50%) | 0.21 | 12 [11, 13] |
+| LightGBM | 36% | 99% | 76% (baseline 54%) | 0.22 | 11 [10, 12] |
+
+A rule has at most three conditions, and decides at least 95% of the training students who
+meet them the same way. The gain is the true rise in P(mastery), in points, when a flagged
+student does as the successful ones among similar students did.
+
+- **Models one can read can also be explained in a sentence.** Nine in ten predictions of the
+  sparse GAM and logistic regression follow from three facts or fewer, against a quarter to four
+  in ten for the black boxes. The rules hold for 96–99% of new students they apply to.
+- **A small tree is a sketch.** Eight leaves give the same decision as the model for 76–88% of
+  test students. It is shown with that number, never alone.
+- **A good example is worth something.** Following it, a flagged student truly gains 11 to 14
+  points. That is more than the advice XGBoost and LightGBM compute themselves truly gives
+  (9 and 6 points), and less than the glass boxes' (20 to 22, scorecard aside), though the
+  effort is not the same.
+
+![How each model's prediction changes with each feature, next to the truth](docs/images/effect_curves.png)
+
+Every model flattens the steep part of prerequisite mastery and misses how much high stress
+hurts. The black boxes also bend the curve of device reliability, which has no effect of its
+own.
+
+**Two meanings of "unknown".** SHAP values here ask what the *model does* with a feature. One can
+also ask what a feature *tells us* about the student, through everything it goes together with.
+Each kind scored against its own truth (Kendall's τ, 30 students):
+
+| Model | Right: what the model does | Right: what a feature tells us | Alike | Credit to device reliability |
+|---|---|---|---|---|
+| Sparse GAM | 0.72 [0.69, 0.75] | 0.73 [0.69, 0.77] | 0.71 | 0.0% / 2.3% |
+| Logistic regression | 0.72 [0.69, 0.75] | 0.74 [0.70, 0.79] | 0.71 | 0.3% / 2.7% |
+| EBM | 0.67 [0.61, 0.72] | 0.73 [0.69, 0.76] | 0.69 | 0.8% / 2.5% |
+| Points scorecard | 0.30 [0.25, 0.36] | 0.41 [0.35, 0.48] | 0.73 | 0.0% / 1.6% |
+| Random Forest | 0.51 [0.45, 0.56] | 0.55 [0.49, 0.61] | 0.68 | 2.5% / 3.0% |
+| XGBoost | 0.38 [0.30, 0.47] | 0.48 [0.40, 0.56] | 0.65 | 5.0% / 5.0% |
+| LightGBM | 0.35 [0.27, 0.43] | 0.47 [0.40, 0.53] | 0.57 | 5.1% / 4.7% |
+
+The second kind is somewhat closer to its truth, most of all for the boosted trees, because
+features that go together share the credit and errors even out. But it credits device
+reliability, which does nothing by itself, in every model, even a sparse GAM that never looks at
+it. So the dashboard uses the first kind: a student or an advisor asks what to change, and
+replacing a feature that only *tells* something changes nothing.
+[docs/explanation-methods.md](docs/explanation-methods.md) explains every method and runs them
+on a small example.
+
 ### Fairness Analysis
 
 Group-level metrics across three demographic axes (demographics are never model inputs):
@@ -990,7 +1096,7 @@ students can show that a model is unfair, but not that it is fair. The larger OU
 does settle some ([Real students](#real-students)). Mitigation is Phase 4 of the
 [roadmap](ROADMAP.md).
 
-### Dashboard (12 pages)
+### Dashboard (13 pages)
 
 Each page is its own module in `ui/pages/` with its own URL. The model and student chosen
 in the sidebar stay selected as you move between pages, and every page reads models,
@@ -1000,7 +1106,7 @@ data and stored explanations through the same verified service as the API.
 |------|----------|
 | Home | Project abstract, architecture, quick metrics |
 | Student Overview | Student picked by ID, "flagged for support" badge, calibrated probability, a "refer to an advisor" warning when the model cannot decide, student-friendly explanation, the student's weeks up to the prediction week, which records were not completed |
-| SHAP Explanations | Global SHAP and LIME, full 10-feature local SHAP, LIME for the selected student, how far to trust this model's explanations, whether SHAP and LIME agree about this student |
+| SHAP Explanations | Global SHAP and LIME, full 10-feature local SHAP with each value's range and the uncertain reasons faded, how often refitted models agree on the main reason, the reasons in three groups, LIME for the selected student, how far to trust this model's explanations, whether SHAP and LIME agree about this student |
 | Counterfactual | Smallest set of behaviour changes that reaches the threshold, and what this model's advice has truly been worth |
 | What-If Simulator | 10 sliders with live prediction; a value that can go unrecorded has a "recorded" box, so you can see what a missing survey or quiz does |
 | Model Comparison | At-risk metrics with 95% intervals, DeLong and McNemar tests (Holm-adjusted), the best glass box against the best black box and the points scorecard, each model's refer band and coverage, what tuning promised and delivered, how early each model can predict (ROC-AUC by week with intervals, against the true ceiling), what missing records cost each model, every policy's operating point, a what-if panel for costs and capacity, ROC, calibration and decision curves |
@@ -1008,8 +1114,9 @@ data and stored explanations through the same verified service as the API.
 | Fairness Analysis | Gender / first-gen / SES group metrics on the audit students with 95% intervals; each rule passes, fails or is undecided |
 | Explanation Quality | Are the reasons right and does the advice work, against the simulator's truth, with hand-set or tuned hyperparameters; the best glass box against the best black box; SHAP or LIME; whether each model finds the true interaction |
 | Explanation Checks | For the simulated course and each public dataset: would other training students have given the same reasons, do the reasons drive the prediction, does the model need them; and how well each check goes together with being right |
+| Other Explanations | For the student: a short rule that decides the prediction, what similar students who succeeded did, which features matter together. For the model: effect curves next to the truth, a small tree with its fidelity, what the model uses against what a feature tells us |
 | Research Metrics | CV stability, Brier decomposition, SHAP–LIME agreement (ranking, top 3 and direction, joined on `student_id`), counterfactual flip rates by tier |
-| Instructor Report | Technical report with the week the data was recorded, the conformal set, structural factors and a recommended action (an advisor first when the model cannot decide), downloadable JSON with the full SHAP vector |
+| Instructor Report | Technical report with the week the data was recorded, the conformal set, the range of each top factor and which are uncertain, structural factors and a recommended action (an advisor first when the model cannot decide), downloadable JSON with the full SHAP vector |
 
 The screenshots in `docs/images/` were taken before the Phase 0 changes and will be
 replaced.
@@ -1030,6 +1137,11 @@ replaced.
 | GET | `/leaderboard` | Every model on the simulated course and on the public datasets that have been fetched, and what each dataset is |
 | GET | `/explanation-quality` | Every model's explanations and advice against the simulator's truth; 404 when the data has no known truth |
 | GET | `/explanation-checks` | Every model's explanations checked without a known truth, on every dataset: faithful, stable, needed; and what the checks are worth; 404 when the stage has not run |
+| GET | `/explanation-confidence` | How firm every model's explanations are, and whether the ranges hold what they promise; 404 when the stage has not run |
+| GET | `/explanation-methods` | Rules, the small tree, effect curves and related features for every model, each tested; 404 when the stage has not run |
+| POST | `/explain/rule` | The few facts that decide a student's prediction, with precision and coverage |
+| POST | `/explain/similar` | What similar students who succeeded did, as medians of groups |
+| POST | `/explain/interactions` | Exact Shapley interaction values: which pairs of features matter together |
 | POST | `/fairness` | Group-level fairness analysis on the audit students, with 95% intervals |
 | POST | `/models/compare` | DeLong's ROC-AUC test and McNemar's test at a matched flag rate |
 
@@ -1054,7 +1166,10 @@ other feature. `/explain/lime` answers 422 for a student with a `null`, because 
 around the student's own values; `/explain/shap` explains the gap itself.
 
 `/explain/shap` also returns `shap_values` (all 10 features), `base_value`, `output_space`,
-`top_features`, `top_contributions` and `student_explanation`. A legacy `student_index`
+`top_features`, `top_contributions`, `groups` (the values added up over what the student does,
+knows and lives with) and `student_explanation`. With the `student_id` of a test student and
+their recorded features, `confidence` holds each value's margin, whether its direction is firm,
+and how often refitted models agree on the main reason; otherwise it is `null`. A legacy `student_index`
 field in the request is ignored.
 
 An unknown model name returns 404 with the list of available models. Endpoints that need
@@ -1260,15 +1375,15 @@ diffs show code changes only.
 
 ## Test Suite
 
-646 tests across 29 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+700 tests across 33 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
 |------|------:|----------|
-| `test_translator.py` | 67 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
+| `test_translator.py` | 69 | Student text never mentions stress/device, numbers or blaming words; instructor report routes structural factors; tiers agree with the flag |
 | `test_translator_golden.py` | 6 | Student and instructor texts for three risk profiles match the files in `tests/golden/` word for word |
 | `test_foundation.py` | 30 | Settings from the environment, hyperparameters reaching the classifier, logging, manifests and tamper detection, the service layer, byte-identical metrics, each pipeline stage, a warning when a kept dataset is not what the settings generate, the CLI |
-| `test_api.py` | 38 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison, the glass boxes, the conformal sets, the timeline, the missing-data comparison and nested cross-validation are served; the leaderboard covers every dataset; explanation quality and the explanation checks are served as written, or a 404 says why there is none; fairness is measured on the audit students, with intervals; each prediction's set agrees with the refer band; model comparison matches `metrics.json`; `null` accepted for record-based features and reported, a gap explained by SHAP and left alone by counterfactuals, LIME's 422 for a gap; 404/422 handling |
+| `test_api.py` | 48 | Every documented endpoint returns 2xx; prediction fields agree; SHAP adds up to the returned probability; saved intervals bracket live metrics; the truth comparison, the glass boxes, the conformal sets, the timeline, the missing-data comparison and nested cross-validation are served; the leaderboard covers every dataset; explanation quality and the explanation checks are served as written, or a 404 says why there is none; fairness is measured on the audit students, with intervals; each prediction's set agrees with the refer band; model comparison matches `metrics.json`; `null` accepted for record-based features and reported, a gap explained by SHAP and left alone by counterfactuals, LIME's 422 for a gap; 404/422 handling |
 | `test_calibration.py` | 18 | Platt fit, threshold meets the at-risk recall target, mean P(mastery) = base rate, no class weights, held-out calibration (ECE), forests predicting in a fixed order |
 | `test_explain.py` | 36 | Each model gets its exact explainer; SHAP adds up to the calibrated output for every model, stored SHAP equals live SHAP by ID, rows from another model are recomputed; interventional SHAP of the tree models equals brute force, also for students exactly on a split point |
 | `test_agreement.py` | 6 | Kendall's τ equals SciPy's with and without ties; top-k and direction measures by hand; a feature without effect is no reason; bootstrap intervals |
@@ -1276,11 +1391,15 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_quality.py` | 15 | Every model scored on every question with intervals that hold their estimate; finalists picked on prediction; identical results with any number of workers; skipped, and earlier results removed, when the truth is not known; the report section; the command line |
 | `test_faithfulness.py` | 14 | An exact explanation scores 1, a random one 0 and a reversed one less; the greedy order is the best of all orders; columns that are one reason leave together; identical refits agree fully and unrelated ones not at all; a nudge leaves yes/no columns and gaps alone; the example in `docs/explanation-checks.md` runs and prints what it says |
 | `test_explanation_checks.py` | 14 | Every model checked on every dataset with intervals that hold their estimate; refits on random halves without copies; the loss without the top reasons agrees with DeLong's test; identical results with any number of workers; the checks set against the truth on simulated courses; the report section; the command line |
+| `test_confidence.py` | 11 | The spread over halves is the standard error of a mean; a model that never changes is certain; shares count every case once and are left out when too few; every test student has ranges, used only for the same model and features; ranges hold what they promise on simulated courses; same numbers with one worker or two |
+| `test_coalitions.py` | 8 | Shapley values of a known game; exact values equal the simulator's truth and `ShapExplainer`; interactions add up and find only the true pair; conditional values match the closed form, keep the known values and stay in range |
+| `test_effects.py` | 6 | Every feature in one group and groups that add up; curves of a sum are its terms; ALE ignores what the model says where nobody is; grids hold recorded values only |
+| `test_rules.py` | 12 | Finds the rule a model uses, with one fact or two, and none for a coin flip; the rule applies to its student; a gap can be the reason; a tree imitates a tree; similar students are alike in what they cannot change, and never too few to hide among; the example in `docs/explanation-methods.md` runs |
 | `test_counterfactual.py` | 17 | Controllable features (no stress or device), flip logic, bounds, delta consistency, step limits; a batch gives every student the advice they get alone; a budget of steps is never exceeded |
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
 | `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
 | `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
-| `test_artifacts.py` | 25 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report on the audit students, nested cross-validation, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, a timeline that scores the trained models at the prediction week and weekly records that add up to each test student's features, a missing-data comparison that reuses the trained models, students with a gap whose SHAP adds up and who have no LIME rows, a leaderboard with every model and an interval on every number, explanation scores recomputed from the stored SHAP values, explanations checked on every dataset, portable metrics files |
+| `test_artifacts.py` | 27 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report on the audit students, nested cross-validation, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, a timeline that scores the trained models at the prediction week and weekly records that add up to each test student's features, a missing-data comparison that reuses the trained models, students with a gap whose SHAP adds up and who have no LIME rows, a leaderboard with every model and an interval on every number, explanation scores recomputed from the stored SHAP values, explanations checked on every dataset, portable metrics files |
 | `test_fairness.py` | 15 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection; intervals that match resampling students one by one, leave the estimates alone and narrow with more students; when a model passes, fails or is undecided |
 | `test_data_loader.py` | 13 | Stable IDs, split round-trip, stratification, three disjoint parts, an audit set taken from training and never from the test set, split files from before the audit set, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
 | `test_glassbox.py` | 25 | Closed-form SHAP equals brute-force Shapley values (all 1,024 coalitions) for the GAM, the scorecard and the EBM with its pairwise terms; terms add up; refits are identical; the GAM drops a noise feature and recovers a U shape and a line; its penalty comes from cross-validation; the scorecard's points are whole numbers from 0 to 5, its cut points round, its features capped; settings and a missing InterpretML; the report's verdicts |
@@ -1289,7 +1408,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_simulator.py` | 24 | The graph is acyclic and each equation sees only its parents; gender and device reliability have no direct effect; labels follow the true probability; true effects equal brute-force Shapley values and add up; the device loan changes only low-SES students and their descendants and never lowers anyone's chances; the new cohort shifts students, not mechanisms; a changed behaviour moves what it causes and nobody else |
 | `test_data_gen.py` | 41 | Shape, ranges, target balance, SES and first-gen gaps and reproducibility in every scenario; the legacy scenario reproduces the first simulator byte for byte |
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
-| `test_dashboard.py` | 18 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown; a student with a gap renders on every page, shown as "not recorded"; the tuning comparison; the fairness page says it measures the audit students; the leaderboard shows every dataset, or how to get one that is not here; explanation quality with hand-set and tuned models, the explanation checks on every dataset, and a note on how far to trust each explanation and each piece of advice |
+| `test_dashboard.py` | 21 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown; a student with a gap renders on every page, shown as "not recorded"; the tuning comparison; the fairness page says it measures the audit students; the leaderboard shows every dataset, or how to get one that is not here; explanation quality with hand-set and tuned models, the explanation checks on every dataset, and a note on how far to trust each explanation and each piece of advice |
 | `test_tuning.py` | 38 | The corrected t-test is the ordinary one without overlap and widens with it; repeated CV keeps its first repeat; nested CV and repeated CV give the same numbers with one worker or two; every search space holds valid hyperparameters, and exposing them changed no default; searches are seeded, the hand-set hyperparameters win ties, and no search sees the part it is scored on; promised and delivered gains add up; the stage, its options and its report; scrambling everything recorded about the audit students moves no metric, comparison or tuning result, only the fairness report |
 | `test_missing.py` | 31 | Only the four record-based features go missing, the survey's two together; seeded, inputs untouched; each record missing more often when its own value is worse, and gappy students more often at risk; skipped quizzes flatter the average, which is missing only when no quiz was taken; no missing data is the published dataset; complete data gives the same model bit for bit; flags only for features with gaps; every model predicts through gaps; SHAP keeps ten values and adds up; counterfactuals and LIME leave gaps alone; the texts ask for the record and never praise a gap; four strategies with reuse, tests and intervals; the stage skips and cleans up |
 | `test_datasets.py` | 33 | A valid table passes and every problem of a bad one is reported at once; demographics can never be features; your own adapter plugs in, and the example in `docs/datasets.md` runs; a download is kept only if its size and SHA-256 match, never overwrites and needs HTTPS; UCI grades appear only once they exist; changing everything recorded in OULAD after a week moves nothing the model sees at that week; OULAD features match a direct count; students who have left are not predicted; the command line |
@@ -1337,6 +1456,5 @@ stripping, mypy), so most problems are caught before a commit.
 
 ## Future Work
 
-See [ROADMAP.md](ROADMAP.md) for the phased plan: how sure each explanation is, shown next to
-it, fairness mitigation and recourse, user studies of the explanations, deployment and
-governance.
+See [ROADMAP.md](ROADMAP.md) for the phased plan: fairness mitigation and recourse, user studies of
+the explanations, deployment and governance.

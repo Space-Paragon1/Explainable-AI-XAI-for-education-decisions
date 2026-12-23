@@ -116,6 +116,12 @@ different main reason (the sparse GAM one in twelve). On simulated courses these
 together with being right without proving it, and students whose reasons change after a refit
 are the ones given wrong reasons more often.
 
+**After the third Phase 3 milestone (23 Dec 2026), Phase 3 is complete:** every SHAP value shown
+has a range from models trained on other halves of the students, and the dashboard fades the
+reasons that might as well point the other way. At a nominal 95% the ranges hold what new
+classes would give 90–96% of the time. They do not hold the truth: the Random Forest's narrow
+ranges miss it six times in seven. A reason that is firm is wrong 1–4% of the time.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -590,7 +596,7 @@ The eighth milestone, real data (2b), is done (22 Dec 2026):
 
 **Goal:** turn "we show SHAP and LIME" into "we can show these explanations are faithful, stable and useful". This phase is the project's clearest research contribution.
 
-**Status: in progress.** The first milestone, the ground-truth evaluation harness, is done
+**Status: complete (23 Dec 2026).** The first milestone, the ground-truth evaluation harness, is done
 (22 Dec 2026):
 - `xai_ed.groundtruth` is a benchmark that stands on its own: simulated courses, each feature's
   true effect on each student, and what truly happens to a student who follows a piece of
@@ -662,6 +668,37 @@ The second milestone, checks where the truth is not known, is done (22 Dec 2026)
   student; the refit agreement holds the hyperparameters fixed; and on real students a check can
   raise a warning but never prove an explanation right.
 
+The third milestone, how sure an explanation is and other ways to explain, is done (23 Dec 2026):
+- `xai_ed.confidence` gives every SHAP value a range. Each model is fitted again on 20 random
+  halves of its training students, whose spread estimates the standard error (the delete-half
+  jackknife). The stage `xai-ed confidence` stores the ranges per student and tests them on five
+  simulated courses. The SHAP page draws them, fades uncertain reasons and says how often the
+  main reason survives a refit; the instructor report and the API say the same.
+- The stage `xai-ed methods` adds, for every model: a rule per student with at most three
+  conditions, a tree of eight leaves with its fidelity, effect curves next to the truth, exact
+  Shapley interactions, conditional SHAP values, reasons in three groups, and what similar
+  students who succeeded did. A new dashboard page and three endpoints show them (API 3.9.0).
+  [docs/explanation-methods.md](docs/explanation-methods.md) explains each, and a test runs its
+  example. No new dependency.
+- Finding: **the ranges keep their promise, which is not the truth.** They hold the average
+  explanation of models trained on new classes 90–96% of the time, but the true effect only 14%
+  (Random Forest) to 96% (LightGBM) of the time. A model that understates every effect does so
+  whichever students it sees, so its narrow range is no comfort.
+- Finding: **firm reasons can be relied on more.** One of the top three reasons is wrong 1–4% of
+  the time when its range excludes zero. When it does not, 15–18% for the scorecard and the black
+  boxes and 6% for the EBM. For LightGBM two reasons in
+  three are not firm.
+- Finding: **glass boxes can be explained in a sentence.** A short rule decides 80–92% of their
+  predictions and 26–38% of the black boxes'; the rules hold for 96–99% of new students.
+- Finding: **an example is decent advice.** Doing as similar successful students did truly raises
+  a flagged student's P(mastery) by 11–14 points, more than XGBoost's and LightGBM's own
+  advice does, though the effort differs. Phase 4 compares advice at equal effort.
+- Finding: conditional SHAP values are somewhat closer to their own truth than interventional
+  ones, but they credit device reliability, which has no effect of its own, in every model. The
+  project keeps the interventional ones, which answer "what should change?".
+- Limits: the ranges hold the hyperparameters and the calibration slope fixed; the conditional
+  values assume a Gaussian copula; and the similar students are matched on three facts only.
+
 **Ground-truth evaluation harness**
 - [x] Global and local faithfulness: rank correlation and top-k precision between attributions and the simulator's true contributions, per model and per student.
 - [x] Counterfactual **validity under the true model**: does the recommended change actually raise the *true* p(mastery), not just the model's?
@@ -675,14 +712,14 @@ The second milestone, checks where the truth is not known, is done (22 Dec 2026)
 - [x] Consider OpenXAI or Quantus for standard implementations. Decided against both, see above.
 
 **Better explanation methods**
-- [ ] SHAP with interventional vs conditional backgrounds. SES makes features correlated, and the two answer different questions.
-  Part done: interventional and path-dependent SHAP are compared for the tree models, and
-  differ little (at most 0.06 τ). Truly conditional SHAP values are still to do.
-- [ ] Grouped attributions (behavior / prior knowledge / context), SHAP interaction values, PDP/ICE/ALE plots.
-- [ ] Anchors (rule explanations), a global surrogate tree with a fidelity score, and example-based explanations ("students like you who succeeded did …").
-- [ ] Uncertainty on attributions (bootstrap CIs), shown in the UI.
+- [x] SHAP with interventional vs conditional backgrounds. SES makes features correlated, and the two answer different questions.
+  Path-dependent SHAP is compared too, for the tree models, and differs little from
+  interventional (at most 0.06 τ).
+- [x] Grouped attributions (behavior / prior knowledge / context), SHAP interaction values, PDP/ICE/ALE plots.
+- [x] Anchors (rule explanations), a global surrogate tree with a fidelity score, and example-based explanations ("students like you who succeeded did …").
+- [x] Uncertainty on attributions (bootstrap CIs), shown in the UI. From random halves in place of bootstrap samples, for the reason given above.
 
-**Exit criteria:** an explanation-quality report is generated per model per dataset; the dashboard shows how confident each explanation is; the ground-truth benchmark is reusable as a standalone module.
+**Exit criteria:** an explanation-quality report is generated per model per dataset; the dashboard shows how confident each explanation is; the ground-truth benchmark is reusable as a standalone module. **All met.**
 
 ---
 

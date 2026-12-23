@@ -25,8 +25,10 @@ from pydantic import BaseModel, Field
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))  # run from a checkout without installing
 
+from xai_ed.confidence import is_firm
 from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS, TARGET_COLUMN
 from xai_ed.counterfactual import generate_counterfactual
+from xai_ed.effects import group_attributions
 from xai_ed.evaluate import compare_models as compare_two_models
 from xai_ed.evaluate import evaluate_binary
 from xai_ed.fairness import compute_fairness_metrics
@@ -34,9 +36,9 @@ from xai_ed.lime_explain import lime_weights_for_row
 from xai_ed.logs import configure_logging
 from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
-from xai_ed.translator import summarize_shap_to_text
+from xai_ed.translator import describe_rule, summarize_shap_to_text
 
-API_VERSION = "3.8.0"
+API_VERSION = "3.9.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -123,6 +125,20 @@ class PredictRequest(BaseModel):
 class ExplainSHAPRequest(BaseModel):
     model: str = Field("rf", examples=["rf"])
     features: StudentFeatures
+    student_id: str | None = Field(
+        None,
+        description="A test student's id adds how sure each SHAP value is, when the features "
+        "are the ones recorded for them",
+    )
+
+
+class ExplainRequest(BaseModel):
+    model: str = Field("rf", examples=["rf"])
+    features: StudentFeatures
+
+
+class SimilarRequest(BaseModel):
+    features: StudentFeatures
 
 
 class CounterfactualRequest(BaseModel):
@@ -182,11 +198,16 @@ async def root() -> dict[str, Any]:
             "GET  /",
             "GET  /models/metrics",
             "GET  /leaderboard",
+            "GET  /explanation-confidence",
+            "GET  /explanation-methods",
             "GET  /models/{name}/manifest",
             "POST /predict",
             "POST /explain/shap",
             "POST /explain/counterfactual",
             "POST /explain/lime",
+            "POST /explain/rule",
+            "POST /explain/similar",
+            "POST /explain/interactions",
             "POST /fairness",
             "POST /models/compare",
         ],
@@ -289,6 +310,33 @@ async def get_explanation_checks() -> dict[str, Any]:
     return checks
 
 
+@app.get("/explanation-confidence", summary="How sure are the explanations?")
+async def get_explanation_confidence() -> dict[str, Any]:
+    """
+    For every model, how firm its explanations of the test students are, and whether the
+    ranges keep their promise on simulated courses. 404 when the stage has not run.
+    """
+    result = svc().explanation_confidence()
+    if not result:
+        raise HTTPException(
+            status_code=404, detail="No explanation ranges. Run `xai-ed confidence` first."
+        )
+    return result
+
+
+@app.get("/explanation-methods", summary="Rules, a small tree and effect curves, each tested")
+async def get_explanation_methods() -> dict[str, Any]:
+    """
+    For every model: how often a short rule decides a prediction and whether it holds for new
+    students, a small tree that imitates the model and its fidelity, the effect curve of each
+    feature, and SHAP values that account for related features. 404 when the stage has not run.
+    """
+    result = svc().explanation_methods()
+    if not result:
+        raise HTTPException(status_code=404, detail="No results. Run `xai-ed methods` first.")
+    return result
+
+
 @app.get("/models/{name}/manifest", summary="Provenance of a trained model")
 async def get_manifest(name: str) -> dict[str, Any]:
     service = svc()
@@ -321,6 +369,9 @@ async def explain_shap(req: ExplainSHAPRequest) -> dict[str, Any]:
     LinearExplainer or the glass boxes' closed form take milliseconds). Values are in
     calibrated log-odds of mastery:
     ``base_value + sum(shap_values)`` equals the model's log-odds for this student.
+    ``groups`` adds them up over what the student does, knows and lives with. With the
+    ``student_id`` of a test student, ``confidence`` holds each value's margin (half its
+    range), whether its direction is firm, and how often refitted models agree.
     """
     service = svc()
     X = _validate_features(req.features)
@@ -350,8 +401,113 @@ async def explain_shap(req: ExplainSHAPRequest) -> dict[str, Any]:
         "shap_values": {f: round(v, 6) for f, v in zip(FEATURE_COLUMNS, shap_vals, strict=True)},
         "top_features": [f for f, _ in sorted_pairs[:5]],
         "top_contributions": [round(v, 6) for _, v in sorted_pairs[:5]],
+        "groups": {
+            g: round(float(v), 6)
+            for g, v in group_attributions(shap_vals, FEATURE_COLUMNS).iloc[0].items()
+        },
+        "confidence": _confidence(service, req, X, np.array(shap_vals)),
         "student_explanation": text,
         "source": "computed",
+    }
+
+
+def _confidence(
+    service: XaiService, req: ExplainSHAPRequest, X: pd.DataFrame, values: np.ndarray
+) -> dict[str, Any] | None:
+    """How sure a test student's SHAP values are; None for anyone no refit has explained."""
+    if req.student_id is None:
+        return None
+    found = service.student_confidence(req.model, req.student_id, X)
+    if found is None:
+        return None
+    firm = is_firm(values, found.margin)
+    return {
+        "level": found.level,
+        "n_refits": found.n_refits,
+        "same_main_reason": round(found.same_main_reason, 4),
+        "margins": {
+            f: round(float(m), 6) for f, m in zip(FEATURE_COLUMNS, found.margin, strict=True)
+        },
+        "firm": {f: bool(v) for f, v in zip(FEATURE_COLUMNS, firm, strict=True)},
+    }
+
+
+@app.post("/explain/rule", summary="The few facts that decide a student's prediction")
+async def explain_rule(req: ExplainRequest) -> dict[str, Any]:
+    """
+    A rule of at most three conditions the student meets. ``precision`` is the share of the
+    training students who meet it that the model decides the same way; ``found`` is false when
+    no rule reaches 95% with confidence, and the most precise one is returned.
+    """
+    service = svc()
+    X = _validate_features(req.features)
+    service.require_data()
+    rule = service.student_rule(req.model, X)
+    return {
+        "model": req.model,
+        "flagged_at_risk": rule.flagged,
+        "found": rule.found,
+        "rule": describe_rule(rule),
+        "conditions": [
+            {
+                "feature": c.feature,
+                "kind": c.kind,
+                "value": None if c.kind == "not recorded" else c.value,
+            }
+            for c in rule.conditions
+        ],
+        "precision": round(rule.precision, 4),
+        "precision_lower": round(rule.precision_lower, 4),
+        "coverage": round(rule.coverage, 4),
+        "n_fitting": rule.n_fitting,
+    }
+
+
+@app.post("/explain/similar", summary="What similar students who succeeded did")
+async def explain_similar(req: SimilarRequest) -> dict[str, Any]:
+    """
+    Medians over the training students most like this one in what they cannot change, those who
+    succeeded next to those who did not. Groups only: no individual student is described.
+    """
+    peers = svc().student_peers(_validate_features(req.features))
+    return {
+        "alike_on": peers.alike_on,
+        "n_succeeded": peers.n_succeeded,
+        "n_others": peers.n_others,
+        "habits": [
+            {
+                "feature": h["feature"],
+                "student": h["student"],
+                "succeeded": h["succeeded"],
+                "others": h["others"],
+                "stands_out": bool(h["stands_out"]),
+            }
+            for h in peers.habits.to_dict("records")
+        ],
+    }
+
+
+@app.post("/explain/interactions", summary="Which pairs of features matter together")
+async def explain_interactions(req: ExplainRequest) -> dict[str, Any]:
+    """
+    Exact Shapley interaction values in log-odds, strongest pair first: what a pair adds
+    beyond each feature on its own. Empty for a model that adds its features up.
+    """
+    service = svc()
+    X = _validate_features(req.features)
+    service.require_data()
+    values = service.student_interactions(req.model, X)
+    d = len(FEATURE_COLUMNS)
+    pairs = [
+        {"features": [FEATURE_COLUMNS[i], FEATURE_COLUMNS[j]], "effect": round(float(v), 6)}
+        for i in range(d)
+        for j in range(i + 1, d)
+        if abs(v := 2 * values[i, j]) > 1e-6
+    ]
+    return {
+        "model": req.model,
+        "pairs": sorted(pairs, key=lambda p: -abs(p["effect"])),
+        "main_effects": {f: round(float(values[i, i]), 6) for i, f in enumerate(FEATURE_COLUMNS)},
     }
 
 

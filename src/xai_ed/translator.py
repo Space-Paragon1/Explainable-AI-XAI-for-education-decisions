@@ -144,6 +144,40 @@ def _value(feature_values: Mapping[str, Any], feat: str) -> str:
     return f"{float(feature_values.get(feat, float('nan'))):.2f}"
 
 
+# Features recorded as a share of 0–1, shown as percentages
+SHARES = (
+    "practice_completion_rate",
+    "hint_usage_rate",
+    "attendance_rate",
+    "prereq_mastery",
+    "device_reliability",
+)
+
+
+def describe_value(feat: str, value: float) -> str:
+    """A feature's value with its unit: ``72%``, ``180 min/wk``, ``0.40``."""
+    if np.isnan(value):
+        return "not recorded"
+    if feat in SHARES:
+        return f"{value:.0%}"
+    unit = FEATURE_UNITS.get(feat, "")
+    text = f"{value:.2f}" if feat == "stress_index" else f"{value:.0f}"
+    return f"{text}{'' if unit.startswith('/') else ' '}{unit}".strip()
+
+
+def describe_rule(rule: Any) -> str:
+    """The conditions of a ``xai_ed.rules.Rule`` in words."""
+    parts = []
+    for c in rule.conditions:
+        name = FRIENDLY_NAMES.get(c.feature, c.feature)
+        if c.kind == "not recorded":
+            parts.append(f"{name} not recorded")
+        else:
+            verb = "at most" if c.kind == "at most" else "above"
+            parts.append(f"{name} {verb} {describe_value(c.feature, c.value)}")
+    return _join(parts)
+
+
 def _join(items: list[str]) -> str:
     if len(items) <= 1:
         return "".join(items)
@@ -217,6 +251,17 @@ def _conformal_lines(conformal: Mapping[str, Any] | None) -> list[str]:
     return [f"Conformal set: {shown} at {level:.0%} ({verdict})"]
 
 
+def _confidence_lines(confidence: Any) -> list[str]:
+    """How often refitted models agree on the main reason (none without refits)."""
+    if confidence is None:
+        return []
+    n = confidence.n_refits
+    return [
+        f"Confidence   : same main factor in {round(confidence.same_main_reason * n)} of {n} "
+        f"models trained on other halves of the students; ± is the {confidence.level:.0%} range"
+    ]
+
+
 def _missing_lines(feature_names: Sequence[str], feature_values: Mapping[str, Any]) -> list[str]:
     missing = [f for f in feature_names if _is_missing(feature_values, f)]
     if not missing:
@@ -237,6 +282,7 @@ def summarize_for_instructor(
     output_space: str = "calibrated log-odds of mastery",
     conformal: Mapping[str, Any] | None = None,
     prediction_week: int | None = None,
+    confidence: Any = None,
 ) -> str:
     """
     Technical explanation for instructors / academic advisors.
@@ -247,7 +293,9 @@ def summarize_for_instructor(
     action, and the counterfactual summary. A student the conformal set cannot decide
     is referred to an advisor before any automatic action. ``prediction_week`` adds when
     the data was recorded (the end of that week of the course). Values that were not
-    recorded (NaN) are shown as such, with the records they come from.
+    recorded (NaN) are shown as such, with the records they come from. ``confidence`` (a
+    ``xai_ed.confidence.StudentConfidence``) adds the range of each top factor, and says
+    which of them might as well point the other way.
     """
     tier = risk_tier(predicted_prob_mastery, threshold)
     flagged = predicted_prob_mastery < threshold
@@ -266,17 +314,21 @@ def summarize_for_instructor(
         *_conformal_lines(conformal),
         *_missing_lines(feature_names, feature_values),
         f"SHAP units   : {output_space} (+ = toward on track)",
+        *_confidence_lines(confidence),
         "",
         "Top 5 influential features (SHAP):",
     ]
 
+    margins = {} if confidence is None else dict(zip(feature_names, confidence.margin, strict=True))
     for rank, (feat, sv) in enumerate(top_factors, start=1):
         unit = "" if _is_missing(feature_values, feat) else FEATURE_UNITS.get(feat, "")
         direction = "raises" if sv > 0 else "lowers"
+        spread = f" ±{margins[feat]:.4f}" if feat in margins else ""
+        doubt = "; uncertain" if feat in margins and abs(sv) <= margins[feat] else ""
         lines.append(
             f"  {rank}. {FRIENDLY_NAMES.get(feat, feat):<28}"
             f"value={_value(feature_values, feat)} {unit:<10}"
-            f"SHAP={sv:+.4f}  ({direction} the estimate)"
+            f"SHAP={sv:+.4f}{spread}  ({direction} the estimate{doubt})"
         )
 
     lines.append("")
