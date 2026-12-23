@@ -405,9 +405,7 @@ The fourth milestone, uncertainty (the last 2c item), is done (17 Dec 2026):
   refer band runs from about 0.62 to 0.91 and holds 45–57% of students; the glass boxes refer
   the fewest. Sets with one outcome are right 79–81% of the time: coverage is not accuracy,
   because every student a set misses has a set with one outcome.
-- Open: the guarantee is marginal over students; Phase 4 should check coverage within each
-  group (SES, first-generation), where a model can be overconfident for exactly the students
-  fairness is about.
+- The guarantee is marginal over students. Phase 4 checked it within groups: it falls short for some.
 
 The fifth milestone, weekly trajectories and prediction time (part of 2a), is done
 (17 Dec 2026):
@@ -727,29 +725,62 @@ The third milestone, how sure an explanation is and other ways to explain, is do
 
 **Goal:** measure fairness properly, offer ways to improve it, and make sure the advice the system gives does not put extra burden on disadvantaged students.
 
+**Status: complete (23 Dec 2026).** Evidence for the exit criteria:
+- *Fairness report with intervals, intersectional groups and at least two mitigations:* `xai-ed equity`
+  counts missed support and needless flags for SES, first-generation status, gender and all three
+  together, with intervals, a permutation test and a minimum group size, and compares four remedies on
+  five fresh courses.
+- *Recourse-cost gap measured and reduced:* `xai-ed advice`. Low-SES students are asked for 1.5 to 1.9
+  times the effort; support from the institution removes 27–54% of the gap.
+- *Published:* [Model Card](docs/model-card.md), [Datasheet](docs/datasheet.md),
+  [responsible use](docs/responsible-use.md).
+
+Findings:
+- **Most of the gap would remain with perfect knowledge.** Deciding with the true probabilities leaves 15
+  and 16 points between SES thirds, as much as the models do. The groups are at risk at different
+  rates, so one threshold cannot treat both alike.
+- **The two harms fall on different groups.** At-risk high-SES students are missed more; low-SES and
+  first-generation students are flagged without need more. A single gap hides this.
+- **The simplest remedy is the best value**: a threshold per group, half way, takes 16 points to 9 at
+  almost no cost for logistic regression. It must know the group. Constrained training costs most and
+  does little for XGBoost, which memorises its training data.
+- **Cheaper advice has less to spare.** Holding plans to 90% agreement among refits makes them last for
+  tree models, but for logistic regression and the GAM the step-by-step advice still holds more often,
+  because it asks for more.
+- **"I cannot tell" is not equally reliable for all.** The conformal sets promise 90% over everyone. On
+  20,000 new students they hold for 84–89% of at-risk high-SES students and, scorecard aside, for 85–87% of
+  on-track low-SES ones. Sets calibrated per group would repair this, at the price of using the group.
+- Open: whether the "was missing" flags treat groups alike; the two harms on data with gaps.
+
 **Fairness measurement**
-- [ ] Move to Fairlearn's `MetricFrame`. Frame harms explicitly: **missed support** (at-risk students not flagged) and **stigma** (on-track students flagged). Equalized odds on both, plus calibration within groups.
-- [ ] Bootstrap CIs on every gap, a minimum group size, and **intersectional** groups (SES × first-gen × gender).
-  *Partly done in Phase 2:* every gap and every group's rates have intervals.
+- [x] Move to Fairlearn's `MetricFrame`. Frame harms explicitly: **missed support** (at-risk students not flagged) and **stigma** (on-track students flagged). Equalized odds on both, plus calibration within groups.
+  Written here, without Fairlearn: see
+  [decision 4](docs/decisions/0004-own-implementations.md).
+- [x] Bootstrap CIs on every gap, a minimum group size, and **intersectional** groups (SES × first-gen × gender).
+  Missed support cannot be judged for combinations of three groups with 600 audit students.
 - [x] Make tolerances configurable instead of hard-coded 0.10 / 0.80 ([fairness.py:135](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/src/fairness.py#L135)), and show "inconclusive" when the CI straddles the threshold.
-- [ ] Proxy audit: how well do the academic features predict SES or first-gen status? Do attributions differ systematically by group?
+- [x] Proxy audit: how well do the academic features predict SES or first-gen status? Do attributions differ systematically by group?
+  Low SES and first-generation status can be told with ROC-AUC 0.69, gender with 0.54.
 
 **Mitigation**
-- [ ] Pre-processing (reweighing), in-processing (`ExponentiatedGradient` with equalized odds) and post-processing (`ThresholdOptimizer`).
-- [ ] Plot the fairness–accuracy Pareto front so an institution chooses its trade-off explicitly and on the record.
+- [x] Pre-processing (reweighing), in-processing (`ExponentiatedGradient` with equalized odds) and post-processing (`ThresholdOptimizer`).
+- [x] Plot the fairness–accuracy Pareto front so an institution chooses its trade-off explicitly and on the record.
 
 **Recourse 2.0**
-- [ ] Replace greedy hill-climbing with **diverse** (DiCE) and **minimum-cost** (optimization-based) counterfactuals.
-- [ ] A per-feature effort/cost model, enforced immutable and non-actionable features, plausibility checks (stays in-distribution), and **causal recourse** that respects the Phase 2 DAG (Karimi et al., 2021).
-- [ ] Robustness: does the recourse still work after the model is retrained?
-- [ ] **Recourse-cost gap** by group as a first-class fairness metric (today: 6.8 vs 4.8 steps, low vs high SES).
-- [ ] Split recommendations into **student-actionable** levers (practice, attendance) and **institution-actionable** ones (device loans, flexible scheduling, tutoring), so structural problems get structural answers.
+- [x] Replace greedy hill-climbing with **diverse** (DiCE) and **minimum-cost** (optimization-based) counterfactuals.
+  Exhaustive search over at most three changes, up to three different plans.
+- [x] A per-feature effort/cost model, enforced immutable and non-actionable features, plausibility checks (stays in-distribution), and **causal recourse** that respects the Phase 2 DAG (Karimi et al., 2021).
+- [x] Robustness: does the recourse still work after the model is retrained?
+- [x] **Recourse-cost gap** by group as a first-class fairness metric (today: 6.8 vs 4.8 steps, low vs high SES).
+- [x] Split recommendations into **student-actionable** levers (practice, attendance) and **institution-actionable** ones (device loans, flexible scheduling, tutoring), so structural problems get structural answers.
 
 **Governance**
-- [ ] A **Model Card** and a **Datasheet** with intended use and explicit out-of-scope uses (no punitive use, no admissions or tracking decisions).
-- [ ] A regulatory note: FERPA/GDPR data handling, and an EU AI Act checklist. Systems that evaluate learning outcomes in education are listed as high-risk in Annex III, which brings risk management, logging, human oversight and transparency duties.
-- [ ] Human oversight: advisor overrides with logged reasons, and a contest route for students ("this doesn't reflect my situation").
-- [ ] Privacy experiments: differentially private training or DP synthetic data (`diffprivlib`), and k-anonymity on exports.
+- [x] A **Model Card** and a **Datasheet** with intended use and explicit out-of-scope uses (no punitive use, no admissions or tracking decisions).
+- [x] A regulatory note: FERPA/GDPR data handling, and an EU AI Act checklist. Systems that evaluate learning outcomes in education are listed as high-risk in Annex III, which brings risk management, logging, human oversight and transparency duties.
+  The duties for Annex III now apply from 2 December 2027.
+- [x] Human oversight: advisor overrides with logged reasons, and a contest route for students ("this doesn't reflect my situation").
+- [x] Privacy experiments: differentially private training or DP synthetic data (`diffprivlib`), and k-anonymity on exports.
+  Membership attack, private logistic regression at six levels, anonymised export.
 
 **Exit criteria:** a fairness report with CIs, intersectional groups and at least two mitigations compared; the recourse-cost gap is measured and reduced; Model Card and Datasheet are published.
 
@@ -759,28 +790,43 @@ The third milestone, how sure an explanation is and other ways to explain, is do
 
 **Goal:** go from a research dashboard to something advisors and students could actually use in a pilot.
 
+**Status: the software is done (23 Dec 2026); the sessions with advisors are not.** The first half of the
+exit criteria is met: Docker, access keys with roles, and an audit log ([operations](docs/operations.md)).
+The second half needs people: [the session guide](docs/pilot/usability-sessions.md) is ready. Open:
+- sessions with at least five advisors, and acting on what they find;
+- human raters for the texts, and native speakers for the Spanish and French ones;
+- a language model has not been tried with the narrative checks (none is needed: templates are the default);
+- LTI 1.3, which must be registered with and tested against a real Canvas or Moodle;
+- a full accessibility audit with a screen reader. Checked so far: every control has a label, colours that
+  colour-blind readers can tell apart, light and dark theme, and the student page on a phone.
+
 **Role-based experiences**
-- [ ] **Student:** encouraging, specific, two or three actions at most, no raw risk score by default, and a way to say "this is wrong".
-- [ ] **Advisor:** a caseload queue ranked by risk and actionability that respects capacity, a per-student brief, and override with reason.
-- [ ] **Equity officer:** fairness and recourse monitoring over time.
-- [ ] **Researcher:** today's tabs, kept as an expert mode.
+- [x] **Student:** encouraging, specific, two or three actions at most, no raw risk score by default, and a way to say "this is wrong".
+- [x] **Advisor:** a caseload queue ranked by risk and actionability that respects capacity, a per-student brief, and override with reason.
+- [x] **Equity officer:** fairness and recourse monitoring over time.
+- [x] **Researcher:** today's tabs, kept as an expert mode.
 - [ ] Accessibility: WCAG 2.1 AA, colour-blind-safe palettes, a light theme (today's charts hard-code a dark layout), mobile layouts.
 
 **Natural-language explanations**
 - [ ] LLM-generated narratives grounded **strictly** in the SHAP and recourse JSON.
-- [ ] Automatic faithfulness checks (every named factor and direction must match the attribution), reading-level control, multilingual output, and a template fallback.
+- [x] Automatic faithfulness checks (every named factor and direction must match the attribution), reading-level control, multilingual output, and a template fallback.
+  All planted mistakes are caught. They are worded like the templates, which is the easy case; 13 freely
+  worded sentences are judged rightly too.
 - [ ] Evaluate with both automatic checks and human raters.
 
 **API v1**
-- [ ] Versioned routes (`/v1`), typed response models, auth (API keys or OAuth2), rate limiting, request IDs.
-- [ ] Make CPU-bound endpoints plain `def` (run in FastAPI's threadpool). Today they are `async def` and block the event loop ([app.py:227](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/app.py#L227) onward).
-- [ ] A batch scoring endpoint, background jobs for slow explainers, `/healthz` and `/readyz`, Prometheus metrics.
-- [ ] Stop using test data as LIME's training distribution ([app.py:361](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/app.py#L361)).
+- [x] Versioned routes (`/v1`), typed response models, auth (API keys or OAuth2), rate limiting, request IDs.
+- [x] Make CPU-bound endpoints plain `def` (run in FastAPI's threadpool). Today they are `async def` and block the event loop ([app.py:227](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/app.py#L227) onward).
+- [x] A batch scoring endpoint, background jobs for slow explainers, `/healthz` and `/readyz`, Prometheus metrics.
+- [x] Stop using test data as LIME's training distribution ([app.py:361](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/app.py#L361)).
 
 **Integration and operations**
-- [ ] An LTI 1.3 tool for Canvas and Moodle; xAPI/Caliper event ingestion; validated CSV import.
-- [ ] Monitoring for data, calibration, fairness and explanation drift (Evidently or custom), with a retraining policy and model versioning.
-- [ ] PDF reports per student and per cohort.
+- [x] xAPI event ingestion (`xai-ed events`); validated CSV import.
+- [ ] An LTI 1.3 tool for Canvas and Moodle; Caliper events.
+- [x] Monitoring for data, calibration, fairness and explanation drift (Evidently or custom), with a retraining policy and model versioning.
+  `xai-ed monitor`. On simulated classes it raises a false alarm at most 5% of the time and always
+  notices a device-loan programme. A poorer cohort passes, rightly: the model still fits it.
+- [x] PDF reports per student and per cohort.
 
 **Exit criteria:** a pilot-ready deployment (Docker, auth, audit log); usability sessions with at least 5 advisors, with findings logged and acted on.
 
@@ -790,8 +836,14 @@ The third milestone, how sure an explanation is and other ways to explain, is do
 
 **Goal:** show it works with people, and make it easy for others to build on.
 
+**Status: prepared, not carried out (23 Dec 2026).** What can be written is written: the
+[protocol](docs/study/protocol.md) with its sample size, a [paper draft](docs/paper/paper.md) whose numbers come
+from the results, and the files of an open project. What is left needs the maintainer or other people:
+ethics approval, participants, submission, publishing the site and a demo, and the 1.0.0 release with a DOI.
+
 **Human-subjects study**
 - [ ] Pre-register on OSF and get IRB/ethics approval.
+  *Partly done:* the protocol is written.
 - [ ] Between-subjects conditions: no explanation, SHAP, counterfactual, LLM narrative.
 - [ ] Measures: decision accuracy, **appropriate reliance** (over- and under-reliance), trust calibration, time on task, and the System Causability Scale. Run with advisors and students.
 
@@ -801,10 +853,12 @@ The third milestone, how sure an explanation is and other ways to explain, is do
 3. How explanations affect advisor decisions (CHI, L@S or AIED).
 
 **Open-source maturity**
-- [ ] LICENSE (MIT or Apache-2.0), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, issue and PR templates.
+- [x] LICENSE (MIT or Apache-2.0), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, issue and PR templates.
 - [ ] Semver releases, a PyPI package (`xai-ed`), Conventional Commits. Today's history is mostly "New" and "Modified".
 - [ ] A docs site (MkDocs Material) with tutorials, API reference and architecture decision records.
+  *Partly done:* pages, decision records and `mkdocs.yml` exist; the site has not been built or published.
 - [ ] `CITATION.cff`, a Zenodo DOI per release, and `make paper` to regenerate every figure and table.
+  *Partly done:* all but the DOI.
 - [ ] A hosted demo (Hugging Face Spaces or Streamlit Community Cloud) on synthetic data.
 
 **Exit criteria:** user study completed; at least one paper submitted; v1.0.0 released with DOI; public benchmark and leaderboard online.

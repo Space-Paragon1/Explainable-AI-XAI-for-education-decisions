@@ -96,7 +96,25 @@ counterfactual recommendations and group-level fairness auditing.
    shown with how far it was measured to hold
    ([docs/explanation-methods.md](docs/explanation-methods.md)).
 
-The roadmap for the next phases is in [ROADMAP.md](ROADMAP.md).
+17. **Two harms, four remedies, and the price of each** — for every group: who is at risk and
+   missed, and who is flagged without need. Reweighing, constrained training and thresholds per
+   group are each measured on fresh courses, next to a model that knows the truth. No remedy is
+   applied silently: the trade-off is shown, and the choice is the institution's
+   ([docs/responsible-use.md](docs/responsible-use.md)).
+18. **Advice that counts the effort, and who has to make it** — the least effort that would help,
+   with knock-on effects, held against refitted models; how much more is asked of low-SES
+   students; and what the institution can do first.
+19. **People decide** — advisors overrule with a reason, students object and get an answer, and
+   both go into a log in which later changes show. Students, advisors, equity officers and
+   researchers each see their own pages.
+20. **Ready to try in a pilot** — access keys with roles, a versioned API, checks of every new class,
+   PDF briefs, texts in three languages checked against the explanation, and a
+   [Model Card](docs/model-card.md), [Datasheet](docs/datasheet.md) and
+   [operations guide](docs/operations.md).
+
+**The models that come with it are trained on simulated students. Do not use them on real ones.**
+What must happen first is in the [Model Card](docs/model-card.md#before-using-it-anywhere). The plan, and
+what is still open, is in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -174,6 +192,9 @@ uv run xai-ed quality                      # are the explanations and the advice
 uv run xai-ed checks                       # do the explanations hold up, on real students too?
 uv run xai-ed confidence                   # how sure is each student's explanation?
 uv run xai-ed methods                      # rules, a small tree, effect curves, each tested
+uv run xai-ed equity                       # who is missed or flagged without need; what helps?
+uv run xai-ed advice                       # the least effort that helps, and whom it burdens
+uv run xai-ed privacy                      # what do the models give away?
 uv run xai-ed timeline                     # how early can we predict?
 uv run xai-ed run --week 3 --regen-data    # predict at the end of week 3
 uv run xai-ed missing                      # what do missing records cost?
@@ -183,6 +204,11 @@ uv run xai-ed datasets                     # the public datasets, and which are 
 uv run xai-ed fetch oulad                  # download one (47 MB; uci_student is 41 KB)
 uv run xai-ed datasets --check oulad       # read it and validate every table
 uv run xai-ed benchmark                    # every model on every dataset that is here
+uv run xai-ed monitor class.csv --model ebm   # has a new class changed too much?
+uv run xai-ed events log.json class.csv …  # a class list from an xAPI log
+uv run xai-ed key add "Ana" --role advisor # an access key for the API and the dashboard
+uv run xai-ed oversight --export log.csv   # decisions and objections
+uv run xai-ed export shared.csv --k 10     # the dataset without IDs, demographics coarsened
 uv run xai-ed config                       # the effective settings, as JSON
 ```
 
@@ -216,6 +242,10 @@ make dashboard     # http://localhost:8501
 ```bash
 make api           # http://localhost:8000/docs
 ```
+
+Both are open to everyone until `XAI_ED_API_KEYS_FILE` is set, which is fine on your own computer and
+nowhere else. [docs/operations.md](docs/operations.md) covers keys, roles, class lists, monitoring and
+logs.
 
 ### 6. Docker
 
@@ -463,7 +493,7 @@ XAI-ED/
 │   ├── settings.py          Every setting, from defaults, .env, environment or CLI
 │   ├── config.py            Paths, feature lists, model names
 │   ├── cli.py               `xai-ed`: one pipeline stage or all of them
-│   ├── pipeline.py          Stages: data → train → explain → evaluate → nested → quality → checks → confidence → methods → timeline → missing → fairness → benchmark → report
+│   ├── pipeline.py          Stages: data → train → explain → evaluate → nested → quality → checks → confidence → methods → timeline → missing → fairness → equity → advice → privacy → benchmark → report
 │   ├── service.py           XaiService: verified models, data and explanations for the apps
 │   ├── manifest.py          Model manifests and SHA-256 verification
 │   ├── logs.py              Structured logging (text or JSON lines)
@@ -497,17 +527,42 @@ XAI-ED/
 │   ├── rules.py             A rule per student, a small tree per model, similar students
 │   ├── methods.py           Those methods on every model, each tested
 │   ├── translator.py        Student view + instructor view text, risk tiers
-│   └── fairness.py          Group-level fairness metrics with intervals + SES auto-binning
+│   ├── fairness.py          Group-level fairness metrics with intervals + SES auto-binning
+│   ├── equity.py            The two harms, their gaps, and the remedies
+│   ├── equity_audit.py      Those on every model, on fresh courses and against the truth
+│   ├── recourse.py          The least effort that helps: knock-on effects, refits, support first
+│   ├── recourse_audit.py    What that advice is truly worth, and the burden per group
+│   ├── privacy.py           Membership attack, differentially private model, anonymised export
+│   ├── responsible_report.py  Equity, advice and privacy in the report
+│   ├── access.py            Keys, roles, request limit
+│   ├── oversight.py         Decisions, objections and answers in an append-only log
+│   ├── caseload.py          Whom an advisor sees first, and which groups that reaches
+│   ├── narrative.py         An explanation in sentences (en, es, fr), and the checks on them
+│   ├── intake.py            A class list from a CSV, every mistake named
+│   ├── events.py            A class list from an xAPI activity log
+│   ├── monitoring.py        Is the model still right about a new class?
+│   ├── pdf.py               A page per student and per class
+│   ├── casework.py          All of these together, for the API and the dashboard
+│   └── web.py               Request IDs, limits, audit, metrics and background jobs
 ├── app.py                   FastAPI REST API
 ├── dashboard.py             Streamlit entry point: navigation and sidebar
 ├── ui/                      Dashboard context, shared components and charts
+│   ├── views.py             Which pages each role sees
 │   └── pages/               One module per page
 ├── scripts/
 │   ├── run_all.py           Same as `xai-ed run`
 │   ├── explain_student.py   Full report for one student, by ID
-│   └── render_notebooks.py  Execute the notebooks into docs/notebooks/
+│   ├── render_notebooks.py  Execute the notebooks into docs/notebooks/
+│   ├── paper.py             Put the results into the paper draft (`make paper`)
+│   └── study_power.py       How many people the advisor study needs
 ├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
-├── docs/
+├── docs/                    Also a website: `make docs`, settings in mkdocs.yml
+│   ├── model-card.md        What the models may be used for, how good they are, whom they fail
+│   ├── datasheet.md         The simulated course and the public datasets
+│   ├── responsible-use.md   Rules, trade-offs, privacy, and a checklist for the law
+│   ├── operations.md        Keys, roles, API, class lists, monitoring, logs
+│   ├── decisions/           Why it is built this way
+│   ├── pilot/, study/, paper/  Sessions with advisors, the study protocol, the paper draft
 │   ├── datasets.md          The public datasets, and how to add your own
 │   ├── explanation-benchmark.md  Score your own model or explanation method against the truth
 │   ├── explanation-checks.md  Check explanations of students whose true reasons nobody knows
@@ -521,8 +576,9 @@ XAI-ED/
 ├── outputs/                 Written by the pipeline (gitignored)
 │   ├── splits.json          Train/test/audit student IDs, seed, dataset SHA-256
 │   ├── models/              {model}.joblib + {model}.manifest.json
-│   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), nested_cv.json, explanation_quality.json, explanation_checks.json, explanation_confidence.json, explanation_methods.json, timeline.json, missing.json, fairness.json, benchmarks.json
-│   ├── explanations/        SHAP/LIME Parquet stores with the SHAP ranges, index.json, summary and shape PNGs
+│   ├── metrics/             metrics.json (test with CIs, policies, CV, tests), nested_cv.json, explanation_quality.json, explanation_checks.json, explanation_confidence.json, explanation_methods.json, timeline.json, missing.json, fairness.json, equity.json, advice.json, privacy.json, benchmarks.json
+│   ├── explanations/        SHAP/LIME Parquet stores with the SHAP ranges, advice per student, index.json, summary and shape PNGs
+│   ├── oversight/, audit/, monitoring/  Written while in use: decisions, requests, class checks. Back them up
 │   ├── figures/             The leaderboard, explanation quality and checks, effect curves, and figures saved by the notebooks
 │   └── report.md            Summary of the run
 ├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility)
@@ -532,6 +588,8 @@ XAI-ED/
 ├── Dockerfile               One image for the pipeline, API and dashboard
 ├── docker-compose.yml       pipeline → api (:8000) + dashboard (:8501)
 ├── .env.example             Every setting, documented
+├── .streamlit/config.toml   Dashboard theme
+├── CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, CHANGELOG.md, CITATION.cff
 └── ROADMAP.md               Phased plan
 ```
 
@@ -1093,10 +1151,55 @@ intervals on both sides of 0.80. On gender, which affects nothing in the simulat
 estimate passes but no interval clears all three limits. Across the 63 checks (seven models,
 three groups, three rules) 15 are clear fails, 48 are undecided and none is a clear pass: 600
 students can show that a model is unfair, but not that it is fair. The larger OULAD audit set
-does settle some ([Real students](#real-students)). Mitigation is Phase 4 of the
-[roadmap](ROADMAP.md).
+does settle some ([Real students](#real-students)).
 
-### Dashboard (13 pages)
+### Who is harmed, and what would help?
+
+Fairness rules say that groups are treated differently, not who suffers. `xai-ed equity` counts two
+harms: **missed support** (at risk, not flagged) and a **needless flag** (on track, flagged).
+
+- **At-risk high-SES students are missed more often** than low-SES ones: by 30 points for logistic
+  regression, 25 for LightGBM and 26 for the EBM, more than chance explains.
+- **First-generation students are flagged without need more often**, by 18 to 22 points in every model.
+- **Most of that gap would remain with perfect knowledge.** Deciding with the *true* probabilities leaves
+  15 and 16 points between SES thirds, because the groups are at risk at different rates.
+- **"I cannot tell" is less reliable for some.** The conformal sets hold the true outcome 90% of the time
+  over everyone, but for only 84–89% of at-risk high-SES students.
+
+![What each remedy removes from the gap, and what it costs](docs/images/fairness_tradeoff.png)
+
+A threshold per group, moved half way, takes the SES gap of logistic regression from 16 to 9 points at
+almost no cost, but must know a student's group to decide. Reweighing takes it to 8 for one point more
+harm, and need not know the group. Neither helps first-generation students much. **None is applied by
+default**: which harm matters more is for the institution to decide, and to write down.
+
+### Is the advice worth its effort, and who has to make it?
+
+`xai-ed advice` searches for the least effort (in places in the class) that brings a student over the
+threshold, counts what one habit does to others, and keeps only plans that 90% of refitted models agree
+with. On five simulated courses of 1,000 test students each:
+
+- **Advice for almost everyone.** It finds a plan for 89–97% of flagged students. The step-by-step
+  search manages 10% for the scorecard, 53–60% for the tree ensembles and 93–100% for the rest.
+- **More for the effort**, in every model but the scorecard: a true rise of 3.8 instead of 3.0 points per
+  10 places for logistic regression, 3.9 instead of 3.1 for the EBM.
+- **It holds for another class more often for tree models** (72% instead of 53% for the Random Forest), but
+  **less often for logistic regression** (77% instead of 90%), whose step-by-step advice asks for more
+  than it needs.
+- **Low-SES students are asked for 1.5 to 1.9 times as much** as high-SES ones. When the institution
+  first lends devices, tutors and eases deadlines, 27–54% of that gap goes away.
+
+### What do the models give away?
+
+An attacker who asks "was this student in the training data?" does hardly better than guessing against
+the glass boxes (ROC-AUC 0.52–0.53), and better against XGBoost and LightGBM (0.61) and the Random Forest
+(0.67). Differential privacy costs logistic regression little at ε = 5 (0.776 instead of 0.783).
+
+### Dashboard (16 pages)
+
+What you see depends on your role: from your access key or, without a key file, from *View as* in the
+sidebar. Students see My Page; advisors the Caseload and the pages about one student; equity officers the
+Equity Monitor and the results by group; researchers all the others. It follows your light or dark theme.
 
 Each page is its own module in `ui/pages/` with its own URL. The model and student chosen
 in the sidebar stay selected as you move between pages, and every page reads models,
@@ -1117,13 +1220,27 @@ data and stored explanations through the same verified service as the API.
 | Other Explanations | For the student: a short rule that decides the prediction, what similar students who succeeded did, which features matter together. For the model: effect curves next to the truth, a small tree with its fidelity, what the model uses against what a feature tells us |
 | Research Metrics | CV stability, Brier decomposition, SHAP–LIME agreement (ranking, top 3 and direction, joined on `student_id`), counterfactual flip rates by tier |
 | Instructor Report | Technical report with the week the data was recorded, the conformal set, the range of each top factor and which are uncertain, structural factors and a recommended action (an advisor first when the model cannot decide), downloadable JSON with the full SHAP vector |
+| Caseload | Whom to see first, by need or by effort, within today's capacity; a brief, the support to offer and plans per student; the decision with a reason; objections to answer; predictions for an uploaded class list |
+| My Page | For a student: strengths and next steps in plain words, in English, Spanish or French, without a score; what it is based on; a form to object, and the answer; PDF |
+| Equity Monitor | Who is missed or flagged without need, what each remedy would cost, whose effort the advice asks for, checks of new classes, how often advisors overrule the model |
 
-The screenshots in `docs/images/` were taken before the Phase 0 changes and will be
-replaced.
+An advisor's day, and what the same student reads (simulated students):
+
+| Caseload | My Page |
+|---|---|
+| ![The caseload: whom to see first, the next step and the support to offer](docs/images/dashboard-caseload.png) | ![The student's page: a strength, next steps, and a form to object](docs/images/dashboard-student-page.png) |
+
+![The Equity Monitor: who is missed and who is flagged without need, on simulated and on real students](docs/images/dashboard-equity-monitor.png)
+
+The other `dashboard-*.png` files in `docs/images/` were taken before Phase 0 and show results that have
+since been corrected.
 
 ---
 
 ## API Endpoints
+
+Every address below also starts with `/v1`, which is the one to use; those without it will go in version 5.
+With a key file set, each call needs a key whose role allows it.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -1144,6 +1261,13 @@ replaced.
 | POST | `/explain/interactions` | Exact Shapley interaction values: which pairs of features matter together |
 | POST | `/fairness` | Group-level fairness analysis on the audit students, with 95% intervals |
 | POST | `/models/compare` | DeLong's ROC-AUC test and McNemar's test at a matched flag rate |
+| POST | `/v1/batch`, `/v1/batch/csv` | Predictions for a class; rows that cannot be used come back with the reason |
+| POST, GET | `/v1/jobs/lime`, `/v1/jobs/{id}` | LIME in the background |
+| GET | `/v1/caseload` | Whom to see first |
+| GET | `/v1/students/{id}/narrative`, `/advice`, `/report.pdf` | One student in sentences, in plans, on paper |
+| POST | `/v1/decisions`, `/v1/students/{id}/contest`, `/v1/contests/{id}/answer` | Overrule, object, answer |
+| GET | `/v1/equity`, `/advice-quality`, `/privacy`, `/oversight`, `/monitoring`, `/class/report.pdf` | Results by group; nobody is named |
+| GET | `/healthz`, `/readyz`, `/metrics` | Alive, ready, Prometheus metrics |
 
 `/predict` and `/explain/shap` return:
 
@@ -1353,6 +1477,10 @@ or the step limit. The result includes `edits`, `steps_taken`, `delta_prob` and
 `threshold`. When behaviour changes alone cannot reach the threshold, the instructor report
 says structural support is likely needed.
 
+This is the simple search, kept for comparison. The Caseload, the student page and the first part of the
+Counterfactual page use the least-effort search of `xai_ed.recourse`
+([results](#is-the-advice-worth-its-effort-and-who-has-to-make-it)).
+
 A counterfactual says what would change the *model's* mind. What it would do for the student is
 measured separately: see [Are the explanations right?](#are-the-explanations-right)
 
@@ -1375,7 +1503,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-700 tests across 33 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+884 tests across 43 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1399,7 +1527,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_counterfactual_properties.py` | 8 | Hypothesis-generated students: edits stay in bounds, move each feature the allowed way and touch only controllable ones; P(mastery) never falls and steps are capped; the reported status agrees with the threshold and the edits reproduce the new probability |
 | `test_inference.py` | 15 | Vectorized metrics equal scikit-learn on generated inputs with heavy ties; DeLong equals its O(m·n) definition; bootstrap intervals are reproducible, bracket the estimate and narrow with more students; exact McNemar; Holm on a worked example |
 | `test_policy.py` | 15 | The cost threshold is the cheapest possible (brute force on generated cohorts); capacity and recall thresholds hit their targets; implied cost ratio; net benefit by its definition; each policy inside the calibrated model |
-| `test_artifacts.py` | 27 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report on the audit students, nested cross-validation, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, a timeline that scores the trained models at the prediction week and weekly records that add up to each test student's features, a missing-data comparison that reuses the trained models, students with a gap whose SHAP adds up and who have no LIME rows, a leaderboard with every model and an interval on every number, explanation scores recomputed from the stored SHAP values, explanations checked on every dataset, portable metrics files |
+| `test_artifacts.py` | 31 | The written run: split, models and manifests, calibration, stored SHAP equal to live SHAP, LIME rows, fairness report on the audit students, nested cross-validation, intervals, policies and pairwise tests, each model against the true probabilities, the glass boxes' descriptions and plots, a head-to-head test whose champions were picked on training data, a scorecard whose points cut-off flags exactly the students the model flags, conformal sets rebuilt from the models and served unchanged by the API, a timeline that scores the trained models at the prediction week and weekly records that add up to each test student's features, a missing-data comparison that reuses the trained models, students with a gap whose SHAP adds up and who have no LIME rows, a leaderboard with every model and an interval on every number, explanation scores recomputed from the stored SHAP values, explanations checked on every dataset, portable metrics files |
 | `test_fairness.py` | 15 | Binning, group metric keys, DI ratio range, SES auto-bin, known-gap detection; intervals that match resampling students one by one, leave the estimates alone and narrow with more students; when a model passes, fails or is undecided |
 | `test_data_loader.py` | 13 | Stable IDs, split round-trip, stratification, three disjoint parts, an audit set taken from training and never from the test set, split files from before the audit set, students matched by ID when rows are shuffled, changed-data warning, unknown IDs, legacy CSVs |
 | `test_glassbox.py` | 25 | Closed-form SHAP equals brute-force Shapley values (all 1,024 coalitions) for the GAM, the scorecard and the EBM with its pairwise terms; terms add up; refits are identical; the GAM drops a noise feature and recovers a U shape and a line; its penalty comes from cross-validation; the scorecard's points are whole numbers from 0 to 5, its cut points round, its features capped; settings and a missing InterpretML; the report's verdicts |
@@ -1408,11 +1536,21 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_simulator.py` | 24 | The graph is acyclic and each equation sees only its parents; gender and device reliability have no direct effect; labels follow the true probability; true effects equal brute-force Shapley values and add up; the device loan changes only low-SES students and their descendants and never lowers anyone's chances; the new cohort shifts students, not mechanisms; a changed behaviour moves what it causes and nobody else |
 | `test_data_gen.py` | 41 | Shape, ranges, target balance, SES and first-gen gaps and reproducibility in every scenario; the legacy scenario reproduces the first simulator byte for byte |
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
-| `test_dashboard.py` | 21 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown; a student with a gap renders on every page, shown as "not recorded"; the tuning comparison; the fairness page says it measures the audit students; the leaderboard shows every dataset, or how to get one that is not here; explanation quality with hand-set and tuned models, the explanation checks on every dataset, and a note on how far to trust each explanation and each piece of advice |
+| `test_dashboard.py` | 28 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown; a student with a gap renders on every page, shown as "not recorded"; the tuning comparison; the fairness page says it measures the audit students; the leaderboard shows every dataset, or how to get one that is not here; explanation quality with hand-set and tuned models, the explanation checks on every dataset, and a note on how far to trust each explanation and each piece of advice |
 | `test_tuning.py` | 38 | The corrected t-test is the ordinary one without overlap and widens with it; repeated CV keeps its first repeat; nested CV and repeated CV give the same numbers with one worker or two; every search space holds valid hyperparameters, and exposing them changed no default; searches are seeded, the hand-set hyperparameters win ties, and no search sees the part it is scored on; promised and delivered gains add up; the stage, its options and its report; scrambling everything recorded about the audit students moves no metric, comparison or tuning result, only the fairness report |
 | `test_missing.py` | 31 | Only the four record-based features go missing, the survey's two together; seeded, inputs untouched; each record missing more often when its own value is worse, and gappy students more often at risk; skipped quizzes flatter the average, which is missing only when no quiz was taken; no missing data is the published dataset; complete data gives the same model bit for bit; flags only for features with gaps; every model predicts through gaps; SHAP keeps ten values and adds up; counterfactuals and LIME leave gaps alone; the texts ask for the record and never praise a gap; four strategies with reuse, tests and intervals; the stage skips and cleans up |
 | `test_datasets.py` | 33 | A valid table passes and every problem of a bad one is reported at once; demographics can never be features; your own adapter plugs in, and the example in `docs/datasets.md` runs; a download is kept only if its size and SHA-256 match, never overwrites and needs HTTPS; UCI grades appear only once they exist; changing everything recorded in OULAD after a week moves nothing the model sees at that week; OULAD features match a direct count; students who have left are not predicted; the command line |
 | `test_benchmark.py` | 12 | The latest cohort is held out with nobody on both sides, and one person's rows share a fold; an interval on every metric; finalists picked on training data and compared by DeLong's test; the same students followed from week to week; identical results with any number of workers; a dataset that is not here is listed, not evaluated; the leaderboard in the report and its figure |
+| `test_equity.py` | 13 | Harms and gaps by hand; the permutation test finds a planted gap and no other; reweighing removes the tie between group and outcome; the constrained classifier meets its limit; thresholds per group; proxies; sets checked within groups |
+| `test_recourse.py` | 13 | The plan found is the cheapest of all; knock-on effects follow the graph; plans keep to what students can change and what students do; support first; robust plans convince the refits; effort and burden by hand |
+| `test_oversight.py` | 7 | Overruling needs a reason; any change to a past line shows; objections stay open until answered; many writers at once lose nothing |
+| `test_access.py` | 5 | Only hashes are stored; a revoked key stops working; students see only themselves; the request limit |
+| `test_narrative.py` | 31 | Texts in three languages pass their own checks; every kind of planted mistake is caught; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
+| `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
+| `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
+| `test_events.py` | 6 | An activity log adds up to the features; nothing after the prediction week is used; silent students stay in the list; voided and unusable statements |
+| `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
+| `test_docs.py` | 31 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
 dataset in a temporary folder, with records missing not at random, so they all meet
@@ -1456,5 +1594,7 @@ stripping, mypy), so most problems are caught before a commit.
 
 ## Future Work
 
-See [ROADMAP.md](ROADMAP.md) for the phased plan: fairness mitigation and recourse, user studies of
-the explanations, deployment and governance.
+The software is there; what is missing needs people: sessions with advisors
+([guide](docs/pilot/usability-sessions.md)), the study of whether explanations help them decide
+([protocol](docs/study/protocol.md)), native speakers for the Spanish and French texts, and an LTI
+connection tested against a real learning platform. See [ROADMAP.md](ROADMAP.md).

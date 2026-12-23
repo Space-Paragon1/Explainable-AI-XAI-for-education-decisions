@@ -1,0 +1,39 @@
+# The documentation as a website: make docs (needs uv; downloads MkDocs Material when first run)
+site_name: XAI-ED
+site_description: Explanations and advice that can be checked, for educational early warning
+repo_url: https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions
+docs_dir: docs
+exclude_docs: |
+  *.in
+  notebooks/
+theme:
+  name: material
+  font: false  # no fonts from another server
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+markdown_extensions:
+  - tables
+  - attr_list
+  - pymdownx.superfences
+  - pymdownx.tasklist
+nav:
+  - Home: index.md
+  - Use it responsibly:
+      - Model Card: model-card.md
+      - Datasheet: datasheet.md
+      - Responsible use: responsible-use.md
+  - Run it: operations.md
+  - Methods:
+      - Explanation benchmark: explanation-benchmark.md
+      - Explanation checks: explanation-checks.md
+      - Explanation methods: explanation-methods.md
+      - Datasets: datasets.md
+  - Decisions: decisions/README.md
+  - Research:
+      - Usability sessions: pilot/usability-sessions.md
+      - Study protocol: study/protocol.md
+      - Papers: paper/README.md
+      - Paper draft: paper/paper.md

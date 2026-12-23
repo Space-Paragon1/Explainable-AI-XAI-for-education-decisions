@@ -1,0 +1,21 @@
+name: An idea
+description: Something the project could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Who needs this, and what for?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What could it look like?
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: It does not punish, select or track students (see the Model Card)
+          required: true

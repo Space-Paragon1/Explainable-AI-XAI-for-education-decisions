@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+title: "XAI-ED: explanations and advice that can be checked, for educational early warning"
+message: "If you use this software, please cite it."
+type: software
+authors:
+  - family-names: Umeasalugo
+    given-names: Alex Chidera
+repository-code: "https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions"
+license: MIT
+keywords:
+  - explainable AI
+  - learning analytics
+  - early warning
+  - algorithmic recourse
+  - fairness
