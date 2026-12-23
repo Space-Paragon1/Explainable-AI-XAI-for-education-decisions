@@ -393,14 +393,22 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
             capacity=self.capacity,
         )
 
-    def fit(self, X, y):
+    def fit(self, X, y, sample_weight=None):
+        """
+        ``sample_weight`` weighs the students for the base model only (not every model takes
+        it); calibration and threshold are always about the students as they are.
+        """
         X = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X)
         y = pd.Series(np.asarray(y).astype(int), index=X.index)
+
+        def fit_base(rows):
+            extra = {} if sample_weight is None else {"clf__sample_weight": sample_weight[rows]}
+            return predict_in_tree_order(clone(self.base).fit(X.iloc[rows], y.iloc[rows], **extra))
 
         skf = StratifiedKFold(n_splits=self.cv, shuffle=True, random_state=self.random_state)
         oof_score = np.empty(len(X), dtype=float)
         for tr, va in skf.split(X, y):
-            fold_model = predict_in_tree_order(clone(self.base).fit(X.iloc[tr], y.iloc[tr]))
+            fold_model = fit_base(tr)
             oof_score[va] = base_score(fold_model, X.iloc[va])
 
         self.platt_a_, self.platt_b_ = fit_platt(oof_score, y.to_numpy())
@@ -422,7 +430,7 @@ class CalibratedModel(ClassifierMixin, BaseEstimator):
             "mastery_rate": float(y.mean()),
         }
 
-        self.base_ = predict_in_tree_order(clone(self.base).fit(X, y))
+        self.base_ = fit_base(np.arange(len(X)))
         self.score_space_ = score_space(self.base_)
         self.background_ = X.sample(
             n=min(self.background_size, len(X)), random_state=self.random_state

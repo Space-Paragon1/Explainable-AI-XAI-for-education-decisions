@@ -4,6 +4,10 @@ dashboard.py — Interactive Streamlit dashboard for XAI-ED.
 Run with:
     streamlit run dashboard.py
 
+What is shown depends on who is looking (``xai_ed.access``): a student sees My Page, an
+advisor the Caseload and the pages about one student, an equity officer the Equity Monitor
+and the results by group, and a researcher everything below.
+
 Pages (ui/pages/):
   1. Home               — project overview, architecture, quick stats
   2. Student Overview   — prediction badge, probability, feature table, explanation
@@ -18,6 +22,9 @@ Pages (ui/pages/):
  11. Other Explanations — a rule, similar students, interactions, effect curves, a small tree
  12. Research Metrics   — CV stability, SHAP vs LIME agreement, flip rates
  13. Instructor Report  — technical view + downloadable JSON
+     My Page            — a student's own page: plain words, next steps, "this is wrong"
+     Caseload           — whom to see first, a brief per student, decisions with reasons
+     Equity Monitor     — who is missed or flagged without need, burden, drift, oversight
 
 The sidebar (model and student) is drawn here once and shared by every page through
 ``ui.context``; all artifacts are read through ``xai_ed.service.XaiService``.
@@ -36,25 +43,10 @@ for _p in (PROJECT_ROOT, PROJECT_ROOT / "src"):  # run from a checkout without i
         sys.path.insert(0, str(_p))
 
 from ui.components import inject_css
-from ui.context import render_sidebar
+from ui.context import render_sidebar, seen, sign_in
+from ui.views import ABOUT_A_STUDENT, PAGES, VIEWS
 
 PAGES_DIR = PROJECT_ROOT / "ui" / "pages"
-PAGES = [
-    ("home.py", "Home", "🏠"),
-    ("student_overview.py", "Student Overview", "👤"),
-    ("shap_explanations.py", "SHAP Explanations", "🔍"),
-    ("counterfactual.py", "Counterfactual", "🔄"),
-    ("what_if.py", "What-If Simulator", "🎛️"),
-    ("model_comparison.py", "Model Comparison", "📊"),
-    ("leaderboard.py", "Leaderboard", "🏆"),
-    ("fairness.py", "Fairness Analysis", "⚖️"),
-    ("explanation_quality.py", "Explanation Quality", "🎯"),
-    ("explanation_checks.py", "Explanation Checks", "🔁"),
-    ("other_explanations.py", "Other Explanations", "🧩"),
-    ("research_metrics.py", "Research Metrics", "🔬"),
-    ("instructor_report.py", "Instructor Report", "📋"),
-]
-
 st.set_page_config(
     page_title="XAI-ED Dashboard",
     page_icon="🎓",
@@ -63,11 +55,17 @@ st.set_page_config(
 )
 inject_css()
 
+st.sidebar.markdown("## 🎓 XAI-ED")
+caller = sign_in()
+by_file = {file: (file, title, icon) for file, title, icon in PAGES}
+shown = [by_file[f] for f in VIEWS[caller.role]] if caller.role in VIEWS else PAGES
 navigation = st.navigation(
     [
         st.Page(PAGES_DIR / file, title=title, icon=icon, default=(i == 0))
-        for i, (file, title, icon) in enumerate(PAGES)
+        for i, (file, title, icon) in enumerate(shown)
     ]
 )
-render_sidebar()
+ctx = render_sidebar(pick_student=navigation.title != "Caseload")
+if navigation.title in ABOUT_A_STUDENT:
+    seen(navigation.title, ctx.student_id)
 navigation.run()

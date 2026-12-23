@@ -6,25 +6,37 @@ Run with:
 
 Interactive docs at:
     http://127.0.0.1:8000/docs
+
+Everything lives under ``/v1``. The addresses without it are the older ones, kept for scripts
+written before; they have the same rules. With ``XAI_ED_API_KEYS_FILE`` set, every request
+except the health checks needs a key (``Authorization: Bearer …``), and its role decides what
+it may do (``xai_ed.access``). Endpoints are plain functions, so FastAPI runs them in worker
+threads and a slow explanation does not hold up the others.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))  # run from a checkout without installing
 
+from xai_ed.access import Caller, RateLimiter
+from xai_ed.casework import Casework, UnknownStudentError
 from xai_ed.confidence import is_firm
 from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS, TARGET_COLUMN
 from xai_ed.counterfactual import generate_counterfactual
@@ -32,33 +44,48 @@ from xai_ed.effects import group_attributions
 from xai_ed.evaluate import compare_models as compare_two_models
 from xai_ed.evaluate import evaluate_binary
 from xai_ed.fairness import compute_fairness_metrics
+from xai_ed.intake import MAX_BYTES, IntakeError, read_students
 from xai_ed.lime_explain import lime_weights_for_row
 from xai_ed.logs import configure_logging
+from xai_ed.oversight import OversightError
 from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import describe_rule, summarize_shap_to_text
+from xai_ed.web import JobStore, Metrics, allow, install
 
-API_VERSION = "3.9.0"
+API_VERSION = "4.0.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
 SETTINGS: Settings | None = None
 SERVICE: XaiService | None = None
+DESK: Casework | None = None
+LIMITER = RateLimiter(0)
+JOBS = JobStore()
+METRICS = Metrics()
+_LIME = threading.Lock()  # its explainer draws from one stream of random numbers
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Build the read-only service (models, split, explanation stores) at startup."""
-    global SERVICE
+    global SERVICE, DESK, LIMITER
     cfg = SETTINGS if SETTINGS is not None else Settings()
     configure_logging(cfg.log_level, cfg.log_format)
     SERVICE = XaiService(cfg)
     SERVICE.models()
+    DESK = Casework(SERVICE)
+    LIMITER = RateLimiter(cfg.rate_limit_per_minute)
+    if not DESK.keys.required:
+        logger.warning("open_access", extra={"reason": "no XAI_ED_API_KEYS_FILE is set"})
     logger.info(
         "api_started", extra={"models": SERVICE.model_names, "outputs": str(cfg.outputs_dir)}
     )
-    yield
-    SERVICE = None
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="job") as pool:
+        JOBS.pool = pool
+        yield
+    JOBS.clear()
+    SERVICE = DESK = None
 
 
 def svc() -> XaiService:
@@ -67,15 +94,39 @@ def svc() -> XaiService:
     return SERVICE
 
 
+def desk() -> Casework:
+    if DESK is None:
+        raise HTTPException(status_code=503, detail="Service not started.")
+    return DESK
+
+
+def _allow(*roles: Any) -> Any:
+    return allow(desk, lambda: LIMITER, *roles)
+
+
+# Results about models and groups; predictions for the features a caller sends; and the work
+# with students the institution knows by ID
+results = APIRouter(
+    tags=["results"], dependencies=[Depends(_allow("advisor", "equity", "researcher"))]
+)
+students = APIRouter(tags=["predictions"], dependencies=[Depends(_allow("advisor", "researcher"))])
+Staff = Annotated[Caller, Depends(_allow("advisor"))]
+StaffOrSelf = Annotated[Caller, Depends(_allow("advisor", "student"))]
+Watcher = Annotated[Caller, Depends(_allow("equity"))]
+AnyStaff = Annotated[Caller, Depends(_allow("advisor", "equity", "researcher"))]
+Worker = Annotated[Caller, Depends(_allow("advisor", "researcher"))]
+
 app = FastAPI(
     title="XAI-ED API",
     description=(
         "Explainable AI for Education — REST API for student performance "
-        "prediction, SHAP/LIME explanations, counterfactuals, and fairness analysis."
+        "prediction, SHAP/LIME explanations, counterfactuals, and fairness analysis. "
+        "Not for grading, admission, placement or discipline."
     ),
     version=API_VERSION,
     lifespan=lifespan,
 )
+install(app, METRICS, lambda: DESK)
 
 
 @app.exception_handler(ModelNotFoundError)
@@ -86,6 +137,17 @@ async def _model_not_found(_: Request, exc: ModelNotFoundError) -> JSONResponse:
 @app.exception_handler(DataNotLoadedError)
 async def _data_not_loaded(_: Request, exc: DataNotLoadedError) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(UnknownStudentError)
+async def _unknown_student(_: Request, exc: UnknownStudentError) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": exc.args[0]})
+
+
+@app.exception_handler(OversightError)
+@app.exception_handler(IntakeError)
+async def _not_acceptable(_: Request, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
@@ -171,6 +233,90 @@ class CompareRequest(BaseModel):
     )
 
 
+class StudentRow(BaseModel):
+    student_id: str = Field(..., min_length=1, max_length=64)
+    features: StudentFeatures
+
+
+class BatchRequest(BaseModel):
+    model: str = Field("rf", examples=["rf"])
+    students: list[StudentRow] = Field(..., min_length=1, max_length=1000)
+
+
+class DecisionRequest(BaseModel):
+    student_id: str
+    model: str
+    support: bool = Field(..., description="Does the student get support?")
+    reason: str | None = Field(None, description="Needed when you decide against the model")
+    note: str = ""
+
+
+class ContestRequest(BaseModel):
+    note: str = ""
+    about: list[Literal[tuple(FEATURE_COLUMNS)]] = Field(  # type: ignore[valid-type]
+        default_factory=list, description="The records that are wrong, if any"
+    )
+
+
+class AnswerRequest(BaseModel):
+    outcome: str
+    note: str
+
+
+class Prediction(BaseModel):
+    """A calibrated estimate and the decision it leads to."""
+
+    model_config = ConfigDict(extra="allow")
+    prediction: Literal["at-risk", "on-track"]
+    flagged_at_risk: bool
+    mastery_probability: float
+    at_risk_probability: float
+    decision_threshold: float
+    risk_tier: str
+    conformal: dict[str, Any] | None = None
+    missing_features: list[str] = []
+    missing_note: str | None = None
+
+
+class StudentPrediction(Prediction):
+    student_id: str
+
+
+class BatchResponse(BaseModel):
+    model: str
+    predictions: list[StudentPrediction]
+    problems: list[dict[str, Any]] = []
+    n_rows: int
+    ignored_columns: list[str] = []
+
+
+class NarrativeResponse(BaseModel):
+    student_id: str
+    audience: str
+    language: str
+    text: str
+    sentences: list[str]
+    source: Literal["template", "writer"]
+
+
+class CaseloadRow(BaseModel):
+    student_id: str
+    at_risk: float
+    model_cannot_tell: bool
+    next_step: str
+    effort: float | None
+    support: list[str]
+    contested: bool
+    today: bool
+
+
+class Job(BaseModel):
+    id: str
+    status: Literal["waiting", "running", "done", "failed"]
+    result: dict[str, Any] | None = None
+    error: str | None = None
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
@@ -186,7 +332,7 @@ def _validate_features(features: StudentFeatures) -> pd.DataFrame:
 
 
 @app.get("/", summary="Health check and model list")
-async def root() -> dict[str, Any]:
+def root() -> dict[str, Any]:
     service = svc()
     return {
         "status": "ok",
@@ -195,27 +341,53 @@ async def root() -> dict[str, Any]:
         "model_load_errors": service.load_errors,
         "feature_columns": FEATURE_COLUMNS,
         "endpoints": [
-            "GET  /",
-            "GET  /models/metrics",
-            "GET  /leaderboard",
-            "GET  /explanation-confidence",
-            "GET  /explanation-methods",
-            "GET  /models/{name}/manifest",
-            "POST /predict",
-            "POST /explain/shap",
-            "POST /explain/counterfactual",
-            "POST /explain/lime",
-            "POST /explain/rule",
-            "POST /explain/similar",
-            "POST /explain/interactions",
-            "POST /fairness",
-            "POST /models/compare",
+            f"{method:<4} {route.path}"
+            for route in _routes(app)
+            for method in sorted(route.methods)
+            if route.path.startswith("/v1/")
         ],
     }
 
 
-@app.get("/models/metrics", summary="Metrics for all available models on test set")
-async def get_metrics() -> dict[str, Any]:
+def _routes(owner: Any) -> list[APIRoute]:
+    """The endpoints, whichever way this version of FastAPI keeps included routers."""
+    return [r for r in owner.routes if isinstance(r, APIRoute)]
+
+
+@app.get("/healthz", summary="Is the process alive?", tags=["operations"])
+def healthz() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/readyz", summary="Can it answer?", tags=["operations"])
+def readyz() -> dict[str, Any]:
+    """503 until the data and at least one verified model are loaded."""
+    service = svc()
+    if service.data() is None or not service.models():
+        raise HTTPException(status_code=503, detail="No data or no model: run the pipeline first.")
+    return {"status": "ready", "models": service.model_names}
+
+
+@app.get(
+    "/metrics",
+    summary="Request counts and times for Prometheus",
+    tags=["operations"],
+    response_class=PlainTextResponse,
+    dependencies=[Depends(_allow("researcher"))],
+)
+def prometheus() -> str:
+    summary = desk().log.summary()
+    return METRICS.render(
+        {
+            "models_loaded": len(svc().models()),
+            "open_contests": summary["open_contests"],
+            "oversight_log_intact": summary["first_broken_line"] is None,
+        }
+    )
+
+
+@results.get("/models/metrics", summary="Metrics for all available models on test set")
+def get_metrics() -> dict[str, Any]:
     service = svc()
     data = service.require_data()
     models = service.models()
@@ -257,8 +429,8 @@ async def get_metrics() -> dict[str, Any]:
     }
 
 
-@app.get("/leaderboard", summary="The models on every dataset, simulated and public")
-async def get_leaderboard() -> dict[str, Any]:
+@results.get("/leaderboard", summary="The models on every dataset, simulated and public")
+def get_leaderboard() -> dict[str, Any]:
     """
     One board per dataset and prediction point, with confidence intervals and the best
     glass box tested against the best black box. Public datasets that have not been
@@ -277,8 +449,8 @@ async def get_leaderboard() -> dict[str, Any]:
     }
 
 
-@app.get("/explanation-quality", summary="Are the explanations and the advice right?")
-async def get_explanation_quality() -> dict[str, Any]:
+@results.get("/explanation-quality", summary="Are the explanations and the advice right?")
+def get_explanation_quality() -> dict[str, Any]:
     """
     Every model's explanations and counterfactual advice scored against the simulator's
     truth, on the test students and on freshly simulated courses. 404 when the quality
@@ -294,8 +466,8 @@ async def get_explanation_quality() -> dict[str, Any]:
     return quality
 
 
-@app.get("/explanation-checks", summary="Do the explanations hold up, on real students too?")
-async def get_explanation_checks() -> dict[str, Any]:
+@results.get("/explanation-checks", summary="Do the explanations hold up, on real students too?")
+def get_explanation_checks() -> dict[str, Any]:
     """
     Checks that need no known truth, for every model on the main dataset and on each
     downloaded public one: do the reasons given drive the prediction, and do they stay the
@@ -310,8 +482,8 @@ async def get_explanation_checks() -> dict[str, Any]:
     return checks
 
 
-@app.get("/explanation-confidence", summary="How sure are the explanations?")
-async def get_explanation_confidence() -> dict[str, Any]:
+@results.get("/explanation-confidence", summary="How sure are the explanations?")
+def get_explanation_confidence() -> dict[str, Any]:
     """
     For every model, how firm its explanations of the test students are, and whether the
     ranges keep their promise on simulated courses. 404 when the stage has not run.
@@ -324,8 +496,8 @@ async def get_explanation_confidence() -> dict[str, Any]:
     return result
 
 
-@app.get("/explanation-methods", summary="Rules, a small tree and effect curves, each tested")
-async def get_explanation_methods() -> dict[str, Any]:
+@results.get("/explanation-methods", summary="Rules, a small tree and effect curves, each tested")
+def get_explanation_methods() -> dict[str, Any]:
     """
     For every model: how often a short rule decides a prediction and whether it holds for new
     students, a small tree that imitates the model and its fidelity, the effect curve of each
@@ -337,8 +509,8 @@ async def get_explanation_methods() -> dict[str, Any]:
     return result
 
 
-@app.get("/models/{name}/manifest", summary="Provenance of a trained model")
-async def get_manifest(name: str) -> dict[str, Any]:
+@results.get("/models/{name}/manifest", summary="Provenance of a trained model")
+def get_manifest(name: str) -> dict[str, Any]:
     service = svc()
     service.model(name)  # 404 when the model is missing or failed verification
     manifest = service.manifest(name)
@@ -347,8 +519,13 @@ async def get_manifest(name: str) -> dict[str, Any]:
     return manifest
 
 
-@app.post("/predict", summary="Predict mastery probability for a student")
-async def predict(req: PredictRequest) -> dict[str, Any]:
+@students.post(
+    "/predict",
+    summary="Predict mastery probability for a student",
+    response_model=Prediction,
+    response_model_exclude_unset=True,
+)
+def predict(req: PredictRequest) -> dict[str, Any]:
     """
     Calibrated P(mastery), the flag and risk tier, and the conformal prediction set:
     ``conformal.refer_to_human`` is true when the set holds both outcomes (or none) at
@@ -362,8 +539,8 @@ async def predict(req: PredictRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/explain/shap", summary="SHAP explanation for a student")
-async def explain_shap(req: ExplainSHAPRequest) -> dict[str, Any]:
+@students.post("/explain/shap", summary="SHAP explanation for a student")
+def explain_shap(req: ExplainSHAPRequest) -> dict[str, Any]:
     """
     Exact SHAP values for the submitted features, computed live (TreeExplainer,
     LinearExplainer or the glass boxes' closed form take milliseconds). Values are in
@@ -432,8 +609,8 @@ def _confidence(
     }
 
 
-@app.post("/explain/rule", summary="The few facts that decide a student's prediction")
-async def explain_rule(req: ExplainRequest) -> dict[str, Any]:
+@students.post("/explain/rule", summary="The few facts that decide a student's prediction")
+def explain_rule(req: ExplainRequest) -> dict[str, Any]:
     """
     A rule of at most three conditions the student meets. ``precision`` is the share of the
     training students who meet it that the model decides the same way; ``found`` is false when
@@ -463,8 +640,8 @@ async def explain_rule(req: ExplainRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/explain/similar", summary="What similar students who succeeded did")
-async def explain_similar(req: SimilarRequest) -> dict[str, Any]:
+@students.post("/explain/similar", summary="What similar students who succeeded did")
+def explain_similar(req: SimilarRequest) -> dict[str, Any]:
     """
     Medians over the training students most like this one in what they cannot change, those who
     succeeded next to those who did not. Groups only: no individual student is described.
@@ -487,8 +664,8 @@ async def explain_similar(req: SimilarRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/explain/interactions", summary="Which pairs of features matter together")
-async def explain_interactions(req: ExplainRequest) -> dict[str, Any]:
+@students.post("/explain/interactions", summary="Which pairs of features matter together")
+def explain_interactions(req: ExplainRequest) -> dict[str, Any]:
     """
     Exact Shapley interaction values in log-odds, strongest pair first: what a pair adds
     beyond each feature on its own. Empty for a model that adds its features up.
@@ -511,15 +688,17 @@ async def explain_interactions(req: ExplainRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/explain/counterfactual", summary="Counterfactual — minimal edits to flip prediction")
-async def explain_counterfactual(req: CounterfactualRequest) -> dict[str, Any]:
+@students.post(
+    "/explain/counterfactual", summary="Counterfactual — minimal edits to flip prediction"
+)
+def explain_counterfactual(req: CounterfactualRequest) -> dict[str, Any]:
     trained = svc().model(req.model)
     x_row = _validate_features(req.features).iloc[0]
     return {"model": req.model, **generate_counterfactual(trained.pipeline, x_row)}
 
 
-@app.post("/explain/lime", summary="LIME local explanation for a student")
-async def explain_lime(req: LIMERequest) -> dict[str, Any]:
+@students.post("/explain/lime", summary="LIME local explanation for a student")
+def explain_lime(req: LIMERequest) -> dict[str, Any]:
     service = svc()
     trained = service.model(req.model)
     try:
@@ -535,9 +714,14 @@ async def explain_lime(req: LIMERequest) -> dict[str, Any]:
             detail="LIME samples values around the student's own, so it needs every value "
             f"recorded; not recorded: {', '.join(missing)}. Use /explain/shap instead.",
         )
-    weights = lime_weights_for_row(
-        explainer, trained.pipeline, X.to_numpy()[0], FEATURE_COLUMNS, num_samples=req.num_samples
-    )
+    with _LIME:
+        weights = lime_weights_for_row(
+            explainer,
+            trained.pipeline,
+            X.to_numpy()[0],
+            FEATURE_COLUMNS,
+            num_samples=req.num_samples,
+        )
     sorted_lime = sorted(weights.items(), key=lambda kv: abs(kv[1]), reverse=True)
     prob = float(trained.pipeline.predict_proba(X)[:, 1][0])
     return {
@@ -549,8 +733,8 @@ async def explain_lime(req: LIMERequest) -> dict[str, Any]:
     }
 
 
-@app.post("/fairness", summary="Group-level fairness analysis")
-async def fairness(req: FairnessRequest) -> dict[str, Any]:
+@results.post("/fairness", summary="Group-level fairness analysis")
+def fairness(req: FairnessRequest) -> dict[str, Any]:
     service = svc()
     data = service.require_data()
     demo = data.demo_fairness
@@ -578,11 +762,11 @@ async def fairness(req: FairnessRequest) -> dict[str, Any]:
     return {"model": req.model, "evaluated_on": evaluated_on, **result}
 
 
-@app.post(
+@results.post(
     "/models/compare",
     summary="Do two models differ? DeLong's AUC test and McNemar at a matched flag rate",
 )
-async def compare_models(req: CompareRequest) -> dict[str, Any]:
+def compare_models(req: CompareRequest) -> dict[str, Any]:
     service = svc()
     data = service.require_data()
     a, b = service.model(req.model_a), service.model(req.model_b)
@@ -595,3 +779,291 @@ async def compare_models(req: CompareRequest) -> dict[str, Any]:
         level=service.settings.ci_level,
     )
     return {"model_a": req.model_a, "model_b": req.model_b, **result}
+
+
+# ── Work with students, only under /v1 ────────────────────────────────────────
+
+v1 = APIRouter(prefix="/v1")
+ModelName = Annotated[str, Query(description="Which model", examples=["ebm"])]
+Language = Annotated[Literal["en", "es", "fr"], Query()]
+Audience = Annotated[Literal["student", "advisor"], Query()]
+
+
+def _own(caller: Caller, student_id: str, audience: str = "student") -> None:
+    """Students see their own page, in the student version, and nobody else's."""
+    if not caller.may_see(student_id) or (caller.role == "student" and audience != "student"):
+        raise HTTPException(status_code=403, detail="Your key does not allow this.")
+
+
+def _found(result: dict[str, Any], command: str) -> dict[str, Any]:
+    if not result:
+        raise HTTPException(status_code=404, detail=f"No results. Run `xai-ed {command}` first.")
+    return result
+
+
+@v1.post(
+    "/batch",
+    summary="Predict for up to 1,000 students",
+    tags=["predictions"],
+    response_model=BatchResponse,
+    response_model_exclude_unset=True,
+)
+def batch(req: BatchRequest, _: Worker) -> dict[str, Any]:
+    rows = [
+        {"student_id": s.student_id} | svc().prediction(req.model, _validate_features(s.features))
+        for s in req.students
+    ]
+    return {"model": req.model, "predictions": rows, "n_rows": len(rows)}
+
+
+@v1.post(
+    "/batch/csv",
+    summary="Predict for a class list sent as CSV",
+    tags=["predictions"],
+    response_model=BatchResponse,
+    response_model_exclude_unset=True,
+)
+async def batch_csv(request: Request, model: ModelName, _: Worker) -> dict[str, Any]:
+    """
+    The body is the file itself (``Content-Type: text/csv``) with ``student_id`` and every
+    feature. Rows that cannot be used are left out and listed under ``problems``.
+    """
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BYTES:
+            raise HTTPException(status_code=413, detail="The file is too large.")
+    intake = await run_in_threadpool(read_students, body)
+    return {
+        "model": model,
+        "predictions": await run_in_threadpool(desk().score, model, intake),
+        "problems": intake.problems,
+        "n_rows": intake.n_rows,
+        "ignored_columns": intake.ignored_columns,
+    }
+
+
+@v1.post(
+    "/jobs/lime",
+    summary="A LIME explanation in the background",
+    status_code=202,
+    tags=["predictions"],
+    response_model=Job,
+    response_model_exclude_unset=True,
+)
+def start_lime(req: LIMERequest, caller: Worker) -> dict[str, Any]:
+    """LIME takes seconds; ask ``GET /v1/jobs/{id}`` for the result."""
+    svc().model(req.model)
+    return JOBS.start(caller.name, lambda: explain_lime(req))
+
+
+@v1.get(
+    "/jobs/{job_id}",
+    summary="Is a job done?",
+    tags=["predictions"],
+    response_model=Job,
+    response_model_exclude_unset=True,
+)
+def get_job(job_id: str, caller: Worker) -> dict[str, Any]:
+    return JOBS.get(job_id, caller.name)
+
+
+@v1.get(
+    "/caseload", summary="Whom to see first", tags=["students"], response_model=list[CaseloadRow]
+)
+def get_caseload(
+    model: ModelName,
+    _: Staff,
+    order: Annotated[Literal["need", "reach"], Query()] = "need",
+    capacity: Annotated[int | None, Query(ge=1)] = None,
+) -> list[dict[str, Any]]:
+    """
+    The flagged students nobody has decided about yet; those who contested their flag first.
+    ``order`` is ``need`` (least likely to reach mastery) or ``reach`` (least effort left).
+    """
+    queue = desk().caseload(model, order, capacity)
+    return [
+        row | {"effort": row["effort"] if np.isfinite(row["effort"]) else None}
+        for row in queue.to_dict("records")
+    ]
+
+
+@v1.get(
+    "/students/{student_id}/narrative",
+    summary="A student's explanation in sentences",
+    tags=["students"],
+    response_model=NarrativeResponse,
+)
+def get_narrative(
+    student_id: str,
+    model: ModelName,
+    caller: StaffOrSelf,
+    audience: Audience = "student",
+    language: Language = "en",
+) -> dict[str, Any]:
+    """
+    Every sentence is checked against the explanation it describes. The student version says
+    nothing about circumstances a student did not choose, and gives no score.
+    """
+    _own(caller, student_id, audience)
+    text = desk().narrative(model, student_id, audience, language)
+    return {
+        "student_id": student_id,
+        "audience": audience,
+        "language": language,
+        "text": text.text,
+        "sentences": list(text.sentences),
+        "source": text.source,
+    }
+
+
+@v1.get(
+    "/students/{student_id}/advice", summary="The least effort that would help", tags=["students"]
+)
+def get_advice(student_id: str, model: ModelName, _: Staff) -> dict[str, Any]:
+    """
+    Up to three plans, whether refitted models agree with them, and what the institution can
+    do first. 404 for a student who is not flagged.
+    """
+    desk().student(student_id)
+    found = svc().student_advice(model, student_id)
+    if found is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No advice for this student: not flagged by this model, or `xai-ed advice` "
+            "has not run for it.",
+        )
+    return {"student_id": student_id, "model": model, **found}
+
+
+@v1.get(
+    "/students/{student_id}/report.pdf",
+    summary="A student's page as PDF",
+    tags=["students"],
+    response_class=Response,
+)
+def get_student_pdf(
+    student_id: str,
+    model: ModelName,
+    caller: StaffOrSelf,
+    audience: Audience = "student",
+    language: Language = "en",
+) -> Response:
+    _own(caller, student_id, audience)
+    page = desk().student_page(model, student_id, audience, language)
+    return Response(page, media_type="application/pdf")
+
+
+@v1.get(
+    "/class/report.pdf",
+    summary="The class as PDF, naming nobody",
+    tags=["results"],
+    response_class=Response,
+)
+def get_class_pdf(model: ModelName, _: AnyStaff) -> Response:
+    return Response(desk().class_page(model), media_type="application/pdf")
+
+
+# ── Human oversight ───────────────────────────────────────────────────────────
+
+
+@v1.post(
+    "/decisions", summary="Agree with a flag or overrule it", status_code=201, tags=["oversight"]
+)
+def decide(req: DecisionRequest, caller: Staff) -> dict[str, Any]:
+    """
+    Kept in an append-only log. Deciding against the model needs one of the reasons in
+    ``xai_ed.oversight.REASONS``.
+    """
+    fields = svc().prediction(req.model, desk().student(req.student_id))
+    return desk().log.decide(
+        req.student_id,
+        req.model,
+        fields["flagged_at_risk"],
+        req.support,
+        by=caller.name,
+        reason=req.reason,
+        note=req.note,
+        mastery_probability=fields["mastery_probability"],
+    )
+
+
+@v1.post(
+    "/students/{student_id}/contest",
+    summary="This does not reflect my situation",
+    status_code=201,
+    tags=["oversight"],
+)
+def contest(student_id: str, req: ContestRequest, caller: StaffOrSelf) -> dict[str, Any]:
+    """Stays open until somebody answers it, and puts the student first in the caseload."""
+    _own(caller, student_id)
+    desk().student(student_id)
+    return desk().log.contest(student_id, req.note, req.about, by=caller.name)
+
+
+@v1.get(
+    "/students/{student_id}/contests",
+    summary="A student's contests and the answers",
+    tags=["oversight"],
+)
+def get_own_contests(student_id: str, caller: StaffOrSelf) -> list[dict[str, Any]]:
+    _own(caller, student_id)
+    return desk().log.contests(student_id)
+
+
+@v1.get("/contests", summary="Every contest, with its answer if it has one", tags=["oversight"])
+def get_contests(_: Staff) -> list[dict[str, Any]]:
+    return desk().log.contests()
+
+
+@v1.post(
+    "/contests/{contest_id}/answer", summary="Answer a contest", status_code=201, tags=["oversight"]
+)
+def answer(contest_id: str, req: AnswerRequest, caller: Staff) -> dict[str, Any]:
+    return desk().log.answer(contest_id, req.outcome, by=caller.name, note=req.note)
+
+
+@v1.get("/oversight", summary="How often models are overruled, and why", tags=["oversight"])
+def get_oversight(_: Watcher) -> dict[str, Any]:
+    """Counts only. ``first_broken_line`` is null while the log has not been tampered with."""
+    return desk().log.summary()
+
+
+# ── Responsible AI results ────────────────────────────────────────────────────
+
+
+@v1.get(
+    "/equity",
+    summary="Who is missed, who is flagged without need, what would help",
+    tags=["results"],
+)
+def get_equity(_: AnyStaff) -> dict[str, Any]:
+    return _found(svc().equity(), "equity")
+
+
+@v1.get(
+    "/advice-quality",
+    summary="Is the advice worth its effort, and whom does it burden?",
+    tags=["results"],
+)
+def get_advice_quality(_: AnyStaff) -> dict[str, Any]:
+    return _found(svc().advice(), "advice")
+
+
+@v1.get("/privacy", summary="What the models give away about their students", tags=["results"])
+def get_privacy(_: AnyStaff) -> dict[str, Any]:
+    return _found(svc().privacy(), "privacy")
+
+
+@v1.get("/monitoring", summary="Every check of a new class, oldest first", tags=["results"])
+def get_monitoring(
+    _: AnyStaff, model: Annotated[str | None, Query()] = None
+) -> list[dict[str, Any]]:
+    return desk().checks(model)
+
+
+v1.include_router(results)
+v1.include_router(students)
+app.include_router(v1)
+app.include_router(results, include_in_schema=False)  # the older addresses
+app.include_router(students, include_in_schema=False)

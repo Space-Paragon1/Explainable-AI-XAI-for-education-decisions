@@ -252,6 +252,39 @@ class Settings(BaseSettings):
     methods_students: int = Field(200, ge=1)
     methods_related: int = Field(30, ge=1)
 
+    # Who is missed and who is flagged without need, and what would help? (see
+    # xai_ed.equity_audit) Every model is audited; the mitigations are tried on equity_models,
+    # trained on equity_courses simulated courses and judged on equity_fresh new students.
+    run_equity: bool = True
+    equity_models: list[ModelName] = ["logreg", "xgb"]
+    equity_courses: int = Field(5, ge=0)
+    equity_fresh: int = Field(20_000, ge=500)
+
+    # Advice that asks for the least effort and holds up (see xai_ed.recourse_audit): it must
+    # work for the model and most of advice_refits refits on half the students. Compared with
+    # other ways to find advice, and between groups, on advice_courses simulated courses of
+    # advice_students test students each (0: skip the comparison). None: every model.
+    run_advice: bool = True
+    advice_refits: int = Field(10, ge=1)
+    advice_courses: int = Field(5, ge=0)
+    advice_students: int = Field(1000, ge=50)
+    advice_models: list[ModelName] | None = None
+
+    # What models give away about their students, and what a guarantee costs (see
+    # xai_ed.privacy): draws of the noise per level, and how many students must look alike in
+    # an export.
+    run_privacy: bool = True
+    privacy_draws: int = Field(200, ge=10)
+    export_k: int = Field(10, ge=2)
+
+    # Use by people (see xai_ed.access, oversight, narrative and caseload). Without a key file
+    # everything is open: fine on your own computer, never on a server.
+    api_keys_file: Path | None = None
+    rate_limit_per_minute: int = Field(120, ge=0)
+    narrative_writer: str | None = None  # "module:function"; None: the built-in sentences
+    advisor_capacity: int | None = Field(None, ge=1)  # students an advisor can see today
+    live_model: ModelName = "ebm"  # the model whose results students see
+
     # Your own datasets, as "module:NAME" of a DatasetAdapter (see docs/datasets.md)
     dataset_adapters: list[str] = Field(default_factory=list)
 

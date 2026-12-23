@@ -9,6 +9,7 @@
 !ui/
 !app.py
 !dashboard.py
+!.streamlit/
 !Makefile
 !data/
 # Public datasets fetched by `xai-ed fetch`: not ours to redistribute in an image

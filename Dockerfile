@@ -31,6 +31,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY src ./src
 COPY ui ./ui
 COPY app.py dashboard.py Makefile ./
+COPY .streamlit ./.streamlit
 COPY data ./data
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-extras
@@ -51,6 +52,6 @@ ENV XAI_ED_GIT_COMMIT=$GIT_COMMIT
 
 EXPOSE 8000 8501
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/')" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')" || exit 1
 
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]

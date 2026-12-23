@@ -2,7 +2,7 @@
 pipeline.py — The XAI-ED pipeline, stage by stage.
 
     data → train → explain → evaluate → nested → quality → checks → timeline → missing
-         → fairness → benchmark → report
+         → fairness → equity → advice → privacy → benchmark → report
 
 Each stage reads the artifacts of the previous ones from disk, so it can be re-run
 on its own (the Makefile caches stages by their inputs). ``run_pipeline`` runs them
@@ -20,6 +20,11 @@ Artifacts under ``settings.outputs_dir``:
     metrics/missing.json                      every model trained four ways on gappy records
     metrics/fairness.json                     group fairness per model and demographic, with
                                               confidence intervals
+    metrics/equity.json                       who is missed and who is flagged without need, by
+                                              group, and what would help (xai_ed.equity_audit)
+    metrics/advice.json                       is the advice worth its effort, and who has to
+                                              make it (see xai_ed.recourse_audit)
+    metrics/privacy.json                      what models give away (see xai_ed.privacy)
     metrics/benchmarks.json                   the same models on public datasets (those that
                                               have been fetched; see xai_ed.benchmark)
     metrics/explanation_quality.json          explanations and advice scored against the
@@ -31,6 +36,7 @@ Artifacts under ``settings.outputs_dir``:
     explanations/{model}_lime_values.parquet  LIME weights for a sample of test students
     explanations/{model}_*_summary.png        global plots
     explanations/{model}_shape_functions.png  what each glass box adds per feature
+    explanations/{model}_advice.json          the advice for every flagged test student
     report.md                                 human-readable summary of the run
 
 The files in ``metrics/`` hold no timestamps or absolute paths, so the same code, data and
@@ -72,6 +78,7 @@ from .data_loader import (
 )
 from .datasets import pandera_available, synthetic
 from .decision import decision_threshold, mastery_proba
+from .equity_audit import plot_equity, run_equity
 from .evaluate import (
     binary_metrics,
     cross_validate_model,
@@ -107,7 +114,11 @@ from .policy import (
     net_benefit_flag_all,
     policy_threshold,
 )
+from .privacy import run_privacy
 from .quality import VERSION_LABELS, plot_quality, run_quality
+from .recourse import advice_path
+from .recourse_audit import run_advice
+from .responsible_report import report_advice, report_equity, report_privacy
 from .service import XaiService
 from .settings import Settings
 from .simulator import sample
@@ -1805,6 +1816,9 @@ def stage_report(cfg: Settings) -> Path:
                 lines.append(f"| {name} | {col} | {gaps} | {ok} |")
 
     benchmarks = svc.benchmarks()
+    lines += report_equity(svc.equity(), benchmarks)
+    lines += report_advice(svc.advice())
+    lines += report_privacy(svc.privacy())
     lines += _report_leaderboard(metrics, fairness, benchmarks)
     figure = cfg.outputs_dir / "figures" / "leaderboard.png"
     boards = leaderboard(metrics, fairness, benchmarks)
@@ -2110,6 +2124,110 @@ def stage_methods(
     return result
 
 
+def _audit_frame(cfg: Settings) -> pd.DataFrame:
+    """The audit students; the test students when there are none."""
+    audit = load_audit_frame(cfg.dataset_path, cfg.splits_path)
+    return audit if audit is not None else _frames(cfg)[1]
+
+
+def stage_equity(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    Missed support and needless flags by group, where the gaps come from and what narrows
+    them (``xai_ed.equity_audit``) → metrics/equity.json and figures/fairness_tradeoff.png.
+    Skipped, and any earlier result removed, when it is switched off.
+    """
+    out_path = cfg.metrics_dir / "equity.json"
+    figure = cfg.outputs_dir / "figures" / "fairness_tradeoff.png"
+    if not cfg.run_equity:
+        logger.info("equity_skipped", extra={"reason": "switched off"})
+        out_path.unlink(missing_ok=True)
+        figure.unlink(missing_ok=True)
+        return None
+    models = models if models is not None else _trained_models(cfg)
+    course = _known_course(cfg, models)
+    if isinstance(course, str):
+        logger.info("equity_without_truth", extra={"reason": course})
+    result = run_equity(
+        cfg,
+        {n: t.pipeline for n, t in models.items()},
+        _frames(cfg)[0],
+        _audit_frame(cfg),
+        simulated=not isinstance(course, str),
+    )
+    save_metrics(result, out_path)
+    plot_equity(result, figure)
+    logger.info("equity_written", extra={"path": str(out_path)})
+    return result
+
+
+def stage_advice(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    Least-effort advice that holds up (``xai_ed.recourse_audit``) → one
+    explanations/{model}_advice.json per model for the flagged test students, and
+    metrics/advice.json: what such advice is worth and whom it burdens. Skipped, and any
+    earlier result removed, when it is switched off.
+    """
+    out_path = cfg.metrics_dir / "advice.json"
+    earlier = [advice_path(cfg.explanations_dir, name) for name in ALL_MODELS]
+    if not cfg.run_advice:
+        logger.info("advice_skipped", extra={"reason": "switched off"})
+        for path in (out_path, *earlier):
+            path.unlink(missing_ok=True)
+        return None
+    models = models if models is not None else _trained_models(cfg)
+    train_df, test_df = _frames(cfg)
+    course = _known_course(cfg, models)
+    if isinstance(course, str):
+        logger.info("advice_without_truth", extra={"reason": course})
+    result, advice = run_advice(
+        cfg,
+        {n: t.pipeline for n, t in models.items()},
+        train_df[FEATURE_COLUMNS],
+        train_df[TARGET_COLUMN],
+        test_df[FEATURE_COLUMNS],
+        simulated=not isinstance(course, str),
+    )
+    for path in earlier:  # never leave the advice of a model that is gone
+        path.unlink(missing_ok=True)
+    for name, store in advice.items():
+        # Not rounded: a target rounded down might no longer be enough
+        advice_path(cfg.explanations_dir, name).write_text(json.dumps(store, indent=1) + "\n")
+    save_metrics(result, out_path)
+    logger.info("advice_written", extra={"path": str(out_path)})
+    return result
+
+
+def stage_privacy(
+    cfg: Settings, models: dict[str, TrainedModel] | None = None
+) -> dict[str, Any] | None:
+    """
+    What each model gives away about its students, and what a guarantee costs
+    (``xai_ed.privacy``) → metrics/privacy.json. Skipped, and any earlier result removed,
+    when it is switched off.
+    """
+    out_path = cfg.metrics_dir / "privacy.json"
+    if not cfg.run_privacy:
+        logger.info("privacy_skipped", extra={"reason": "switched off"})
+        out_path.unlink(missing_ok=True)
+        return None
+    models = models if models is not None else _trained_models(cfg)
+    train_df, test_df = _frames(cfg)
+    result = run_privacy(
+        cfg,
+        {n: t.pipeline for n, t in models.items()},
+        train_df,
+        test_df,
+        load_frame(cfg.dataset_path)[DEMOGRAPHIC_COLUMNS],
+    )
+    save_metrics(result, out_path)
+    logger.info("privacy_written", extra={"path": str(out_path)})
+    return result
+
+
 def _lime_weights(
     cfg: Settings, course: Course, models: dict[str, CalibratedModel]
 ) -> dict[str, pd.DataFrame]:
@@ -2163,6 +2281,9 @@ def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     stage_timeline(cfg, models)
     stage_missing(cfg, models)
     stage_fairness(cfg, models)
+    stage_equity(cfg, models)
+    stage_advice(cfg, models)
+    stage_privacy(cfg, models)
     stage_benchmark(cfg)
     stage_report(cfg)
     return results
@@ -2212,13 +2333,16 @@ __all__ = [
     "ModelName",
     "run_all",
     "run_pipeline",
+    "stage_advice",
     "stage_checks",
     "stage_confidence",
     "stage_data",
+    "stage_equity",
     "stage_evaluate",
     "stage_explain",
     "stage_fairness",
     "stage_methods",
+    "stage_privacy",
     "stage_quality",
     "stage_report",
     "stage_train",

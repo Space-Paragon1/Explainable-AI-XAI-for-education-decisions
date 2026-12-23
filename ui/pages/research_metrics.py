@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ui.components import (
-    DARK_LAYOUT,
+    CHART_LAYOUT,
     MODEL_LABELS,
 )
 from ui.context import get_context, get_service, load_metrics
@@ -114,7 +114,7 @@ if (
     a3.metric("Same direction", f"{np.nanmean(agreement['sign_agreement']):.0%}")
 
     fig_agree = go.Figure(
-        go.Histogram(x=agreement["rank_agreement"], nbinsx=20, marker_color="#42a5f5")
+        go.Histogram(x=agreement["rank_agreement"], nbinsx=20, marker_color="#3987e5")
     )
     fig_agree.update_layout(
         title=f"SHAP–LIME rank agreement, one value per student — "
@@ -122,7 +122,7 @@ if (
         xaxis={"title": "Kendall's τ (1: same ranking, 0: unrelated)", "range": [-1, 1]},
         yaxis_title="# Students",
         height=320,
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     st.plotly_chart(fig_agree, width="stretch")
     st.caption(

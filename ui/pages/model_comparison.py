@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from sklearn.metrics import roc_curve
 
-from ui.components import DARK_LAYOUT, MODEL_LABELS
+from ui.components import CHART_LAYOUT, MODEL_LABELS, NEUTRAL
 from ui.context import get_context, get_service, load_metrics
 from xai_ed.decision import mastery_proba
 from xai_ed.evaluate import binary_metrics, evaluate_binary, get_calibration_data
@@ -296,7 +296,7 @@ if timeline.get("models"):
         xaxis={"tickmode": "linear", "dtick": 1},
         legend={"orientation": "h", "yanchor": "top", "y": -0.22},
         height=460,
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     st.plotly_chart(tl_fig, width="stretch")
     last = timeline["window_weeks"]
@@ -453,7 +453,7 @@ with col_roc:
         xaxis_title="False Positive Rate",
         yaxis_title="True Positive Rate",
         height=380,
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     st.plotly_chart(roc_fig, width="stretch")
 with col_cal:
@@ -463,7 +463,7 @@ with col_cal:
         xaxis_title="Mean Predicted Probability",
         yaxis_title="Fraction of Positives",
         height=380,
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     st.plotly_chart(cal_fig, width="stretch")
 
@@ -476,14 +476,14 @@ dc_fig.add_trace(
         line={"dash": "dash", "color": "gray"},
     )
 )
-dc_fig.add_hline(y=0, line={"color": "white", "width": 1}, annotation_text="Reach no one")
+dc_fig.add_hline(y=0, line={"color": NEUTRAL, "width": 1}, annotation_text="Reach no one")
 dc_fig.update_layout(
     title="Decision Curves",
     xaxis_title="Risk threshold: P(at risk) at which outreach is worth it",
     yaxis_title="Net benefit",
     yaxis_range=[-0.05, float(np.mean(y == 0)) + 0.03],
     height=400,
-    **DARK_LAYOUT,
+    **CHART_LAYOUT,
 )
 st.plotly_chart(dc_fig, width="stretch")
 st.caption(

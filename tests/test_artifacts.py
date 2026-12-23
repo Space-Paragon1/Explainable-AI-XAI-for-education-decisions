@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from xai_ed.agreement import rank_agreement
@@ -274,7 +275,8 @@ def test_metrics_compare_models_with_the_truth(run):
         assert gap["lower"] <= gap["difference"] <= gap["upper"]
     report = (run.settings.outputs_dir / "report.md").read_text()
     assert "## Against the truth" in report
-    assert "| truth |" not in report  # the truth is not listed as a model
+    # The truth is not listed as a model; the sections on harms and advice compare with it
+    assert "| truth |" not in report.split("## Who is missed")[0]
 
 
 def test_metrics_files_are_portable(run):
@@ -609,3 +611,83 @@ def test_other_explanations_cover_every_model(run):
             assert fit["same_decision"] > fit["same_decision_baseline"] + 0.1, name
             assert m["curve_error"]["prereq_mastery"] < 1.0
             assert result["similar"][name]["metrics"]["true_gain"] > 0.05
+
+
+def test_equity_says_who_is_harmed_and_what_helps(run):
+    """equity.json: two harms for every model, and remedies that were really compared."""
+    result = run.svc.equity()
+    if not result:
+        pytest.skip("no equity results in this run")
+    assert set(result["models"]) == set(run.svc.model_names)
+    for m in result["models"].values():
+        for axis in m["axes"].values():
+            for g in axis["groups"].values():
+                for harm in ("missed_support", "stigma"):
+                    assert g[harm] is None or 0 <= g[harm] <= 1
+            for found in axis["gaps"].values():
+                assert found is None or 0 <= found["p_value"] <= 1
+        for groups in m["sets"].values():  # is "I cannot tell" as reliable for every group?
+            for rates in groups.values():
+                assert all(r is None or 0 <= r <= 1 for r in rates.values())
+    courses = result["mitigation"]["courses"]
+    if courses is None:
+        pytest.skip("not simulated: no fresh courses to compare remedies on")
+    for points in courses.values():
+        assert points[0]["method"] == "none"
+        assert len({p["method"] for p in points}) >= 3
+        assert any(p["on_front"] for p in points)
+    if run.full:
+        # The simplest remedy narrows the gap at little cost, and the front says so
+        lr = {(p["method"], p["strength"]): p for p in courses["logreg"]}
+        before, after = lr["none", 0.0], lr["thresholds", 0.5]
+        assert after["gap_ses_index"]["mean"] < before["gap_ses_index"]["mean"]
+        assert after["mean_harm"]["mean"] < before["mean_harm"]["mean"] + 0.02
+
+
+def test_advice_works_for_the_model_it_is_for(run):
+    """Every stored plan moves its student over the threshold, knock-on effects included."""
+    from xai_ed.recourse import MAX_CHANGES, STUDENT_ACTIONS, CausalModel
+
+    data = run.svc.require_data()
+    if not run.svc.advice():
+        pytest.skip("no advice in this run")
+    causal = CausalModel(data.X_train)
+    for name in run.svc.model_names:
+        model, plans = run.svc.model(name).pipeline, run.svc.all_advice(name)
+        flagged = data.X_test.index[model.predict_proba(data.X_test)[:, 1] < model.threshold_]
+        assert set(plans) == set(map(str, flagged))
+        for sid, a in list(plans.items())[:40]:
+            x = data.X_test.loc[[sid]].astype(float)
+            # Cheapest first among the plausible ones; one that is not may cost less and come later
+            efforts = [o["effort"] for o in a["options"] if o["plausible"]]
+            assert efforts == sorted(efforts), (name, sid)
+            for o in a["options"]:
+                assert 1 <= len(o["changes"]) <= MAX_CHANGES
+                assert set(o["changes"]) <= set(STUDENT_ACTIONS)
+                to = x.assign(**{f: c["to"] for f, c in o["changes"].items()})
+                after = causal.follow(x.to_numpy(), to.to_numpy())
+                p = model.predict_proba(pd.DataFrame(after, columns=x.columns))[0, 1]
+                assert p >= model.threshold_ - 1e-9, (name, sid)
+
+
+def test_the_burden_shrinks_when_the_institution_helps(run):
+    result = run.svc.advice()
+    if not result or not result["models"]:
+        pytest.skip("no simulated courses in this run")
+    for name, m in result["models"].items():
+        for group in m["burden"]["alone"]["groups"]:
+            alone = m["burden"]["alone"]["groups"][group]["burden"]["mean"]
+            assert m["burden"]["supported"]["groups"][group]["burden"]["mean"] <= alone + 1
+        if run.full:
+            assert m["burden"]["gap_removed"]["ses"]["mean"] > 0, name
+            assert m["methods"]["robust"]["found"]["mean"] > 0.8, name
+
+
+def test_privacy_results_are_in_range(run):
+    result = run.svc.privacy()
+    if not result:
+        pytest.skip("no privacy results in this run")
+    assert set(result["membership"]) == set(run.svc.model_names)
+    for m in result["membership"].values():
+        assert m["interval"][0] <= m["roc_auc"] <= m["interval"][1]
+    assert result["export"]["smallest_group"] >= result["export"]["k"]

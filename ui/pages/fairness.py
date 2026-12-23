@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ui.components import (
-    DARK_LAYOUT,
+    CHART_LAYOUT,
 )
 from ui.context import get_context, get_service
 from xai_ed.config import FEATURE_COLUMNS, TARGET_COLUMN
@@ -141,7 +141,7 @@ else:
             text=[f"{v:.3f} (n={n})" for v, n in zip(vals, ns, strict=True)],
             textposition="inside",
             insidetextanchor="start",
-            marker_color=["#42a5f5"] * len(vals),
+            marker_color=["#3987e5"] * len(vals),
             error_y={
                 "type": "data",
                 "symmetric": False,
@@ -155,7 +155,7 @@ else:
         title=f"{metric_labels[selected_metric]} by {selected_group_label}",
         yaxis={"range": [0, 1.15]},
         height=380,
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     st.plotly_chart(bar_fig, width="stretch")
 

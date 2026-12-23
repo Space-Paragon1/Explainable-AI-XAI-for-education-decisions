@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from ui.components import DARK_LAYOUT, KINDS, MODEL_LABELS
+from ui.components import CHART_LAYOUT, KINDS, MODEL_LABELS
 from ui.context import get_service
 from xai_ed.config import GLASS_BOX_MODELS
 from xai_ed.explanation_checks import CHECK_LABELS
@@ -52,7 +52,7 @@ def layout(fig: go.Figure, title: str, rows: list[str]) -> None:
         xaxis={"title": title, "gridcolor": "#2a2f3a"},
         yaxis={"categoryorder": "array", "categoryarray": rows[::-1], "automargin": True},
         legend={"orientation": "h", "y": 1.14, "x": 0},
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
 
 

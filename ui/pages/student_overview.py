@@ -8,7 +8,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from ui.components import (
-    DARK_LAYOUT,
+    CHART_LAYOUT,
     FRIENDLY,
 )
 from ui.context import get_context, get_service, student_shap
@@ -120,7 +120,7 @@ if weekly is not None:
                 x=weekly.index,
                 y=weekly[col],
                 mode="lines+markers",
-                line={"color": "#42a5f5"},
+                line={"color": "#3987e5"},
                 showlegend=False,
             ),
             row=1,
@@ -134,7 +134,7 @@ if weekly is not None:
                 col=i,
             )
         fig.update_xaxes(tickmode="linear", dtick=1, title_text="week", row=1, col=i)
-    fig.update_layout(height=260, margin={"t": 40, "b": 30}, **DARK_LAYOUT)
+    fig.update_layout(height=260, margin={"t": 40, "b": 30}, **CHART_LAYOUT)
     st.plotly_chart(fig, width="stretch")
     st.caption(
         "The features above are these weeks summarized: the mean of each weekly value (dotted), "

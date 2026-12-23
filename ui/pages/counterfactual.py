@@ -11,6 +11,8 @@ from ui.components import (
 from ui.context import advice_note, get_context, get_service
 from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.counterfactual import CounterfactualConfig, generate_counterfactual
+from xai_ed.recourse import INSTITUTION_ACTIONS
+from xai_ed.translator import describe_value
 
 ctx = get_context()
 selected_model_name, trained, model_pipeline = ctx.model_name, ctx.trained, ctx.pipeline
@@ -28,6 +30,51 @@ student_pred, student_tier = ctx.student_pred, ctx.student_tier
 all_models = get_service().models()
 
 st.subheader("Counterfactual Explanation")
+
+# ── The advice stage: least effort, holds for other models, what the institution can do ──
+advice = get_service().student_advice(selected_model_name, student_id)
+if advice:
+    st.markdown("#### The least effort that would help")
+    st.caption(
+        "Effort counts places in the class (percentile points; prerequisites count double). Every "
+        "plan counts what one habit does to the others and was tried on models trained on other "
+        "halves of the class. It is a profile that real students have, unless it says otherwise."
+    )
+    if advice["support"]:
+        labels = [INSTITUTION_ACTIONS[s].label for s in advice["support"]]
+        enough = advice["after_support"]["enough"]
+        st.info(
+            f"**What the institution can do first:** {'; '.join(labels)}. "
+            + ("That alone is enough." if enough else "It makes the rest easier, not unnecessary.")
+        )
+    if advice["options"]:
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "Plan": i,
+                    "What changes": "; ".join(
+                        f"{FRIENDLY[f]} {describe_value(f, c['from'])} → {describe_value(f, c['to'])}"
+                        for f, c in option["changes"].items()
+                    )
+                    + ("" if option["plausible"] else " (few students look like this)"),
+                    "Effort": round(option["effort"]),
+                }
+                for i, option in enumerate(advice["options"], start=1)
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        if advice["holds"]:
+            st.caption("At least 90% of the refitted models agree with each of these plans.")
+        else:
+            st.warning("These plans convince this model only: refitted ones disagree.")
+    else:
+        st.warning(
+            "No plan the student could follow alone is enough: "
+            + ("support is needed first." if advice["support"] else "talk to the student.")
+        )
+    st.divider()
+    st.markdown("#### Step by step, for comparison")
 st.markdown(
     f"Shows small changes across {len(CounterfactualConfig().step_sizes)} behaviours a "
     f"student can choose to change that would move a flagged prediction to on track "

@@ -9,7 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from ui.components import DARK_LAYOUT, FRIENDLY, MODEL_LABELS
+from ui.components import CHART_LAYOUT, FRIENDLY, MODEL_LABELS, NEUTRAL
 from ui.context import get_context, get_service
 from xai_ed.config import FEATURE_COLUMNS
 from xai_ed.translator import describe_rule, describe_value
@@ -129,7 +129,7 @@ with for_student:
                     for _, i, j in shown
                 ],
                 orientation="h",
-                marker_color=["#ef5350" if v < 0 else "#42a5f5" for v, _, _ in shown],
+                marker_color=["#d95926" if v < 0 else "#3987e5" for v, _, _ in shown],
                 hovertemplate="%{y}: %{x:+.3f}<extra></extra>",
             )
         )
@@ -138,7 +138,7 @@ with for_student:
             margin={"l": 10, "r": 20, "t": 10, "b": 40},
             xaxis_title="What the pair adds beyond each on its own (log-odds)",
             yaxis={"autorange": "reversed", "automargin": True},
-            **DARK_LAYOUT,
+            **CHART_LAYOUT,
         )
         st.plotly_chart(fig, width="stretch")
         everything = float(np.abs(pairs).sum())
@@ -201,7 +201,7 @@ with for_model:
             go.Scatter(
                 x=truth[feature]["grid"],
                 y=truth[feature]["ale"],
-                line={"color": "#ffffff", "width": 2, "dash": "dash"},
+                line={"color": NEUTRAL, "width": 2, "dash": "dash"},
                 name="The truth",
             )
         )
@@ -212,7 +212,7 @@ with for_model:
         yaxis={"title": "Effect on the log-odds of mastery", "gridcolor": "#2a2f3a"},
         legend={"orientation": "h", "y": 1.12, "x": 0},
         hovermode="x unified",
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     st.plotly_chart(fig, width="stretch")
     st.caption(
@@ -270,7 +270,7 @@ with for_model:
             },
             yaxis={"automargin": True, "gridcolor": "#2a2f3a"},
             legend={"orientation": "h", "y": 1.1, "x": 0},
-            **DARK_LAYOUT,
+            **CHART_LAYOUT,
         )
         st.plotly_chart(fig, width="stretch")
         st.caption(

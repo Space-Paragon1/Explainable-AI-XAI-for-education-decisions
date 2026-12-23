@@ -10,11 +10,12 @@ import streamlit as st
 from xai_ed.config import FEATURE_COLUMNS, MODEL_LABELS
 
 __all__ = [
-    "DARK_LAYOUT",
+    "CHART_LAYOUT",
     "FEATURE_RANGES",
     "FRIENDLY",
     "KINDS",
     "MODEL_LABELS",
+    "NEUTRAL",
     "inject_css",
     "lime_bar_chart",
     "shap_bar_chart",
@@ -47,15 +48,13 @@ FEATURE_RANGES = {
     "device_reliability": (0.0, 1.0, 0.01),
 }
 
-# Glass box or black box: two hues that stay apart for colour-blind readers on the dark
-# background, and two marker shapes that say the same without colour
+# Glass box or black box: two hues that stay apart for colour-blind readers on a light and
+# a dark background, and two marker shapes that say the same without colour
 KINDS = {True: ("Glass box", "#3987e5", "circle"), False: ("Black box", "#d95926", "square")}
 
-DARK_LAYOUT = {
-    "plot_bgcolor": "#0e1117",
-    "paper_bgcolor": "#0e1117",
-    "font_color": "white",
-}
+# No colours of its own: background and text follow the reader's light or dark theme
+CHART_LAYOUT = {"plot_bgcolor": "rgba(0,0,0,0)", "paper_bgcolor": "rgba(0,0,0,0)"}
+NEUTRAL = "#8a8984"  # lines that must be seen on either
 
 
 def inject_css() -> None:
@@ -66,9 +65,9 @@ def inject_css() -> None:
                           padding:6px 18px; font-size:1.1rem; font-weight:700; }
         .risk-badge-off { background:#b71c1c; color:white; border-radius:8px;
                           padding:6px 18px; font-size:1.1rem; font-weight:700; }
-        .metric-card    { background:#1e1e2e; border-radius:10px; padding:14px; margin:6px; }
+        .metric-card    { background:rgba(128,128,128,0.14); border-radius:10px; padding:14px; margin:6px; }
         .section-header { font-size:1.15rem; font-weight:600; margin-top:1rem; }
-        .home-chip      { display:inline-block; background:#1e3a5f; color:#90caf9;
+        .home-chip      { display:inline-block; background:rgba(57,135,229,0.16); border:1px solid #3987e5;
                           border-radius:20px; padding:4px 14px; margin:3px;
                           font-size:0.85rem; font-weight:600; }
         </style>
@@ -79,7 +78,7 @@ def inject_css() -> None:
 
 def shap_bar_chart(feature_names, shap_vals, title="Local SHAP Contributions", margins=None):
     """One bar per feature; ``margins`` adds each value's range and fades the uncertain ones."""
-    colors = ["#ef5350" if v < 0 else "#42a5f5" for v in shap_vals]
+    colors = ["#d95926" if v < 0 else "#3987e5" for v in shap_vals]
     fig = go.Figure(
         go.Bar(
             x=shap_vals,
@@ -95,7 +94,7 @@ def shap_bar_chart(feature_names, shap_vals, title="Local SHAP Contributions", m
         height=380,
         margin={"l": 180, "r": 30, "t": 40, "b": 30},
         yaxis={"autorange": "reversed"},
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     return fig
 
@@ -107,7 +106,7 @@ def _bar_labels(values, margins):
     return {
         # Labels at the end of a bar would sit on top of its range
         "marker_opacity": [1.0 if f else 0.4 for f in firm],
-        "error_x": {"type": "data", "array": margins, "color": "#c3c2b7", "thickness": 1.5},
+        "error_x": {"type": "data", "array": margins, "color": NEUTRAL, "thickness": 1.5},
         "customdata": [
             [m, "holds" if f else "may point the other way"]
             for m, f in zip(margins, firm, strict=True)
@@ -118,7 +117,7 @@ def _bar_labels(values, margins):
 
 
 def lime_bar_chart(feature_names, lime_vals, title="Local LIME Contributions"):
-    colors = ["#ef5350" if v < 0 else "#66bb6a" for v in lime_vals]
+    colors = ["#d95926" if v < 0 else "#3987e5" for v in lime_vals]
     reach = 1.45 * max(1e-9, *(abs(v) for v in lime_vals))  # room for the numbers
     fig = go.Figure(
         go.Bar(
@@ -136,7 +135,7 @@ def lime_bar_chart(feature_names, lime_vals, title="Local LIME Contributions"):
         height=380,
         margin={"l": 180, "r": 30, "t": 40, "b": 30},
         yaxis={"autorange": "reversed"},
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     return fig
 
@@ -148,7 +147,7 @@ def group_chart(groups):
             x=list(groups.values),
             y=list(groups.index),
             orientation="h",
-            marker_color=["#ef5350" if v < 0 else "#42a5f5" for v in groups.values],
+            marker_color=["#d95926" if v < 0 else "#3987e5" for v in groups.values],
             text=[f"{v:+.2f}" for v in groups.values],
             textposition="outside",
             cliponaxis=False,
@@ -160,7 +159,7 @@ def group_chart(groups):
         yaxis={"autorange": "reversed", "automargin": True},
         height=210,
         margin={"l": 10, "r": 30, "t": 10, "b": 40},
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
     return fig
 

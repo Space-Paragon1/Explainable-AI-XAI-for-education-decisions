@@ -43,6 +43,7 @@ from .decision import decision_threshold
 from .explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
 from .lime_explain import lime_store_path, load_lime_store, make_lime_explainer
 from .manifest import read_manifest, verify_model_file
+from .recourse import advice_path
 from .rules import Rule, RuleFinder, SimilarStudents, similar_students
 from .settings import Settings
 from .train_model import TrainedModel, missing_flags
@@ -244,6 +245,34 @@ class XaiService:
     def explanation_methods(self) -> dict[str, Any]:
         """``metrics/explanation_methods.json`` written by the methods stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "explanation_methods.json")
+
+    def equity(self) -> dict[str, Any]:
+        """``metrics/equity.json`` written by the equity stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "equity.json")
+
+    def advice(self) -> dict[str, Any]:
+        """``metrics/advice.json`` written by the advice stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "advice.json")
+
+    def privacy(self) -> dict[str, Any]:
+        """``metrics/privacy.json`` written by the privacy stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "privacy.json")
+
+    def student_advice(self, model_name: str, student_id: str) -> dict[str, Any] | None:
+        """
+        The least-effort advice stored for a flagged test student, or None: not flagged, not a
+        test student, or the stage has not run for this model as it is now.
+        """
+        found: dict[str, Any] | None = self.all_advice(model_name).get(str(student_id))
+        return found
+
+    def all_advice(self, model_name: str) -> dict[str, Any]:
+        """The stored advice by student ID; {} when it was made for another model or threshold."""
+        stored = self._read_json(advice_path(self.paths.explanations_dir, model_name))
+        if stored.get("threshold") != float(self.model(model_name).pipeline.threshold_):
+            return {}
+        students: dict[str, Any] = stored["students"]
+        return students
 
     def benchmarks(self) -> dict[str, Any]:
         """``metrics/benchmarks.json`` written by the benchmark stage, or {}."""

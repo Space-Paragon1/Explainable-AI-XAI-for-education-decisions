@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from ui.components import DARK_LAYOUT, FRIENDLY, KINDS, MODEL_LABELS
+from ui.components import CHART_LAYOUT, FRIENDLY, KINDS, MODEL_LABELS
 from ui.context import get_service
 from xai_ed.config import GLASS_BOX_MODELS
 from xai_ed.quality import VERSION_LABELS
@@ -68,7 +68,7 @@ def layout(fig: go.Figure, title: str) -> None:
             "automargin": True,
         },
         legend={"orientation": "h", "y": 1.14, "x": 0},
-        **DARK_LAYOUT,
+        **CHART_LAYOUT,
     )
 
 

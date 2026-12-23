@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from ui.components import (
-    DARK_LAYOUT,
+    CHART_LAYOUT,
     FEATURE_RANGES,
     FRIENDLY,
 )
@@ -100,14 +100,14 @@ with res_col2:
                 x=list(nonzero_diffs.values()),
                 y=list(nonzero_diffs.keys()),
                 orientation="h",
-                marker_color=["#42a5f5" if v > 0 else "#ef5350" for v in nonzero_diffs.values()],
+                marker_color=["#3987e5" if v > 0 else "#d95926" for v in nonzero_diffs.values()],
             )
         )
         fig_diff.update_layout(
             title="Feature Changes vs. Original",
             height=300,
             margin={"l": 180, "r": 10, "t": 40, "b": 30},
-            **DARK_LAYOUT,
+            **CHART_LAYOUT,
         )
         st.plotly_chart(fig_diff, width="stretch")
     elif not (now_recorded or now_missing):

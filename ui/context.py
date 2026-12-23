@@ -16,6 +16,8 @@ import pandas as pd
 import streamlit as st
 
 from ui.components import FRIENDLY, MODEL_LABELS
+from xai_ed.access import ROLE_LABELS, Caller
+from xai_ed.casework import Casework
 from xai_ed.confidence import StudentConfidence, is_firm
 from xai_ed.config import ALL_MODELS, FEATURE_COLUMNS
 from xai_ed.decision import decision_threshold
@@ -26,6 +28,9 @@ from xai_ed.translator import risk_tier
 
 MODEL_KEY = "selected_model"
 STUDENT_KEY = "selected_student"
+OPEN_KEY = "_open_student"
+CALLER_KEY = "_xai_ed_caller"
+VIEW_KEY = "view_as"
 
 
 @st.cache_resource
@@ -37,6 +42,72 @@ def get_service() -> XaiService:
     """One cached service per artifact location (``XAI_ED_DATA_DIR`` / ``XAI_ED_OUTPUTS_DIR``)."""
     cfg = Settings()
     return _service(str(cfg.data_dir), str(cfg.outputs_dir))
+
+
+@st.cache_resource
+def _desk(data_dir: str, outputs_dir: str, keys: str | None) -> Casework:
+    return Casework(_service(data_dir, outputs_dir))
+
+
+def get_desk() -> Casework:
+    """The part people add to: decisions, contests, monitoring, access (``xai_ed.casework``)."""
+    cfg = Settings()
+    keys = str(cfg.api_keys_file) if cfg.api_keys_file else None
+    return _desk(str(cfg.data_dir), str(cfg.outputs_dir), keys)
+
+
+def get_caller() -> Caller:
+    """Who is using the dashboard, and in which role."""
+    caller = st.session_state.get(CALLER_KEY)
+    if caller is None:
+        st.stop()
+    return caller
+
+
+def sign_in() -> Caller:
+    """
+    With a key file, ask for a key and take the role from it. Without one the dashboard is
+    open, and the reader chooses whose view to look at.
+    """
+    keys = get_desk().keys
+    if not keys.required:
+        views = ["researcher", "advisor", "student", "equity"]
+        role = st.sidebar.radio("View as", views, format_func=ROLE_LABELS.__getitem__, key=VIEW_KEY)
+        st.session_state[CALLER_KEY] = Caller("local", role)
+        return st.session_state[CALLER_KEY]
+    caller = st.session_state.get(CALLER_KEY)
+    # Ask the file again on every run, so that a revoked key stops working at once
+    if caller is not None and any(
+        (k["name"], k["role"], k["student_id"]) == (caller.name, caller.role, caller.student_id)
+        for k in keys.names()
+    ):
+        st.sidebar.markdown(f"Signed in as **{caller.name}** ({ROLE_LABELS[caller.role]})")
+        if st.sidebar.button("Sign out"):
+            st.session_state.clear()
+            st.rerun()
+        return caller
+    st.session_state.pop(CALLER_KEY, None)
+    st.title("🎓 XAI-ED")
+    with st.form("sign_in"):
+        key = st.text_input("Access key", type="password", help="Your institution gives you one.")
+        if st.form_submit_button("Sign in"):
+            found = keys.caller(key.strip())
+            get_desk().audit(caller=found.name if found else None, path="dashboard:sign-in")
+            if found:
+                st.session_state[CALLER_KEY] = found
+                st.rerun()
+            st.error("This key is not valid.")
+    st.stop()
+
+
+def seen(page: str, student_id: str) -> None:
+    """Note once per visit who looked at which student."""
+    if st.session_state.get("_seen") != (page, student_id):
+        st.session_state["_seen"] = (page, student_id)
+        caller = get_caller()
+        get_desk().audit(
+            caller=caller.name, role=caller.role, path=f"dashboard:{page}", student_id=student_id
+        )
 
 
 def load_metrics() -> dict[str, Any]:
@@ -207,14 +278,15 @@ class Context:
         return get_service().prediction(self.model_name, self.student_df).get("conformal")
 
 
-def render_sidebar() -> Context:
+def open_student(student_id: str) -> None:
+    """Have the sidebar of the next page start at this student."""
+    st.session_state[OPEN_KEY] = student_id
+
+
+def render_sidebar(pick_student: bool = True) -> Context:
     """Model and student pickers; stops the page when there is nothing to show."""
     svc = get_service()
     with st.sidebar:
-        st.markdown("## 🎓 XAI-ED Dashboard")
-        st.markdown("**Explainable AI for Education**")
-        st.markdown("---")
-
         models = svc.models()
         available = [m for m in ALL_MODELS if m in models]
         if not available:
@@ -231,26 +303,46 @@ def render_sidebar() -> Context:
             st.error(f"No dataset at `{svc.paths.dataset_path}`. Run `make data` first.")
             st.stop()
 
-        model_name = st.selectbox(
-            "Select Model",
-            options=available,
-            format_func=lambda n: MODEL_LABELS.get(n, n),
-            key=MODEL_KEY,
-        )
+        caller = st.session_state.get(CALLER_KEY)
+        role = caller.role if caller is not None else "researcher"
+        if role == "student":  # the institution chooses the model, not the student
+            live = svc.settings.live_model
+            model_name = live if live in available else available[0]
+        else:
+            model_name = st.selectbox(
+                "Select Model",
+                options=available,
+                format_func=lambda n: MODEL_LABELS.get(n, n),
+                key=MODEL_KEY,
+            )
         test_ids = sorted(data.X_test.index)
-        student_id = st.selectbox(
-            "Student ID (test set)",
-            options=test_ids,
-            index=0,
-            key=STUDENT_KEY,
-            help="Type to search. Every explanation is looked up by this ID.",
-        )
+        if role == "student" and caller is not None and caller.student_id is not None:
+            test_ids = [i for i in test_ids if i == caller.student_id]
+            if not test_ids:
+                st.error("There is no record for you in this course.")
+                st.stop()
+        if role == "equity" or not pick_student or len(test_ids) == 1:
+            student_id = test_ids[0]  # the page is about groups, about oneself, or has its own list
+        else:
+            opened = st.session_state.pop(OPEN_KEY, None)
+            if opened in test_ids:
+                st.session_state[STUDENT_KEY] = opened
+            student_id = st.selectbox(
+                "Student ID (test set)",
+                options=test_ids,
+                index=0,
+                key=STUDENT_KEY,
+                help="Type to search. Every explanation is looked up by this ID.",
+            )
         ctx = Context(
             model_name=model_name,
             trained=models[model_name],
             data=data,
             student_id=student_id,
         )
+        if role in ("student", "equity"):
+            st.session_state["_xai_ed_context"] = ctx
+            return ctx  # no thresholds or model details on a student's page
         st.markdown("---")
         st.markdown(f"**Test set size:** {ctx.n_students} students")
         st.markdown(f"**Model:** {MODEL_LABELS.get(model_name, model_name)}")

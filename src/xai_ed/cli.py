@@ -18,15 +18,23 @@ import json
 import logging
 import sys
 from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
 from typing import Any, get_args
 from urllib.error import URLError
 
+from .access import ROLES, AccessError, KeyRing
 from .config import ALL_MODELS
 from .data_gen import SCENARIO_NAMES
+from .data_loader import load_frame
 from .datasets import DatasetAdapter, DatasetError
+from .events import CoursePlan, class_list, read_events
+from .intake import IntakeError, read_students, safe_csv
 from .logs import configure_logging
 from .missingness import MissingData
+from .oversight import OversightLog
 from .policy import POLICIES
+from .privacy import k_anonymous
 from .settings import Settings
 
 logger = logging.getLogger("xai_ed.cli")
@@ -147,6 +155,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_methods.add_argument("--workers", type=int, help="Processes (-1: every core)")
 
+    for command, about in (
+        ("equity", "Who is missed, who is flagged without need, and what would help?"),
+        ("advice", "Is the advice worth its effort, and who has to make it?"),
+        ("privacy", "What do models give away, and what does a guarantee cost?"),
+    ):
+        p_stage = sub.add_parser(command, parents=[common], help=about)
+        p_stage.add_argument("--workers", type=int, help="Processes (-1: every core)")
+
+    p_export = sub.add_parser(
+        "export",
+        parents=[common],
+        help="The dataset without IDs, with demographics too coarse to single anyone out",
+    )
+    p_export.add_argument("out", type=Path, help="Where to write the CSV")
+    p_export.add_argument("--k", type=int, dest="export_k", help="How many must look alike")
+
+    p_events = sub.add_parser(
+        "events", parents=[common], help="Turn an xAPI activity log into a class list (CSV)"
+    )
+    p_events.add_argument("file", type=Path, help="Statements: JSON or JSON lines")
+    p_events.add_argument("out", type=Path, help="Where to write the class list")
+    p_events.add_argument(
+        "--start", type=date.fromisoformat, required=True, help="Day 1, e.g. 2026-09-07"
+    )
+    p_events.add_argument("--weeks", type=int, default=6, help="Use what happened in these weeks")
+    p_events.add_argument("--sessions", type=int, required=True, help="Classes held by then")
+    p_events.add_argument("--practice", type=int, required=True, help="Exercises set by then")
+    p_events.add_argument("--placement", help="Activity ID of the placement test")
+    p_events.add_argument("--roster", type=Path, help="Every student's ID, one per line")
+
+    p_monitor = sub.add_parser(
+        "monitor", parents=[common], help="Has a new class changed too much for a model?"
+    )
+    p_monitor.add_argument("file", type=Path, help="CSV with student_id and the features")
+    p_monitor.add_argument("--model", required=True, choices=ALL_MODELS)
+    p_monitor.add_argument("--label", help="Name of the class (default: the file's name)")
+
+    p_key = sub.add_parser("key", parents=[common], help="Access keys for the API and dashboard")
+    p_key.add_argument("action", choices=("add", "list", "revoke"))
+    p_key.add_argument("name", nargs="?", help="Whose key it is")
+    p_key.add_argument("--role", choices=ROLES, default="advisor")
+    p_key.add_argument("--student-id", help="For role student: the student who may use it")
+
+    p_oversight = sub.add_parser(
+        "oversight",
+        parents=[common],
+        help="Overruled decisions, contests, and whether the log is whole",
+    )
+    p_oversight.add_argument("--export", type=Path, help="Write every entry to this CSV")
+
     p_nested = sub.add_parser(
         "nested", parents=[common], help="Is tuning worth it? Nested cross-validation with Optuna"
     )
@@ -208,6 +266,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--skip-checks", action="store_true")
     p_run.add_argument("--skip-confidence", action="store_true")
     p_run.add_argument("--skip-methods", action="store_true")
+    p_run.add_argument("--skip-equity", action="store_true")
+    p_run.add_argument("--skip-advice", action="store_true")
+    p_run.add_argument("--skip-privacy", action="store_true")
     p_run.add_argument("--skip-nested", action="store_true")
     p_run.add_argument("--skip-timeline", action="store_true")
     p_run.add_argument("--skip-missing", action="store_true")
@@ -257,6 +318,9 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["run_confidence"] = False
     if getattr(args, "skip_methods", False):
         overrides["run_methods"] = False
+    for stage in ("equity", "advice", "privacy"):
+        if getattr(args, f"skip_{stage}", False):
+            overrides[f"run_{stage}"] = False
     if getattr(args, "skip_nested", False):
         overrides["run_nested"] = False
     if getattr(args, "skip_timeline", False):
@@ -266,6 +330,23 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
     if getattr(args, "skip_benchmarks", False):
         overrides["run_benchmarks"] = False
     return Settings(**overrides)
+
+
+def _events(args: argparse.Namespace) -> None:
+    plan = CoursePlan(args.start, args.weeks, args.sessions, args.practice, args.placement)
+    events, problems = read_events(args.file)
+    roster = args.roster.read_text(encoding="utf-8").split() if args.roster else None
+    students = class_list(events, plan, roster)
+    args.out.write_text(safe_csv(students.reset_index(), index=False), encoding="utf-8")
+    print(f"{len(students)} students from {len(events)} statements in {args.out}.")
+    for p in problems[:10]:
+        print(f"  statement {p['statement']} left out: {p['problem']}")
+    if len(problems) > 10:
+        print(f"  … and {len(problems) - 10} more")
+    for p in read_students(args.out).problems[:10]:
+        print(f"  line {p['line']}, {p['column']}: {p['problem']}")
+    if roster is None:
+        print("No --roster: students who did nothing at all are not in this list.")
 
 
 def _fetch(cfg: Settings, name: str) -> None:
@@ -315,6 +396,22 @@ def _adapter(cfg: Settings, name: str) -> DatasetAdapter:
     return known[name]
 
 
+def _keys(ring: KeyRing, args: argparse.Namespace) -> None:
+    """``xai-ed key add|list|revoke``. A new key is printed once and never stored."""
+    if args.action == "list":
+        for k in ring.names():
+            print(f"{k['name']}: {k['role']}{' ' + k['student_id'] if k['student_id'] else ''}")
+        return
+    if not args.name:
+        raise AccessError("Whose key? Give a name.")
+    if args.action == "revoke":
+        ring.revoke(args.name)
+        print(f"Revoked the key of {args.name}.")
+        return
+    key = ring.add(args.name, args.role, args.student_id)
+    print(f"Key for {args.name} ({args.role}). It is shown only now:\n{key}")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = settings_from_args(args)
@@ -350,6 +447,39 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.stage_confidence(cfg)
         elif command == "methods":
             pipeline.stage_methods(cfg)
+        elif command == "equity":
+            pipeline.stage_equity(cfg)
+        elif command == "advice":
+            pipeline.stage_advice(cfg)
+        elif command == "privacy":
+            pipeline.stage_privacy(cfg)
+        elif command == "monitor":
+            from .casework import Casework
+            from .monitoring import VERDICTS
+            from .service import XaiService
+
+            found = Casework(XaiService(cfg)).check_file(
+                args.model, args.file, args.label or args.file.stem
+            )
+            print(f"{found['n']} students, {args.model}: {VERDICTS[found['verdict']]}.")
+            for finding in found["findings"]:
+                print(f"  {finding['level']}: {finding['text']}")
+        elif command == "key":
+            _keys(KeyRing(cfg.api_keys_file), args)
+        elif command == "oversight":
+            log = OversightLog(cfg.outputs_dir / "oversight" / "log.jsonl")
+            print(json.dumps(log.summary(), indent=2))
+            if args.export:
+                args.export.write_text(safe_csv(log.table(), index=False), encoding="utf-8")
+        elif command == "events":
+            _events(args)
+        elif command == "export":
+            table, note = k_anonymous(load_frame(cfg.dataset_path), cfg.export_k)
+            table.to_csv(args.out, index=False)
+            print(
+                f"{len(table)} students in {args.out}; at least {note['smallest_group']} share "
+                f"any gender, first-generation status and SES band ({note['left_out']} left out)."
+            )
         elif command == "nested":
             pipeline.stage_nested(cfg)
         elif command == "timeline":
@@ -373,6 +503,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.run_all(cfg, regen_data=args.regen_data)
     except FileNotFoundError as exc:
         logger.error("missing_input", extra={"error": str(exc)})
+        return 2
+    except (AccessError, IntakeError) as exc:
+        logger.error("cannot_do_that", extra={"error": str(exc)})
         return 2
     except (DatasetError, URLError) as exc:
         logger.error("dataset_problem", extra={"error": str(exc)})

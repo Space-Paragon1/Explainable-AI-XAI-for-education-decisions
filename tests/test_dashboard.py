@@ -5,6 +5,7 @@ Renders every page against a fresh pipeline run, for each model and a few studen
 and checks that the explanations shown come from the stored SHAP rows.
 """
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,9 @@ def dashboard(pipeline_run, monkeypatch):
 
 @pytest.fixture
 def quality_dashboard(quality_run, monkeypatch):
+    # Other tests decide about the same students, and an open objection keeps one in the queue
+    for people in ("oversight", "audit"):
+        shutil.rmtree(quality_run.settings.outputs_dir / people, ignore_errors=True)
     monkeypatch.setenv("XAI_ED_DATA_DIR", str(quality_run.settings.data_dir))
     monkeypatch.setenv("XAI_ED_OUTPUTS_DIR", str(quality_run.settings.outputs_dir))
     st.cache_data.clear()
@@ -64,10 +68,15 @@ def test_dashboard_renders_without_errors(dashboard):
 
 
 def test_every_page_renders(dashboard):
-    assert len(PAGES) == 13
-    for page in PAGES:
-        at = _open(dashboard, page)
-        assert not _errors(at), (page, _errors(at))
+    from ui.views import VIEWS
+
+    assert len(PAGES) == 16
+    assert {page for pages in VIEWS.values() for page in pages} == set(PAGES)
+    for role, pages in VIEWS.items():
+        at = _view(dashboard, role)
+        for page in pages:
+            at = _open(at, page)
+            assert not _errors(at), (role, page, _errors(at))
 
 
 def test_every_model_and_student_renders_with_stored_shap(dashboard, pipeline_run):
@@ -196,7 +205,8 @@ def test_comparison_page_shows_the_glass_box_head_to_head(dashboard):
 
 
 def test_a_student_with_a_gap_renders_everywhere(dashboard, pipeline_run):
-    """The test run has missing records: every page handles a student with gaps."""
+    """The test run has missing records: every page about a student handles gaps."""
+    from ui.views import VIEWS
     from xai_ed.service import XaiService
 
     X = XaiService(pipeline_run.settings).require_data().X_test
@@ -205,9 +215,18 @@ def test_a_student_with_a_gap_renders_everywhere(dashboard, pipeline_run):
     at = dashboard
     at.sidebar.selectbox[1].set_value(gappy[0])
     at.run()
-    for page in PAGES:
-        at = _open(at, page)
-        assert not _errors(at), (page, _errors(at))
+    for role in ("advisor", "student", "researcher"):
+        at = _view(at, role)
+        for page in VIEWS[role]:
+            at = _open(at, page)
+            assert not _errors(at), (role, page, _errors(at))
+            # The student opened in the caseload stays open on the next pages: choose again
+            for box in at.selectbox:
+                asked = [sid for sid in gappy if sid in box.options]
+                if box.label.startswith("Student") and asked and box.value != asked[0]:
+                    at = box.set_value(asked[0]).run()
+                    assert not _errors(at), (role, page, _errors(at))
+                    break
     at = _open(at, "student_overview.py")
     assert any("not recorded" in str(df.value.values) for df in at.dataframe)
     assert any("Not recorded:" in c.value for c in at.caption)
@@ -304,3 +323,147 @@ def test_other_explanations_work_with_gaps(dashboard):
     at = _open(dashboard, "other_explanations.py")
     assert not _errors(at), _errors(at)
     assert len(at.dataframe) == 1
+
+
+# ── Who sees what ─────────────────────────────────────────────────────────────
+
+
+def _view(at, role):
+    at.sidebar.radio(key="view_as").set_value(role)
+    return at.run()
+
+
+def _text(at):
+    parts = [*at.markdown, *at.caption, *at.info, *at.warning, *at.success, *at.error]
+    return " ".join(str(p.value) for p in parts if "<style>" not in str(p.value))
+
+
+def test_a_student_reads_their_page_and_objects(quality_dashboard):
+    at = _view(quality_dashboard, "student")
+    assert not _errors(at) and at.title[0].value == "How your course is going"
+    text = _text(at)
+    for hidden in ("P(mastery)", "threshold", "risk", "Stress", "Device"):
+        assert hidden not in text
+    at.text_area[0].set_value("I have changed courses")
+    at.button[0].click()
+    at.run()
+    assert "An advisor will look at it" in _text(at) and "Waiting for an answer" in _text(at)
+    at.selectbox[0].set_value("fr")
+    assert not _errors(at.run()) and "estimation" in _text(at)
+
+
+def test_an_advisor_answers_and_decides(quality_dashboard):
+    from ui.context import get_desk
+
+    sid = str(get_desk().caseload("logreg")["student_id"][3])
+    get_desk().log.contest(sid, "that was last year", ["attendance_rate"])
+    at = _view(quality_dashboard, "advisor")
+    assert not _errors(at) and at.title[0].value == "Caseload"
+    queue = at.dataframe[0].value
+    assert queue["Student"][0] == sid and queue["Note"][0] == "objected"
+    answers = [b for b in at.button if b.label == "Answer"]
+    at.text_area[-1].set_value("You are right, thank you.")
+    answers[-1].click()
+    at.run()
+    assert get_desk().log.contests(sid)[-1]["answer"]["note"].startswith("You are right")
+
+    before = len(get_desk().log.latest_decisions())
+    student = next(s for s in at.selectbox if s.label == "Student").value  # stays the open one
+    decide = next(b for b in at.button if b.label == "Record the decision")
+    next(r for r in at.radio if "support" in r.label).set_value("No")
+    decide.click()
+    at.run()
+    assert any("needs a reason" in e.value for e in at.error)
+    next(r for r in at.radio if "support" in r.label).set_value("No")
+    next(s for s in at.selectbox if s.label.startswith("Reason")).set_value("already_supported")
+    next(b for b in at.button if b.label == "Record the decision").click()
+    at.run()
+    assert len(get_desk().log.latest_decisions()) == before + 1
+    assert student not in set(at.dataframe[0].value["Student"])
+    opened = next(s for s in at.selectbox if s.label == "Student").value
+    at = _open(at, "student_overview.py")  # the student opened in the caseload stays open
+    assert at.sidebar.selectbox[1].value == opened
+    audit = get_desk().audit_path.read_text()
+    assert '"dashboard:caseload"' in audit and student in audit
+
+
+def test_nothing_to_advise_and_nothing_to_offer(quality_dashboard, monkeypatch):
+    """A flagged student may have neither a plan nor a support: the pages say so."""
+    from xai_ed.service import XaiService
+
+    nothing = {"options": [], "holds": False, "support": [], "after_support": None}
+    monkeypatch.setattr(XaiService, "student_advice", lambda self, model, sid: nothing)
+    at = _view(quality_dashboard, "advisor")
+    assert not _errors(at), _errors(at)
+    assert any("Talk to the student" in i.value for i in at.info)
+    for role, page in (("advisor", "counterfactual.py"), ("student", "my_page.py")):
+        at = _open(_view(at, role), page)
+        assert not _errors(at), (page, _errors(at))
+
+
+def test_an_unusual_plan_is_marked(quality_dashboard, monkeypatch):
+    from xai_ed.service import XaiService
+
+    change = {"attendance_rate": {"from": 0.5, "to": 0.9}}
+    usual, rare = (
+        {"changes": change, "effort": 20.0 + p, "plausible": bool(p)} for p in (1, 0)
+    )  # fmt: skip
+    plans = {"options": [usual, rare], "holds": True, "support": [], "after_support": None}
+    monkeypatch.setattr(XaiService, "student_advice", lambda self, model, sid: plans)
+    at = _view(quality_dashboard, "advisor")
+    assert not _errors(at) and _text(at).count("few students look like this") == 1
+    at = _open(at, "counterfactual.py")
+    assert not _errors(at), _errors(at)
+    table = next(d.value for d in at.dataframe if "What changes" in d.value.columns)
+    assert ["few students" in w for w in table["What changes"]] == [False, True]
+
+
+def test_an_equity_officer_sees_groups_not_students(quality_dashboard):
+    at = _view(quality_dashboard, "equity")
+    assert not _errors(at) and at.title[0].value == "Equity Monitor"
+    text = _text(at)
+    assert "missed support" in text.lower() and "simulated courses" in text
+    assert "S0" not in text
+    assert [box.label for box in at.sidebar.selectbox] == ["Select Model"]
+
+
+def test_the_least_effort_plans_are_shown(quality_dashboard):
+    from ui.context import get_service
+
+    plans = get_service().all_advice("logreg")
+    sid = next(s for s, a in plans.items() if a["options"] and a["holds"])
+    at = _open(quality_dashboard, "counterfactual.py")
+    at.sidebar.selectbox[1].set_value(sid)
+    at.run()
+    assert not _errors(at) and "agree with each of these plans" in _text(at)
+
+
+def test_with_a_key_file_nobody_gets_in_without_one(quality_run, monkeypatch, tmp_path):
+    from xai_ed.access import KeyRing
+
+    monkeypatch.setenv("XAI_ED_DATA_DIR", str(quality_run.settings.data_dir))
+    monkeypatch.setenv("XAI_ED_OUTPUTS_DIR", str(quality_run.settings.outputs_dir))
+    monkeypatch.setenv("XAI_ED_API_KEYS_FILE", str(tmp_path / "keys.json"))
+    st.cache_resource.clear()
+    ring = KeyRing(tmp_path / "keys.json")
+    from xai_ed.data_loader import load_split_frames
+
+    test = load_split_frames(quality_run.settings.dataset_path, quality_run.settings.splits_path)[1]
+    me = str(test["student_id"].iloc[0]) if "student_id" in test else str(test.index[0])
+    key = ring.add("sam", "student", me)
+    at = AppTest.from_file(str(DASHBOARD), default_timeout=300).run()
+    assert not _errors(at) and at.title[0].value == "🎓 XAI-ED" and not at.sidebar.selectbox
+    at.text_input[0].set_value("xai_guess")
+    at.button[0].click()
+    at.run()
+    assert "not valid" in at.error[0].value and not at.sidebar.selectbox
+    at.text_input[0].set_value(key)
+    at.button[0].click()
+    at.run()
+    assert at.title[0].value == "How your course is going"
+    assert not at.sidebar.selectbox  # neither another student nor another model
+    assert me in (quality_run.settings.outputs_dir / "audit" / "requests.jsonl").read_text()
+    ring.revoke("sam")
+    at.run()
+    assert at.title[0].value == "🎓 XAI-ED"
+    st.cache_resource.clear()

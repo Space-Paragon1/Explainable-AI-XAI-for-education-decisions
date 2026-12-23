@@ -1,7 +1,7 @@
 # XAI-ED — reproducible pipeline and developer commands.
 #
 #   make install     create .venv from uv.lock (all extras + dev tools)
-#   make all         data → train → explain → evaluate → fairness → report (cached)
+#   make all         data → train → explain → evaluate → fairness → … → report (cached)
 #   make check       lint + types + tests with coverage
 #   make help        list every target
 #
@@ -35,7 +35,7 @@ CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/policy.py $(PKG)/data_loa
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
-.PHONY: all data train explain evaluate nested quality checks confidence methods timeline missing fairness benchmark report verify pipeline-clean
+.PHONY: all data train explain evaluate nested quality checks confidence methods timeline missing fairness equity advice privacy benchmark report verify pipeline-clean
 
 all: report explain ## Run every pipeline stage (cached)
 
@@ -51,14 +51,18 @@ methods: $(OUTPUTS_DIR)/metrics/explanation_methods.json ## Rules, a small tree,
 timeline: $(OUTPUTS_DIR)/metrics/timeline.json ## How early can we predict? Models refitted at each week
 missing: $(OUTPUTS_DIR)/metrics/missing.json ## What do missing records cost? Each model trained four ways
 fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
+equity: $(OUTPUTS_DIR)/metrics/equity.json ## Who is missed, who is flagged without need, and what would help
+advice: $(OUTPUTS_DIR)/metrics/advice.json ## Is the advice worth its effort, and who has to make it?
+privacy: $(OUTPUTS_DIR)/metrics/privacy.json ## What models give away about their students, and what a guarantee costs
 benchmark: $(OUTPUTS_DIR)/metrics/benchmarks.json ## The models on public datasets (after `xai-ed fetch`)
 report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 
 # The effective settings, rewritten only when they change, so that editing .env
-# or an XAI_ED_* variable invalidates the stages that depend on it. Logging options
-# and the number of worker processes are left out: they change no artifact.
+# or an XAI_ED_* variable invalidates the stages that depend on it. Logging options, the
+# number of worker processes and what only the running system uses are left out: they
+# change no artifact.
 $(CONFIG): FORCE | $(STAMPS)
-	@$(XAI) config --log-level WARNING --exclude log_level,log_format,workers > $@.tmp
+	@$(XAI) config --log-level WARNING --exclude log_level,log_format,workers,api_keys_file,rate_limit_per_minute,narrative_writer,advisor_capacity,live_model > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; echo "settings changed -> $@"; fi
 
 $(DATA_CONFIG): FORCE | $(STAMPS)
@@ -116,13 +120,24 @@ $(OUTPUTS_DIR)/metrics/missing.json: $(STAMPS)/train $(PKG)/missing_data.py $(PK
 $(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py
 	$(XAI) fairness
 
+$(OUTPUTS_DIR)/metrics/equity.json: $(STAMPS)/train $(PKG)/equity.py $(PKG)/equity_audit.py $(PKG)/explain.py \
+		$(PKG)/groundtruth.py $(PKG)/simulator.py $(PKG)/inference.py
+	$(XAI) equity
+
+$(OUTPUTS_DIR)/metrics/advice.json: $(STAMPS)/train $(PKG)/recourse.py $(PKG)/recourse_audit.py $(PKG)/counterfactual.py \
+		$(PKG)/equity.py $(PKG)/explanation_checks.py $(PKG)/groundtruth.py $(PKG)/simulator.py $(PKG)/inference.py
+	$(XAI) advice
+
+$(OUTPUTS_DIR)/metrics/privacy.json: $(STAMPS)/train $(PKG)/privacy.py $(PKG)/inference.py
+	$(XAI) privacy
+
 # Reads data/external only; nothing here downloads anything
 $(OUTPUTS_DIR)/metrics/benchmarks.json: $(CONFIG) $(CORE_SRC) $(PKG)/benchmark.py $(wildcard $(PKG)/datasets/*.py) \
 		$(PKG)/train_model.py $(PKG)/glassbox.py $(PKG)/evaluate.py $(PKG)/fairness.py $(PKG)/inference.py \
 		$(wildcard $(DATA_DIR)/external/*/*)
 	$(XAI) benchmark
 
-$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/benchmarks.json $(OUTPUTS_DIR)/metrics/explanation_quality.json $(OUTPUTS_DIR)/metrics/explanation_checks.json $(OUTPUTS_DIR)/metrics/explanation_confidence.json $(OUTPUTS_DIR)/metrics/explanation_methods.json $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json
+$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/benchmarks.json $(OUTPUTS_DIR)/metrics/explanation_quality.json $(OUTPUTS_DIR)/metrics/explanation_checks.json $(OUTPUTS_DIR)/metrics/explanation_confidence.json $(OUTPUTS_DIR)/metrics/explanation_methods.json $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json $(OUTPUTS_DIR)/metrics/equity.json $(OUTPUTS_DIR)/metrics/advice.json $(OUTPUTS_DIR)/metrics/privacy.json $(PKG)/responsible_report.py
 	$(XAI) report > /dev/null
 
 verify: ## Check the artifacts of the current run (tests/test_artifacts.py)
@@ -149,7 +164,7 @@ lock: ## Re-resolve uv.lock after changing dependencies in pyproject.toml
 
 # ── Quality ───────────────────────────────────────────────────────────────────
 
-.PHONY: lint format typecheck test cov notebooks notebooks-render check
+.PHONY: lint format typecheck test cov notebooks notebooks-render check paper docs
 
 lint: ## Ruff lint and format check
 	$(PYTHON) -m ruff check .
@@ -175,13 +190,20 @@ notebooks: ## Execute every notebook against a small fresh run (what CI does)
 	    XAI_ED_NESTED_FOLDS=2 XAI_ED_NESTED_REPEATS=1 XAI_ED_INNER_FOLDS=2 XAI_ED_TUNING_TRIALS=3 \
 	    XAI_ED_QUALITY_COHORTS=2 XAI_ED_CHECKS_STUDENTS=40 XAI_ED_CHECKS_REMOVAL_STUDENTS=10 \
 	    XAI_ED_CHECKS_REFITS=2 XAI_ED_CONFIDENCE_REFITS=4 XAI_ED_CONFIDENCE_COURSES=2 \
-	    XAI_ED_METHODS_STUDENTS=40 XAI_ED_METHODS_RELATED=5 \
+	    XAI_ED_METHODS_STUDENTS=40 XAI_ED_METHODS_RELATED=5 XAI_ED_EQUITY_COURSES=2 \
+	    XAI_ED_EQUITY_FRESH=2000 XAI_ED_ADVICE_COURSES=2 XAI_ED_ADVICE_STUDENTS=100 XAI_ED_ADVICE_REFITS=3 \
 	    $(MAKE) --no-print-directory all DATA_DIR=$(NB_RUN)/data OUTPUTS_DIR=$(NB_RUN)/outputs
 	env XAI_ED_DATA_DIR=$(NB_RUN)/data XAI_ED_OUTPUTS_DIR=$(NB_RUN)/outputs \
 	    $(PYTHON) -m pytest --nbmake --nbmake-timeout=900 notebooks -p no:cacheprovider
 
 notebooks-render: all ## Execute the notebooks on the full run and save them to docs/notebooks/
 	$(PYTHON) scripts/render_notebooks.py
+
+paper: ## Put the results of the current run into docs/paper/paper.md
+	$(PYTHON) scripts/paper.py --outputs $(OUTPUTS_DIR)
+
+docs: ## Build the documentation site in site/ (downloads MkDocs Material when first run)
+	uvx --from 'mkdocs-material>=9,<10' mkdocs build
 
 check: lint typecheck cov ## Lint, types and tests with coverage (CI adds notebooks and Docker)
 

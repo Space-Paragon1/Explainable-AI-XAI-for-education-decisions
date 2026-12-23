@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from ui.components import DARK_LAYOUT, KINDS, MODEL_LABELS
+from ui.components import CHART_LAYOUT, KINDS, MODEL_LABELS
 from ui.context import get_service
 
 service = get_service()
@@ -116,7 +116,7 @@ fig.update_layout(
         "automargin": True,
     },
     legend={"orientation": "h", "y": 1.12, "x": 0},
-    **DARK_LAYOUT,
+    **CHART_LAYOUT,
 )
 st.plotly_chart(fig, width="stretch")
 

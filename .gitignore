@@ -46,6 +46,10 @@ outputs/metrics/
 outputs/figures/
 outputs/splits.json
 outputs/report.md
+# Written while the system is used; they name students, so they are never committed
+outputs/oversight/
+outputs/monitoring/
+outputs/audit/
 outputs/.stamps/
 .nb-run/
 
@@ -68,3 +72,6 @@ data/student_weekly.csv
 
 # Public datasets fetched by `xai-ed fetch`: not ours to redistribute
 data/external/
+
+# Built documentation site
+/site/

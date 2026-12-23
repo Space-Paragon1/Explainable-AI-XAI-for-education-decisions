@@ -137,6 +137,8 @@ def pipeline_run(tmp_path_factory):
         confidence_courses=1,
         methods_students=15,
         methods_related=3,
+        advice_refits=2,
+        privacy_draws=10,
         workers=1,
         bootstrap_samples=200,
         missing_data="mnar",
@@ -153,7 +155,9 @@ def quality_run(tmp_path_factory):
     true effects are those of complete records, so ``pipeline_run`` has no such results.
     """
     from xai_ed.pipeline import (
+        stage_advice,
         stage_data,
+        stage_equity,
         stage_explain,
         stage_methods,
         stage_nested,
@@ -179,6 +183,13 @@ def quality_run(tmp_path_factory):
         quality_cohorts=2,
         methods_students=15,
         methods_related=3,
+        equity_models=["logreg"],
+        equity_courses=2,
+        equity_fresh=1000,
+        advice_refits=2,
+        advice_courses=2,
+        advice_students=60,
+        advice_models=["logreg"],
         workers=1,
         bootstrap_samples=100,
     )
@@ -188,6 +199,8 @@ def quality_run(tmp_path_factory):
     stage_nested(settings, models)
     result = stage_quality(settings, models)
     stage_methods(settings, models)
+    stage_equity(settings, models)
+    stage_advice(settings, models)
     return SimpleNamespace(settings=settings, models=PIPELINE_MODELS, result=result)
 
 
