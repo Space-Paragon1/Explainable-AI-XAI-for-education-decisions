@@ -8,14 +8,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from ui.components import DARK_LAYOUT, FRIENDLY, MODEL_LABELS
+from ui.components import DARK_LAYOUT, FRIENDLY, KINDS, MODEL_LABELS
 from ui.context import get_service
 from xai_ed.config import GLASS_BOX_MODELS
 from xai_ed.quality import VERSION_LABELS
 
-# The leaderboard's colours: two hues that stay apart for colour-blind readers on the dark
-# background, and two marker shapes that say the same without colour
-KINDS = {True: ("Glass box", "#3987e5", "circle"), False: ("Black box", "#d95926", "square")}
 REFERENCE = {"color": "#c3c2b7", "symbol": "line-ns-open", "size": 16, "line": {"width": 3}}
 
 quality = get_service().explanation_quality()

@@ -36,7 +36,7 @@ from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import summarize_shap_to_text
 
-API_VERSION = "3.7.0"
+API_VERSION = "3.8.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -271,6 +271,22 @@ async def get_explanation_quality() -> dict[str, Any]:
             "simulator's complete records of the whole window).",
         )
     return quality
+
+
+@app.get("/explanation-checks", summary="Do the explanations hold up, on real students too?")
+async def get_explanation_checks() -> dict[str, Any]:
+    """
+    Checks that need no known truth, for every model on the main dataset and on each
+    downloaded public one: do the reasons given drive the prediction, and do they stay the
+    same when the model is fitted again? ``validity`` says how well each check goes together
+    with being right, measured on simulated courses. 404 when the checks stage has not run.
+    """
+    checks = svc().explanation_checks()
+    if not checks:
+        raise HTTPException(
+            status_code=404, detail="No explanation checks. Run `xai-ed checks` first."
+        )
+    return checks
 
 
 @app.get("/models/{name}/manifest", summary="Provenance of a trained model")

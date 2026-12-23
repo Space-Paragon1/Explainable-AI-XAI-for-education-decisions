@@ -225,6 +225,18 @@ class Settings(BaseSettings):
     quality_cohorts: int = Field(10, ge=0)
     quality_models: list[ModelName] | None = None
 
+    # Do explanations hold up where the truth is not known? (see xai_ed.explanation_checks)
+    # On the main dataset and on every benchmark dataset, for checks_students test students:
+    # do the reasons drive the prediction, and do they stay the same when the model is fitted
+    # again on checks_refits random halves of the training students? checks_removal_students
+    # of them for the slower first question. It also uses quality_top_k, and the fresh courses
+    # of quality_cohorts to measure what the checks are worth. None: every model.
+    run_checks: bool = True
+    checks_students: int = Field(200, ge=20)
+    checks_removal_students: int = Field(100, ge=10)
+    checks_refits: int = Field(8, ge=2)
+    checks_models: list[ModelName] | None = None
+
     # Your own datasets, as "module:NAME" of a DatasetAdapter (see docs/datasets.md)
     dataset_adapters: list[str] = Field(default_factory=list)
 

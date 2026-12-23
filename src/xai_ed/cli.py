@@ -119,6 +119,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_quality.add_argument("--bootstrap", type=int, dest="bootstrap_samples", help="Resamples")
     p_quality.add_argument("--workers", type=int, help="Processes (-1: every core)")
 
+    p_checks = sub.add_parser(
+        "checks",
+        parents=[common],
+        help="Are the explanations faithful and stable, on real students too?",
+    )
+    p_checks.add_argument(
+        "--datasets", type=_names, dest="benchmark_datasets", help="Comma-separated names"
+    )
+    p_checks.add_argument(
+        "--cohorts", type=int, dest="quality_cohorts", help="Simulated courses to validate on"
+    )
+    p_checks.add_argument("--workers", type=int, help="Processes (-1: every core)")
+
     p_nested = sub.add_parser(
         "nested", parents=[common], help="Is tuning worth it? Nested cross-validation with Optuna"
     )
@@ -177,6 +190,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--lime-n", type=int)
     p_run.add_argument("--skip-cv", action="store_true")
     p_run.add_argument("--skip-quality", action="store_true")
+    p_run.add_argument("--skip-checks", action="store_true")
     p_run.add_argument("--skip-nested", action="store_true")
     p_run.add_argument("--skip-timeline", action="store_true")
     p_run.add_argument("--skip-missing", action="store_true")
@@ -219,6 +233,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["run_cv"] = False
     if getattr(args, "skip_quality", False):
         overrides["run_quality"] = False
+    if getattr(args, "skip_checks", False):
+        overrides["run_checks"] = False
     if getattr(args, "skip_nested", False):
         overrides["run_nested"] = False
     if getattr(args, "skip_timeline", False):
@@ -306,6 +322,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             pipeline.stage_evaluate(cfg)
         elif command == "quality":
             pipeline.stage_quality(cfg)
+        elif command == "checks":
+            pipeline.stage_checks(cfg)
         elif command == "nested":
             pipeline.stage_nested(cfg)
         elif command == "timeline":

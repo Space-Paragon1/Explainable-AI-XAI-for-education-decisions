@@ -8,12 +8,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from ui.components import DARK_LAYOUT, MODEL_LABELS
+from ui.components import DARK_LAYOUT, KINDS, MODEL_LABELS
 from ui.context import get_service
-
-# Glass boxes and black boxes: two hues that stay apart for colour-blind readers on the
-# dark background, and two marker shapes that say the same without colour
-KINDS = {True: ("Glass box", "#3987e5", "circle"), False: ("Black box", "#d95926", "square")}
 
 service = get_service()
 boards = service.leaderboard()

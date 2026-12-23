@@ -540,3 +540,32 @@ def test_explanations_and_advice_are_scored_against_the_truth(run):
     # The best glass box ranks the reasons as the truth does better than one list would
     c = models[best["glass_box"]]["courses"]["hand_set"]
     assert c["rank_correlation"]["interval"][0] > c["same_for_everyone"]["mean"]
+
+
+def test_the_explanations_are_checked_on_every_dataset(run):
+    """explanation_checks.json covers every model, on the main data and the real students."""
+    checks = run.svc.explanation_checks()
+    if not checks:
+        pytest.skip("no explanation checks in this run")
+    report = (run.settings.outputs_dir / "report.md").read_text()
+    assert "## Do the explanations hold up?" in report
+    assert (run.settings.outputs_dir / "figures" / "explanation_checks.png").exists()
+    benchmarked = set(run.svc.benchmarks().get("datasets", {}))
+    assert set(checks["datasets"]) == benchmarked | {"synthetic"}
+    for data in checks["datasets"].values():
+        assert f"### {data['title']}, {data['point'].lower()}" in report
+        assert set(data["models"]) == set(run.models)
+        for name, m in data["models"].items():
+            faithful, stable = m["faithfulness"]["metrics"], m["stability"]["metrics"]
+            # SHAP describes its model better than one list for everyone does
+            assert faithful["deletion"] > faithful["deletion_one_list"], (data["title"], name)
+            assert faithful["sensitivity_n"] > 0.5, (data["title"], name)
+            assert -1 <= stable["rank_agreement"] <= 1 and 0 <= stable["same_main_reason"] <= 1
+            if run.full:  # too few students and refits otherwise
+                assert stable["rank_agreement"] > 0.2, (data["title"], name)
+                assert stable["same_main_reason"] > 2 / data["n_reasons"], (data["title"], name)
+    if run.full:
+        # On simulated courses the checks go together with being right, better than by chance
+        worth = checks["validity"]["checks"]
+        for check in ("deletion", "sensitivity_n", "rank_agreement", "top_k_jaccard"):
+            assert worth[check]["interval"][0] > 0, check

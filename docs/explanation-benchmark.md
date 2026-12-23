@@ -88,7 +88,7 @@ construction (an additive glass box), or score two methods on one model.
 
 The truth is that of one simulated course with one smooth outcome model. A method that does
 badly here has a problem; one that does well has passed a test, not proved itself on real
-students. The features' true effects are also nearly additive on the log-odds scale, which
+students. For those, see [the checks that need no truth](explanation-checks.md). The features' true effects are also nearly additive on the log-odds scale, which
 suits additive models.
 
 ## In the pipeline

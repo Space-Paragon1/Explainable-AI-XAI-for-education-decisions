@@ -221,6 +221,10 @@ class XaiService:
         """``metrics/explanation_quality.json`` written by the quality stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "explanation_quality.json")
 
+    def explanation_checks(self) -> dict[str, Any]:
+        """``metrics/explanation_checks.json`` written by the checks stage, or {}."""
+        return self._read_json(self.paths.metrics_dir / "explanation_checks.json")
+
     def benchmarks(self) -> dict[str, Any]:
         """``metrics/benchmarks.json`` written by the benchmark stage, or {}."""
         return self._read_json(self.paths.metrics_dir / "benchmarks.json")

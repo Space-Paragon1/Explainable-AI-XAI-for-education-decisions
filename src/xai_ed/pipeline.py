@@ -1,8 +1,8 @@
 """
 pipeline.py — The XAI-ED pipeline, stage by stage.
 
-    data → train → explain → evaluate → nested → quality → timeline → missing → fairness
-         → benchmark → report
+    data → train → explain → evaluate → nested → quality → checks → timeline → missing
+         → fairness → benchmark → report
 
 Each stage reads the artifacts of the previous ones from disk, so it can be re-run
 on its own (the Makefile caches stages by their inputs). ``run_pipeline`` runs them
@@ -24,6 +24,8 @@ Artifacts under ``settings.outputs_dir``:
                                               have been fetched; see xai_ed.benchmark)
     metrics/explanation_quality.json          explanations and advice scored against the
                                               simulator's truth (see xai_ed.quality)
+    metrics/explanation_checks.json           are explanations faithful and stable, on real
+                                              students too (see xai_ed.explanation_checks)
     figures/leaderboard.png                   ROC-AUC of every model on every dataset
     explanations/{model}_shap_values.parquet  full SHAP vectors for every test student
     explanations/{model}_lime_values.parquet  LIME weights for a sample of test students
@@ -66,7 +68,7 @@ from .data_loader import (
     make_split,
     save_split,
 )
-from .datasets import pandera_available
+from .datasets import pandera_available, synthetic
 from .decision import decision_threshold, mastery_proba
 from .evaluate import (
     binary_metrics,
@@ -77,6 +79,14 @@ from .evaluate import (
     save_metrics,
 )
 from .explain import explain_with_shap
+from .explanation_checks import (
+    CHECK_LABELS,
+    CheckedDataset,
+    Fold,
+    benchmark_data,
+    plot_checks,
+    run_checks,
+)
 from .fairness import compute_fairness_metrics, verdict
 from .glassbox import describe, is_additive, plot_shape_functions
 from .groundtruth import Course
@@ -784,6 +794,7 @@ def _over_courses(entry: dict[str, Any], digits: int = 2, percent: bool = False)
         return "—"
 
     def show(v: float) -> str:
+        v = round(v, 2 if percent else digits) + 0.0  # never "-0%"
         return f"{v:.0%}" if percent else f"{v:.{digits}f}"
 
     if "interval" not in entry:
@@ -913,6 +924,109 @@ def _test_students_as_courses(model: dict[str, Any]) -> dict[str, Any]:
             out[metric] = {"mean": value, "interval": part["confidence_intervals"][metric]}
     same = model["explanations"]["same_for_everyone"]["rank_correlation"]
     return {**out, "same_for_everyone": {"mean": same}}
+
+
+def _report_checks(checks: dict[str, Any]) -> list[str]:
+    """The report section on explanations of students whose true reasons nobody knows."""
+    if not checks:
+        return []
+    ev, k = checks["evaluation"], checks["evaluation"]["top_k"]
+    lines = [
+        "",
+        "## Do the explanations hold up?",
+        "",
+        "Checks that need no known truth, so real students can be included. They compare an "
+        "explanation with the model it describes, or with itself: warning signs, not proof "
+        "that it is right. Faithful: how fast the prediction moves when the reasons are taken "
+        "away in the order given (0 = no better than a random order, 1 = the best order there "
+        "is); next to it, the same for one list given to everyone. Sums: the correlation of "
+        "the attributions of a few reasons with what taking those away does (sensitivity-n). "
+        f"After a refit: agreement between models fitted on {ev['refits']} random halves of "
+        "the training students, on the ranking of the reasons (Kendall's τ), the top "
+        f"{k} (shared over named) and the main reason (share of pairs). Like everyone: τ "
+        "between a student's ranking and the average one; stable but close to 1 means the "
+        "same list for all.",
+    ]
+    for data in checks["datasets"].values():
+        lines += [
+            "",
+            f"### {data['title']}, {data['point'].lower()}",
+            "",
+            f"{data['n_students']} test students, {data['n_reasons']} possible reasons.",
+            "",
+            f"| Model | Faithful | One list | Sums | Same ranking | Same top {k} | "
+            "Same main reason | Like everyone | Almost identical student |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+        for name, m in data["models"].items():
+            f, s = m["faithfulness"], m["stability"]
+            lines.append(
+                f"| {name} | {_with_ci(f, 'deletion', 2)} | "
+                f"{_fmt(f['metrics']['deletion_one_list'], 2)} | "
+                f"{_with_ci(f, 'sensitivity_n', 2)} | {_with_ci(s, 'rank_agreement', 2)} | "
+                f"{_with_ci(s, 'top_k_jaccard', 2)} | "
+                f"{s['metrics']['same_main_reason']:.0%} | "
+                f"{_fmt(s['metrics']['like_everyone'], 2)} | "
+                f"{_fmt(s['metrics']['nudged_rank_agreement'], 2)} |"
+            )
+        sizes = [r["dropped"] for r in next(iter(data["models"].values()))["retrained"]]
+        lines += [
+            "",
+            "ROC-AUC after training again without some of the reasons: the most important "
+            f"ones, or as many random ones (mean of {ev['random_sets']} sets). In brackets, the "
+            f"extra loss with its {ev['ci_level']:.0%} interval.",
+            "",
+            "| Model | All reasons | "
+            + " | ".join(f"Without top {n} | Without random {n}" for n in sizes)
+            + " |",
+            "|---|---|" + "---|---|" * len(sizes),
+        ]
+        for name, m in data["models"].items():
+            cells = [f"{m['retrained'][0]['auc_full']:.3f}"]
+            for r in m["retrained"]:
+                lo, hi = r["extra_loss_ci"]
+                gap = f"{r['extra_loss']:+.3f} [{lo:+.3f}, {hi:+.3f}]"
+                cells += [f"{r['auc_top']:.3f} ({gap})", f"{r['auc_random']:.3f}"]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return lines + _report_validity(checks["validity"], ev)
+
+
+def _report_validity(validity: dict[str, Any] | None, ev: dict[str, Any]) -> list[str]:
+    """What the checks are worth, measured where the truth is known."""
+    if not validity or not validity["checks"]:
+        return []
+    lines = [
+        "",
+        "### What are these checks worth?",
+        "",
+        f"On {validity['n_courses']} simulated courses, where the true reasons are known: the "
+        f"correlation (Spearman) over {validity['n_models_compared']} models between a check "
+        "and how right their explanations are. 1 = the check puts the models in the right "
+        "order, 0 = it says nothing.",
+        "",
+        "| Check | Correlation with being right |",
+        "|---|---|",
+    ]
+    ranked = sorted(validity["checks"].items(), key=lambda c: -c[1].get("mean", -2.0))
+    lines += [f"| {CHECK_LABELS[c]} | {_over_courses(r)} |" for c, r in ranked]
+    lines += [
+        "",
+        "For one student, by the same model: students whose reasons change after a refit are "
+        f"given a wrong one (among the top {ev['top_k']}) more often than those whose reasons "
+        "hold still.",
+        "",
+        "| Model | Hyperparameters | Stability and being right (Spearman) | "
+        "Wrong reason, least stable third | Wrong reason, most stable third |",
+        "|---|---|---|---|---|",
+    ]
+    for version in validity["hyperparameters"]:
+        for name, m in validity["models"][version].items():
+            lines.append(
+                f"| {name} | {version.replace('_', '-')} | {_over_courses(m['within'])} | "
+                f"{_over_courses(m['wrong_reason_least_stable'], percent=True)} | "
+                f"{_over_courses(m['wrong_reason_most_stable'], percent=True)} |"
+            )
+    return lines
 
 
 def _report_timeline(timeline: dict[str, Any]) -> list[str]:
@@ -1398,6 +1512,7 @@ def stage_report(cfg: Settings) -> Path:
     lines += _report_truth(metrics, model_names)
     lines += _report_nested(svc.nested_cv())
     lines += _report_quality(svc.explanation_quality())
+    lines += _report_checks(svc.explanation_checks())
     lines += _report_timeline(svc.timeline())
     lines += _report_missing(svc.missing_data())
     lines += _report_glass_box(metrics, model_names)
@@ -1722,6 +1837,47 @@ def stage_quality(
     return result
 
 
+def stage_checks(cfg: Settings) -> dict[str, Any] | None:
+    """
+    Do explanations hold up where nobody knows the truth? (``xai_ed.explanation_checks``)
+    On the main dataset and every downloaded benchmark dataset → metrics/explanation_checks.json
+    and figures/explanation_checks.png. Every model is fitted anew. Skipped, and any earlier
+    result removed, when it is switched off.
+    """
+    out_path = cfg.metrics_dir / "explanation_checks.json"
+    figure = cfg.outputs_dir / "figures" / "explanation_checks.png"
+    if not cfg.run_checks:
+        logger.info("checks_skipped", extra={"reason": "switched off (run_checks = false)"})
+        out_path.unlink(missing_ok=True)
+        figure.unlink(missing_ok=True)
+        return None
+    train_df, test_df = _frames(cfg)
+    fold = Fold(
+        train_df[FEATURE_COLUMNS],
+        train_df[TARGET_COLUMN],
+        test_df[FEATURE_COLUMNS],
+        test_df[TARGET_COLUMN],
+    )
+    spec = synthetic.SPEC
+    datasets = {
+        spec.key: CheckedDataset(
+            title=spec.title,
+            point=f"End of week {cfg.prediction_week}",
+            folds=(fold,),
+            labels={f.name: f.label for f in spec.features},
+        )
+    }
+    if cfg.run_benchmarks and pandera_available():
+        datasets |= benchmark_data(cfg)
+    searched = XaiService(cfg).nested_cv().get("models", {})
+    tuned = {n: m["search_on_all"]["params"] for n, m in searched.items()}
+    result = run_checks(cfg, datasets, (len(train_df), len(test_df)), tuned)
+    save_metrics(result, out_path)
+    plot_checks(result, figure)
+    logger.info("checks_written", extra={"path": str(out_path)})
+    return result
+
+
 def _lime_weights(
     cfg: Settings, course: Course, models: dict[str, CalibratedModel]
 ) -> dict[str, pd.DataFrame]:
@@ -1769,6 +1925,7 @@ def run_all(cfg: Settings, regen_data: bool = False) -> dict[str, Any]:
     results = stage_evaluate(cfg, models)
     stage_nested(cfg, models)
     stage_quality(cfg, models)
+    stage_checks(cfg)
     stage_timeline(cfg, models)
     stage_missing(cfg, models)
     stage_fairness(cfg, models)
@@ -1821,6 +1978,7 @@ __all__ = [
     "ModelName",
     "run_all",
     "run_pipeline",
+    "stage_checks",
     "stage_data",
     "stage_evaluate",
     "stage_explain",

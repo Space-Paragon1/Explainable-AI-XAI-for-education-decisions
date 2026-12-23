@@ -109,6 +109,13 @@ give 22% and 27% of students a main reason that is not true (the sparse GAM 3%),
 of the rise their advice promises is real. Tuning repairs most of it. The best glass box still
 explains itself better than the best black box.
 
+**After the second Phase 3 milestone (22 Dec 2026):** explanations are also checked on real
+students, where nobody knows the truth. SHAP describes every model faithfully, but trained on
+other students XGBoost and LightGBM would give about one Open University student in four a
+different main reason (the sparse GAM one in twelve). On simulated courses these checks go
+together with being right without proving it, and students whose reasons change after a refit
+are the ones given wrong reasons more often.
+
 ### What is already within reach
 
 The data generator is known, so **explanations and recourse can be scored against ground truth**,
@@ -139,6 +146,7 @@ Each phase is judged by the KPIs below. "Today" is the value measured during thi
 | Calibration (ECE) | uncalibrated (mean p 0.59–0.66 vs 0.765) | ≤ 0.03 | 0, 2 |
 | At-risk recall at the chosen operating point | 0.56 (RF @ 0.5) | set by an explicit cost/capacity policy, reported with CI | 2 |
 | Real-world datasets | 0 (now 2: OULAD and UCI) | ≥ 1 (OULAD) | 2 |
+| Same main reason after a refit, real students | not tracked; now tracked for all seven models (OULAD 68–92%, UCI 50–76%) | tracked per model and dataset | 3 |
 | Explanation faithfulness vs ground truth | not tracked (0.90 global, RF, ad hoc); now tracked for all seven models, local (τ 0.37–0.63) and global | tracked per model, local and global | 3 |
 | SES disparate impact | 0.65 | ≥ 0.80, or a documented, chosen trade-off | 4 |
 | Recourse-cost gap, low vs high SES | 6.8 vs 4.8 steps (unmeasured in repo) | measured with a cost model, reported, reduced | 4 |
@@ -619,15 +627,52 @@ The eighth milestone, real data (2b), is done (22 Dec 2026):
 - Limits: the simulated outcome is nearly additive, which suits additive models, and it is one
   outcome model. The measures that need no ground truth, for OULAD, are the next milestone.
 
+The second milestone, checks where the truth is not known, is done (22 Dec 2026):
+- `xai_ed.faithfulness` measures any model and any (students × reasons) array: deletion and
+  insertion between a random order and the best one, sensitivity-n, agreement between refits and
+  for an almost identical student. Columns that spell out one fact (OULAD's seven courses) are
+  one reason. [docs/explanation-checks.md](docs/explanation-checks.md) explains the measures, and
+  a test runs its example.
+- The new stage `xai-ed checks` runs them, and remove-and-retrain, on every model for the
+  simulated course, OULAD and UCI, and then asks what the checks are worth on ten simulated
+  courses. Results are in the report, the API (`GET /explanation-checks`, API 3.8.0), a new
+  dashboard page and notebook 03.
+- Finding: **SHAP describes every model faithfully** (deletion 0.93–1.00 on OULAD, where one list
+  for everyone gets 0.41–0.63), so what separates the models is stability. The sparse GAM and
+  logistic regression keep the main reason for 92% of OULAD's students after a refit, XGBoost
+  and LightGBM for 76% and 72%. On UCI's 519 training students no model keeps more than 76%.
+- Finding: **the checks help but are no proof.** Over 14 models on ten courses they correlate
+  with being right at 0.33 to 0.71 (Spearman): agreement after a refit (0.48 to 0.71) at least
+  as well as faithfulness (0.47 to 0.48), agreement for a nudged student least. The scorecard passes deletion (0.98) with reasons far from the truth (τ 0.40).
+- Finding: **for one student, instability is a real warning.** In all 14 models, students whose
+  reasons change after a refit are given a wrong one more often (LightGBM 42% against 15%,
+  sparse GAM 9% against 2%). This is the case for the next milestone: show it next to each
+  explanation.
+- Found on the way: refits on bootstrap samples make the EBM train for 62,000 rounds instead of
+  2,400, because copies of the same student sit on both sides of its early-stopping split. The
+  checks refit on random halves instead, which come closest to training on another class.
+- Found on the way: on OULAD the points scorecard predicts better *without* its own four top
+  reasons (ROC-AUC 0.769 against 0.740). Its search steps from three features straight to seven,
+  so it is left with three where it may use six. To fix: search between the last two steps.
+- Decision: neither OpenXAI nor Quantus. Quantus evaluates PyTorch and TensorFlow networks, and
+  OpenXAI its own pre-trained networks and logistic regressions; all seven models here would
+  need wrapping. The measures follow the same published definitions and are tested on cases with
+  known answers.
+- Limits: the remove-and-retrain losses compare sets of reasons, not explanations of one
+  student; the refit agreement holds the hyperparameters fixed; and on real students a check can
+  raise a warning but never prove an explanation right.
+
 **Ground-truth evaluation harness**
 - [x] Global and local faithfulness: rank correlation and top-k precision between attributions and the simulator's true contributions, per model and per student.
 - [x] Counterfactual **validity under the true model**: does the recommended change actually raise the *true* p(mastery), not just the model's?
 
 **Standard metrics where there is no ground truth (OULAD)**
-- [ ] Faithfulness: deletion/insertion curves, ROAR (remove-and-retrain), sensitivity-n.
-- [ ] Stability: attribution variance across seeds, bootstrap-retrained models and small input perturbations (local Lipschitz estimate).
+- [x] Faithfulness: deletion/insertion curves, ROAR (remove-and-retrain), sensitivity-n.
+- [x] Stability: attribution variance across seeds, bootstrap-retrained models and small input perturbations (local Lipschitz estimate).
+  Done with random halves in place of bootstrap samples, and as agreement of the rankings for an
+  almost identical student in place of a Lipschitz constant, whose units differ between models.
 - [x] Agreement: replace the top-5 overlap ([dashboard.py:536](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/d2fc513/dashboard.py#L536)) with Kendall τ, top-k Jaccard and sign agreement, framed around the "disagreement problem" (Krishna et al., 2022).
-- [ ] Consider OpenXAI or Quantus for standard implementations.
+- [x] Consider OpenXAI or Quantus for standard implementations. Decided against both, see above.
 
 **Better explanation methods**
 - [ ] SHAP with interventional vs conditional backgrounds. SES makes features correlated, and the two answer different questions.

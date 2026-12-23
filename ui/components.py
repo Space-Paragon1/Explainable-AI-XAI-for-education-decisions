@@ -13,6 +13,7 @@ __all__ = [
     "DARK_LAYOUT",
     "FEATURE_RANGES",
     "FRIENDLY",
+    "KINDS",
     "MODEL_LABELS",
     "inject_css",
     "lime_bar_chart",
@@ -45,6 +46,10 @@ FEATURE_RANGES = {
     "prereq_mastery": (0.0, 1.0, 0.01),
     "device_reliability": (0.0, 1.0, 0.01),
 }
+
+# Glass box or black box: two hues that stay apart for colour-blind readers on the dark
+# background, and two marker shapes that say the same without colour
+KINDS = {True: ("Glass box", "#3987e5", "circle"), False: ("Black box", "#d95926", "square")}
 
 DARK_LAYOUT = {
     "plot_bgcolor": "#0e1117",

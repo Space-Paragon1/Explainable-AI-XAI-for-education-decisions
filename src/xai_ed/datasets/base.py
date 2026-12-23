@@ -23,7 +23,7 @@ with the column and an example, as a ``DatasetError``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -58,6 +58,9 @@ class Feature:
     minimum: float | None = None
     maximum: float | None = None
     nullable: bool = False
+    # The label of the one fact that several columns spell out together, such as "Course"
+    # for one yes/no column per course. Explanations are checked with them as one reason.
+    part_of: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,8 @@ class DatasetSpec:
         reserved = {ID_COLUMN, TARGET_COLUMN, PERSON_COLUMN, COHORT_COLUMN}
         if len(set(names)) != len(names):
             raise DatasetError(f"{self.key}: duplicate feature names")
+        if named := {f.part_of for f in self.features if f.part_of} & set(names):
+            raise DatasetError(f"{self.key}: {sorted(named)} is itself a feature")
         if both := set(names) & set(demographics):
             raise DatasetError(
                 f"{self.key}: {sorted(both)} declared both as features and as demographics; "
@@ -124,6 +129,14 @@ class DatasetSpec:
                 raise DatasetError(
                     f"{self.key}, {point.key}: undeclared features {sorted(unknown)}"
                 )
+
+    def joint(self, columns: Sequence[str]) -> dict[str, tuple[str, ...]]:
+        """The columns among ``columns`` that belong together, by what they are part of."""
+        out: dict[str, tuple[str, ...]] = {}
+        for f in self.features:
+            if f.part_of is not None and f.name in columns:
+                out[f.part_of] = (*out.get(f.part_of, ()), f.name)
+        return out
 
     def point(self, key: str) -> PredictionPoint:
         for p in self.points:

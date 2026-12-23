@@ -12,8 +12,11 @@ Does it describe the model? (*faithfulness*)
     prediction when those features are taken away together? (Ancona et al., 2018)
 
 Does it hold still? (*stability*)
-    ``refit_agreement``: would a model trained on another sample of the same students give
-    this student the same reasons?
+    ``refit_agreement``: would a model trained on other students give this student the same
+    reasons? The refits should each see a random half of the training students, without
+    duplicates: that varies about as much as whole new classes do. Drawing with replacement
+    does not work here, because copies of one student end up on both sides of the internal
+    validation splits that some models use to decide when to stop.
     ``nudge``: would a student who is almost the same get the same reasons?
 
 Does it point at real information? (*remove and retrain*, after ROAR, Hooker et al., 2019)
@@ -40,7 +43,7 @@ from itertools import combinations
 import numpy as np
 import pandas as pd
 
-from .agreement import rank_agreement, sign_agreement, top_k_jaccard, top_k_mask
+from .agreement import rank_agreement, sign_agreement, top_k_jaccard
 
 Score = Callable[[pd.DataFrame], np.ndarray]  # one number per row, e.g. log-odds of mastery
 
@@ -130,10 +133,11 @@ def _best_order(
     chosen = np.zeros((n, m), dtype=bool)
     order = np.empty((n, m), dtype=int)
     for place in range(m):
-        trial = chosen[:, None, :] | np.eye(m, dtype=bool)[None]
+        left = np.argsort(chosen, axis=1, kind="stable")[:, : m - place]  # those not chosen yet
+        trial = chosen[:, None, :] | np.eye(m, dtype=bool)[left]
         found = toward[:, None] * output(~trial if insert else trial)
-        found = np.where(chosen, -np.inf, found if insert else -found)
-        order[:, place] = found.argmax(axis=1)
+        best = (found if insert else -found).argmax(axis=1)
+        order[:, place] = left[np.arange(n), best]
         chosen[np.arange(n), order[:, place]] = True
     return order
 
@@ -189,17 +193,19 @@ def removal_scores(
     return out
 
 
-def relative_faithfulness(areas: Mapping[str, np.ndarray], kind: str, order: str) -> np.ndarray:
+def relative_faithfulness(
+    areas: Mapping[str, np.ndarray], kind: str, order: str, weights: np.ndarray | None = None
+) -> np.ndarray:
     """
-    Where ``order`` falls between a random order (0) and the best one (1), per student.
-    NaN for a student whose prediction no order can move further than another.
+    Where ``order`` falls between a random order (0) and the best one (1), over all students
+    together, so that those whose prediction hardly moves do not count for more than they
+    should. ``weights`` is a (resamples × students) matrix, by default one row of ones.
     """
-    low, high = areas[f"{kind}_random"], areas[f"{kind}_best"]
-    room = high - low
-    out = np.full(len(room), np.nan)
-    known = room > 1e-9 * max(1.0, float(np.abs(high).max(initial=0.0)))
-    out[known] = (areas[f"{kind}_{order}"][known] - low[known]) / room[known]
-    return out
+    low = areas[f"{kind}_random"]
+    w = np.ones((1, len(low))) if weights is None else weights
+    room = w @ (areas[f"{kind}_best"] - low)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(room > 1e-12, (w @ (areas[f"{kind}_{order}"] - low)) / room, np.nan)
 
 
 def sensitivity_n(
@@ -288,15 +294,15 @@ def nudge(
 ) -> pd.DataFrame:
     """
     Students almost like those in ``X``: every value moves to one held by a reference
-    student at most ``width`` of the ranking away. So a yes/no answer that is not next to
-    the other one stays as it is, values stay possible, and a missing value stays missing.
+    student at most ``width`` of the ranking away, so it stays a possible value. Yes/no
+    answers and missing values stay as they are: neither has a value next to it.
     """
     out = {}
     for column in X.columns:
         known = np.sort(reference[column].dropna().to_numpy(float))
         x = X[column].to_numpy(float).copy()
         there = np.isfinite(x)
-        if len(known) and there.any():
+        if there.any() and len(np.unique(known)) > 2:
             low = np.searchsorted(known, x[there], side="left")
             high = np.searchsorted(known, x[there], side="right")
             # a value that many students share has a range of ranks; start from its middle
@@ -325,8 +331,3 @@ def feature_sets(
         "bottom": [np.sort(order[-size:])],
         "random": [np.sort(rng.choice(m, size, replace=False)) for _ in range(random_sets)],
     }
-
-
-def named_in_top_k(attributions: np.ndarray, k: int) -> np.ndarray:
-    """The share of students who have each reason among their ``k`` most important."""
-    return top_k_mask(attributions, k).mean(axis=0)

@@ -64,7 +64,7 @@ def test_dashboard_renders_without_errors(dashboard):
 
 
 def test_every_page_renders(dashboard):
-    assert len(PAGES) == 11
+    assert len(PAGES) == 12
     for page in PAGES:
         at = _open(dashboard, page)
         assert not _errors(at), (page, _errors(at))
@@ -222,6 +222,26 @@ def test_quality_page_says_when_there_is_no_truth(dashboard):
     at = _open(dashboard, "explanation_quality.py")
     assert not _errors(at), _errors(at)
     assert any("xai-ed quality" in w.value for w in at.warning)
+
+
+def test_checks_page_covers_every_dataset(dashboard, pipeline_run):
+    at = _open(dashboard, "explanation_checks.py")
+    assert not _errors(at), _errors(at)
+    choice = at.main.radio[0]
+    assert len(choice.options) == 3, "the simulated course, OULAD and UCI"
+    for dataset in ("oulad", "uci_student", "synthetic"):
+        at = at.main.radio[0].set_value(dataset).run()
+        assert not _errors(at), (dataset, _errors(at))
+        stable, faithful, retrained, worth = (df.value for df in at.dataframe)
+        assert all(len(t) == len(pipeline_run.models) for t in (stable, faithful, retrained, worth))
+    headings = " ".join(m.value for m in at.markdown)
+    assert "What are these checks worth?" in headings
+
+
+def test_checks_page_says_when_there_are_no_checks(quality_dashboard):
+    at = _open(quality_dashboard, "explanation_checks.py")
+    assert not _errors(at), _errors(at)
+    assert any("xai-ed checks" in w.value for w in at.warning)
 
 
 def test_quality_page_shows_both_versions_of_the_models(quality_dashboard, quality_run):

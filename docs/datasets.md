@@ -110,6 +110,10 @@ xai-ed benchmark --datasets my_college
 | `person_id` (optional) | Set it when one person can have several rows. They never end up on both sides of a split |
 | `cohort` | Required by `latest_cohort`. Text that sorts in time order, such as `2024` or `2013B`, `2013J` |
 
+Some facts take several columns to write down: one 0/1 column per course, for example. Give
+those features the same `part_of="Course"`, and the
+[explanation checks](explanation-checks.md) treat them as the one reason they are.
+
 Any other column is refused, and so is a demographic listed as a feature. A table that does not
 fit is rejected with every problem listed at once, with the column and an example.
 

@@ -276,6 +276,16 @@ def test_out_of_range_features_are_422(client):
     assert response.status_code == 422
 
 
+def test_explanation_checks_are_served(client, pipeline_run, quality_run):
+    body = client.get("/explanation-checks").json()
+    stored = pipeline_run.settings.metrics_dir / "explanation_checks.json"
+    assert body == json.loads(stored.read_text())
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(api, "svc", lambda: XaiService(quality_run.settings))
+        missing = client.get("/explanation-checks")
+    assert missing.status_code == 404 and "xai-ed checks" in missing.json()["detail"]
+
+
 def test_explanation_quality_is_served_when_the_truth_is_known(client, quality_run):
     # pipeline_run's records have gaps, so the stage was skipped there
     missing = client.get("/explanation-quality")

@@ -88,7 +88,9 @@ _BACKGROUND = (
     Feature("credits", "Credits studied", "all courses taken at the same time", 0),
     Feature("prior_education", "Prior education", "0: none to 4: postgraduate", 0, 4),
     *(
-        Feature(f"course_{c}", f"Course {c}", "takes this course (1) or not (0)", 0, 1)
+        Feature(
+            f"course_{c}", f"Course {c}", "takes this course (1) or not (0)", 0, 1, part_of="Course"
+        )
         for c in COURSES
     ),
 )
