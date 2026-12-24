@@ -792,9 +792,11 @@ Findings:
 
 **Status: the software is done (23 Dec 2026); the sessions with advisors are not.** The first half of the
 exit criteria is met: Docker, access keys with roles, and an audit log ([operations](docs/operations.md)).
-The second half needs people: [the session guide](docs/pilot/usability-sessions.md) is ready. Open:
-- sessions with at least five advisors, and acting on what they find;
-- human raters for the texts, and native speakers for the Spanish and French ones;
+The second half needs people. Open:
+- sessions with at least five advisors, and acting on what they find. Ready: [the guide](docs/pilot/usability-sessions.md),
+  [invitation and consent](docs/pilot/materials.md), and `make pilot-session`, which sets one up;
+- human raters for the texts, and native speakers for the Spanish and French ones. Ready:
+  [what to check](docs/pilot/language-review.md) and `make language-sheet`;
 - a language model has not been tried with the narrative checks (none is needed: templates are the default);
 - LTI 1.3, which must be registered with and tested against a real Canvas or Moodle;
 - a full accessibility audit with a screen reader. Checked so far, on every page of the web app: an
@@ -847,7 +849,7 @@ ethics approval, participants, submission, publishing the site and a demo, and t
 
 **Human-subjects study**
 - [ ] Pre-register on OSF and get IRB/ethics approval.
-  *Partly done:* the protocol is written.
+  *Partly done:* the protocol and [a draft of the application](docs/study/ethics-application.md) are written.
 - [ ] Between-subjects conditions: no explanation, SHAP, counterfactual, LLM narrative.
 - [ ] Measures: decision accuracy, **appropriate reliance** (over- and under-reliance), trust calibration, time on task, and the System Causability Scale. Run with advisors and students.
 
@@ -860,7 +862,8 @@ ethics approval, participants, submission, publishing the site and a demo, and t
 - [x] LICENSE (MIT or Apache-2.0), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, issue and PR templates.
 - [ ] Semver releases, a PyPI package (`xai-ed`), Conventional Commits. Today's history is mostly "New" and "Modified".
 - [ ] A docs site (MkDocs Material) with tutorials, API reference and architecture decision records.
-  *Partly done:* pages, decision records and `mkdocs.yml` exist; the site has not been built or published.
+  *Partly done:* the site builds without warnings, and a workflow publishes it when started by hand. It has
+  not been published.
 - [ ] `CITATION.cff`, a Zenodo DOI per release, and `make paper` to regenerate every figure and table.
   *Partly done:* all but the DOI.
 - [ ] A hosted demo (Hugging Face Spaces or Streamlit Community Cloud) on synthetic data.

@@ -9,9 +9,17 @@ problems. **No session has been held yet.**
 - Recruit advisors from at least two departments, new ones and experienced ones.
 - Use the simulated class. No real student appears in a session.
 - Ask your ethics office whether approval is needed. Get written consent for notes or recordings.
-- Start the web app with one `advisor` key per person, on an empty decision log.
-- Write down the IDs of: a student flagged with firm reasons (A), one the model cannot decide (B), and
-  one who is flagged but in truth on track (C). `true_p_mastery` tells you which.
+- Copy the invitation and the consent sheet from [the materials](materials.md).
+- Build the web app once (`make web`), and set up each session under a code, never a name:
+
+  ```bash
+  make pilot-session CODE=P1
+  ```
+
+  This makes a folder in `outputs/sessions` with an empty decision log, an advisor's key (shown once), an
+  open objection, and a sheet for you. The sheet has the command that starts the app and the students to
+  use: one the model is right about (A), one it cannot decide (B), and one it flags although they are in
+  truth on track (C).
 
 ## Session (45 minutes)
 
@@ -34,7 +42,7 @@ For each task note: done without help, done with help, or not done; time; what t
 1. What would stop you from using this?
 2. When would you trust it, and when not?
 3. How would a student feel reading their page? Show it.
-4. What does "effort 40" mean to you?
+4. What do the "places" on each student's tab mean to you?
 5. The [System Usability Scale](https://doi.org/10.1201/9781498710411-35) (ten questions).
 
 ## What to look for
@@ -44,6 +52,17 @@ For each task note: done without help, done with help, or not done; time; what t
 - **Reading a reason as a cause:** "Stress is why they will fail."
 - **Reading a flag as a verdict:** "This one is a bad student."
 
+## Adding up
+
+Fill in each session's `results.csv`, then:
+
+```bash
+make pilot-summary
+```
+
+It counts who did each task alone, with help or not at all, computes the usability score, compares your
+notes with the decision log, and applies the stop rule below.
+
 ## Findings
 
 One row per problem. Fix *severe* before the pilot.
@@ -52,4 +71,5 @@ One row per problem. Fix *severe* before the pilot.
 |---|---|---|---|---|---|
 | | | | | | |
 
-**Stop rule:** do not start a pilot while more than one advisor in five fails task 4 or 5.
+**Stop rule:** do not start a pilot while more than one advisor in five fails task 4 or 5. Needing help
+counts as failing: in a pilot nobody sits next to them.

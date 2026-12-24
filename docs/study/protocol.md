@@ -1,7 +1,8 @@
 # Study protocol: do explanations help advisors decide?
 
-**Status: draft.** Not registered, not approved, no participants. Before starting: ethics approval,
-registration on [OSF](https://osf.io), and no change to the hypotheses afterwards.
+**Status: draft.** Not registered, not approved, no participants. Before starting: ethics approval
+([draft of the application](ethics-application.md)), registration on [OSF](https://osf.io), and no change to
+the hypotheses afterwards.
 
 ## Question
 

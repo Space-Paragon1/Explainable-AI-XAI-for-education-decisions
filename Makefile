@@ -202,8 +202,19 @@ notebooks-render: all ## Execute the notebooks on the full run and save them to 
 paper: ## Put the results of the current run into docs/paper/paper.md
 	$(PYTHON) scripts/paper.py --outputs $(OUTPUTS_DIR)
 
+.PHONY: pilot-session pilot-summary language-sheet
+
+pilot-session: ## Set up a usability session: make pilot-session CODE=P1
+	$(PYTHON) scripts/pilot_session.py new $(CODE)
+
+pilot-summary: ## Add up the usability sessions so far, and apply the stop rule
+	$(PYTHON) scripts/pilot_session.py summary
+
+language-sheet: ## Every student text for a native speaker to check (needs Node)
+	$(PYTHON) scripts/language_sheet.py
+
 docs: ## Build the documentation site in site/ (downloads MkDocs Material when first run)
-	uvx --from 'mkdocs-material>=9,<10' mkdocs build
+	uvx --from 'mkdocs-material>=9,<10' mkdocs build --strict
 
 check: lint typecheck cov ## Lint, types and tests with coverage (CI adds the web app, notebooks and Docker)
 

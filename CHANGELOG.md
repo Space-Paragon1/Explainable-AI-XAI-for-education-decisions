@@ -16,6 +16,9 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 - A web app at `/app/` with an area for each role, and API version 4.1 with what its screens need: the
   queue with decisions, everything about one student, trying a plan, a student's page, groups and curves.
 - An objection can be answered with an invitation to talk.
+- Tools for work with people: `make pilot-session`, `make pilot-summary` and `make language-sheet`, with an
+  invitation, a consent sheet and a draft of the ethics application.
+- A workflow, started by hand, that publishes the documentation as a website.
 - Model Card, Datasheet, responsible-use and operations guides, decision records, study protocol.
 
 **Changed**
@@ -25,6 +28,8 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 **Fixed**
 - Two first requests at the same moment: one was told that there is no dataset.
 - The list of endpoints at `/` was empty with recent versions of FastAPI.
+- Spanish and French texts used the singular "your" before a plural ("votre résultats").
+- The paper gave one wrong year and left out four closely related papers.
 
 **Deprecated**
 - API addresses without `/v1`. They will go in API version 5.

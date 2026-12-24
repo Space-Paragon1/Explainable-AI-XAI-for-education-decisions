@@ -49,10 +49,12 @@ outputs/metrics/
 outputs/figures/
 outputs/splits.json
 outputs/report.md
-# Written while the system is used; they name students, so they are never committed
+# Written while the system is used; they name students, or quote advisors, so they are never committed
 outputs/oversight/
 outputs/monitoring/
 outputs/audit/
+outputs/sessions/
+outputs/language/
 outputs/.stamps/
 .nb-run/
 

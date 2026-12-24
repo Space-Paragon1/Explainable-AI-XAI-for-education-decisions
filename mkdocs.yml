@@ -31,9 +31,21 @@ nav:
       - Explanation checks: explanation-checks.md
       - Explanation methods: explanation-methods.md
       - Datasets: datasets.md
-  - Decisions: decisions/README.md
+  - Decisions:
+      - decisions/README.md
+      - decisions/0001-simulated-course.md
+      - decisions/0002-threshold-from-recall.md
+      - decisions/0003-glass-box-first.md
+      - decisions/0004-own-implementations.md
+      - decisions/0005-no-default-mitigation.md
+      - decisions/0006-narratives-from-templates.md
+      - decisions/0007-append-only-log.md
+      - decisions/0008-web-app.md
   - Research:
       - Usability sessions: pilot/usability-sessions.md
+      - Texts for the sessions: pilot/materials.md
+      - Checking the translations: pilot/language-review.md
       - Study protocol: study/protocol.md
+      - Ethics application: study/ethics-application.md
       - Papers: paper/README.md
       - Paper draft: paper/paper.md

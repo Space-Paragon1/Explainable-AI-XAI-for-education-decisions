@@ -28,7 +28,7 @@ accuracy.
 
 A flag alone helps nobody. So systems that predict which students are at risk now show feature
 attributions, mostly SHAP (Lundberg and Lee, 2017) or LIME (Ribeiro et al., 2016), and
-counterfactual advice (Wachter et al., 2017). An advisor who reads "low attendance" will talk about
+counterfactual advice (Wachter et al., 2018). An advisor who reads "low attendance" will talk about
 attendance. If the reason is false, the talk is wasted; if the advice does not work, a student has
 worked for nothing.
 
@@ -45,8 +45,12 @@ We ask:
 
 ## 2. Related work
 
-**Judging explanations.** Methods often disagree (Krishna et al., 2022), and synthetic data with known
-effects are used to score them. We add the second half: advice, scored by its true effect.
+**Judging explanations.** Methods often disagree (Krishna et al., 2024), also about students: five
+explainers applied to the same models of the same online courses did not agree on what mattered (Swamy et
+al., 2022), nor did university teachers on which explanation to trust (Swamy et al., 2023). Synthetic data
+with known effects are used to score attributions in general (Liu et al., 2021; Agarwal et al., 2022). We
+simulate students, whose circumstances cause their behaviour, and add the second half: advice, scored by
+its true effect.
 
 **Glass boxes.** Rudin (2019) argues that for high-stakes decisions, explaining a black box is worse
 than using a model that can be read. We measure one part of that claim.
@@ -175,15 +179,19 @@ can score any explanation method: see `docs/explanation-benchmark.md`.
 
 ## References
 
-- Chouldechova, A. (2017). Fair prediction with disparate impact. *Big Data* 5(2).
-- Cortez, P., Silva, A. (2008). Using data mining to predict secondary school student performance.
+- Agarwal, C., Krishna, S., Saxena, E., Pawelczyk, M., Johnson, N., Puri, I., Zitnik, M., Lakkaraju, H. (2022). OpenXAI: Towards a transparent evaluation of model explanations. *NeurIPS Datasets and Benchmarks*. arXiv:2206.11104.
+- Chouldechova, A. (2017). Fair prediction with disparate impact: A study of bias in recidivism prediction instruments. *Big Data* 5(2), 153–163. arXiv:1703.00056.
+- Cortez, P., Silva, A. (2008). Using data mining to predict secondary school student performance. *5th Future Business Technology Conference (FUBUTEC)*, 5–12. hdl:1822/8024.
 - Gupta, V., Nokhiz, P., Roy, C. D., Venkatasubramanian, S. (2019). Equalizing recourse across groups. arXiv:1909.03166.
-- Karimi, A.-H., Schölkopf, B., Valera, I. (2021). Algorithmic recourse: from counterfactual explanations to interventions. *FAccT*.
-- Kleinberg, J., Mullainathan, S., Raghavan, M. (2017). Inherent trade-offs in the fair determination of risk scores. *ITCS*.
-- Krishna, S. et al. (2022). The disagreement problem in explainable machine learning. arXiv:2202.01602.
-- Kuzilek, J., Hlosta, M., Zdrahal, Z. (2017). Open University Learning Analytics dataset. *Scientific Data* 4.
-- Lundberg, S., Lee, S.-I. (2017). A unified approach to interpreting model predictions. *NeurIPS*.
-- Ribeiro, M. T., Singh, S., Guestrin, C. (2016). "Why should I trust you?" *KDD*.
-- Rudin, C. (2019). Stop explaining black box machine learning models for high stakes decisions. *Nature Machine Intelligence* 1.
-- Ustun, B., Spangher, A., Liu, Y. (2019). Actionable recourse in linear classification. *FAT\**.
-- Wachter, S., Mittelstadt, B., Russell, C. (2017). Counterfactual explanations without opening the black box. *Harvard Journal of Law & Technology* 31(2).
+- Karimi, A.-H., Schölkopf, B., Valera, I. (2021). Algorithmic recourse: from counterfactual explanations to interventions. *FAccT*, 353–362. doi:10.1145/3442188.3445899.
+- Kleinberg, J., Mullainathan, S., Raghavan, M. (2017). Inherent trade-offs in the fair determination of risk scores. *ITCS*, 43:1–43:23. doi:10.4230/LIPIcs.ITCS.2017.43.
+- Krishna, S., Han, T., Gu, A., Wu, S., Jabbari, S., Lakkaraju, H. (2024). The disagreement problem in explainable machine learning: A practitioner's perspective. *Transactions on Machine Learning Research*. arXiv:2202.01602.
+- Kuzilek, J., Hlosta, M., Zdrahal, Z. (2017). Open University Learning Analytics dataset. *Scientific Data* 4, 170171. doi:10.1038/sdata.2017.171.
+- Liu, Y., Khandagale, S., White, C., Neiswanger, W. (2021). Synthetic benchmarks for scientific research in explainable machine learning. *NeurIPS Datasets and Benchmarks*. arXiv:2106.12543.
+- Lundberg, S., Lee, S.-I. (2017). A unified approach to interpreting model predictions. *NeurIPS*, 4765–4774. arXiv:1705.07874.
+- Ribeiro, M. T., Singh, S., Guestrin, C. (2016). "Why should I trust you?" Explaining the predictions of any classifier. *KDD*. doi:10.1145/2939672.2939778.
+- Rudin, C. (2019). Stop explaining black box machine learning models for high stakes decisions and use interpretable models instead. *Nature Machine Intelligence* 1, 206–215. doi:10.1038/s42256-019-0048-x.
+- Swamy, V., Radmehr, B., Krco, N., Marras, M., Käser, T. (2022). Evaluating the explainers: Black-box explainable machine learning for student success prediction in MOOCs. *EDM*. arXiv:2207.00551.
+- Swamy, V., Du, S., Marras, M., Käser, T. (2023). Trusting the explainers: Teacher validation of explainable artificial intelligence for course design. *LAK*. doi:10.1145/3576050.3576147.
+- Ustun, B., Spangher, A., Liu, Y. (2019). Actionable recourse in linear classification. *FAT\**, 10–19. doi:10.1145/3287560.3287566.
+- Wachter, S., Mittelstadt, B., Russell, C. (2018). Counterfactual explanations without opening the black box: Automated decisions and the GDPR. *Harvard Journal of Law & Technology* 31(2), 841–887.

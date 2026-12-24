@@ -85,7 +85,7 @@ what "unknown" means to an interventional SHAP value.
 compare an explanation with its model. If the model is wrong, a perfect score says that its
 mistakes are reported faithfully. Exact SHAP values of an additive model score 1 whatever the
 model learned. On simulated courses these checks go together with being right, but only partly:
-see [the README](../README.md#do-the-explanations-hold-up-on-real-students).
+see [the README](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/master/README.md#do-the-explanations-hold-up-on-real-students).
 
 **Refit on halves, not on bootstrap samples.** A bootstrap sample holds copies of the same
 student. Models that hold out part of their data to decide when to stop then find copies of

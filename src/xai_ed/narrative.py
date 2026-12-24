@@ -99,9 +99,9 @@ T: dict[str, dict[str, str]] = {
         "open_ok": "You are on track. Keep going!",
         "helps": "Your {x} is a strength.",
         "helps_plural": "Your {x} are a strength.",
-        "action_up": "Aim to raise your {x} from {a} to {b}.",
-        "action_down": "Aim to lower your {x} from {a} to {b}.",
-        "one_step": "One good next step is to work on your {x}.",
+        "action_up": "Aim to raise {your} {x} from {a} to {b}.",
+        "action_down": "Aim to lower {your} {x} from {a} to {b}.",
+        "one_step": "One good next step is to focus on {your} {x}.",
         "support": "Your school can help too: ask about {x}.",
         "close": "This is an estimate, not a judgement about you. If it does not fit your situation, please say so.",
         "adv_open": "P(mastery) {p}, threshold {t}: {verdict}.",
@@ -119,9 +119,9 @@ T: dict[str, dict[str, str]] = {
         "open_ok": "Vas por buen camino. ¡Sigue así!",
         "helps": "Tu {x} es un punto fuerte.",
         "helps_plural": "Tus {x} son un punto fuerte.",
-        "action_up": "Intenta aumentar tu {x} de {a} a {b}.",
-        "action_down": "Intenta reducir tu {x} de {a} a {b}.",
-        "one_step": "Un buen siguiente paso es trabajar en tu {x}.",
+        "action_up": "Intenta aumentar {your} {x} de {a} a {b}.",
+        "action_down": "Intenta reducir {your} {x} de {a} a {b}.",
+        "one_step": "Un buen siguiente paso es centrarte en {your} {x}.",
         "support": "Tu centro también puede ayudar: pregunta por {x}.",
         "close": "Esto es una estimación, no un juicio sobre ti. Si no refleja tu situación, dilo, por favor.",
         "adv_open": "P(dominio) {p}, umbral {t}: {verdict}.",
@@ -139,9 +139,9 @@ T: dict[str, dict[str, str]] = {
         "open_ok": "Vous êtes sur la bonne voie. Continuez !",
         "helps": "Votre {x} est un point fort.",
         "helps_plural": "Vos {x} sont un point fort.",
-        "action_up": "Essayez d'augmenter votre {x} de {a} à {b}.",
-        "action_down": "Essayez de réduire votre {x} de {a} à {b}.",
-        "one_step": "Une bonne prochaine étape : travailler votre {x}.",
+        "action_up": "Essayez d'augmenter {your} {x} de {a} à {b}.",
+        "action_down": "Essayez de réduire {your} {x} de {a} à {b}.",
+        "one_step": "Une bonne prochaine étape : vous concentrer sur {your} {x}.",
         "support": "Votre établissement peut aussi aider : renseignez-vous sur {x}.",
         "close": "C'est une estimation, pas un jugement sur vous. Si elle ne reflète pas votre situation, dites-le.",
         "adv_open": "P(maîtrise) {p}, seuil {t} : {verdict}.",
@@ -156,6 +156,7 @@ T: dict[str, dict[str, str]] = {
     },
 }  # fmt: skip
 PLURAL = {"avg_quiz_score", "quiz_attempts"}
+YOUR = {"en": ("your", "your"), "es": ("tu", "tus"), "fr": ("votre", "vos")}  # one, several
 MINUTES = {"en": "minutes a week", "es": "minutos por semana", "fr": "minutes par semaine"}
 SUPPORT: dict[str, dict[str, str]] = {
     "en": {
@@ -267,6 +268,14 @@ def _from_to(feature: str, a: float, b: float, language: str) -> tuple[str, str]
     )
 
 
+def _aim(feature: str, a: float, b: float, language: str, up: bool) -> str:
+    """A step as a student reads it: to raise (``up``) or lower something from a to b."""
+    start, goal = _from_to(feature, a, b, language)
+    return T[language]["action_up" if up else "action_down"].format(
+        your=YOUR[language][feature in PLURAL], x=NAMES[language][feature], a=start, b=goal
+    )
+
+
 def _claim(text: str, feature: str | None = None, direction: Direction | None = None) -> dict:
     return {"text": text, "feature": feature, "direction": direction}
 
@@ -304,13 +313,11 @@ def template(facts: Facts, audience: Audience, language: str = "en") -> list[dic
         key = "helps_plural" if f in PLURAL else "helps"
         out.append(_claim(t[key].format(x=names[f]), f, "helps"))
     for f, a, b in facts.actions:
-        start, goal = _from_to(f, a, b, language)
-        text = t["action_up" if b > a else "action_down"].format(x=names[f], a=start, b=goal)
-        out.append(_claim(text, f, "action"))
+        out.append(_claim(_aim(f, a, b, language, up=b > a), f, "action"))
     if not facts.actions and facts.lowers:
-        out.append(
-            _claim(t["one_step"].format(x=names[facts.lowers[0]]), facts.lowers[0], "action")
-        )
+        f = facts.lowers[0]
+        text = t["one_step"].format(your=YOUR[language][f in PLURAL], x=names[f])
+        out.append(_claim(text, f, "action"))
     if support:
         out.append(_claim(t["support"].format(x=joined)))
     out.append(_claim(t["close"]))
@@ -526,7 +533,5 @@ def corruptions(
             i, text=claims[i]["text"].replace(old, str(int(float(old)) + 7))
         )
         f, a, b = next(x for x in facts.actions if x[0] == claims[i]["feature"])
-        start, goal = _from_to(f, a, b, language)
-        turned = t["action_down" if b > a else "action_up"].format(x=names[f], a=start, b=goal)
-        out["the change the other way"] = changed(i, text=turned)
+        out["the change the other way"] = changed(i, text=_aim(f, a, b, language, up=b < a))
     return out

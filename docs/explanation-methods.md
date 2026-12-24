@@ -3,7 +3,7 @@
 A bar chart of SHAP values raises questions it cannot answer: would another class have given
 the same reasons? Which few facts decide this case? What did students like this one do? This
 page explains the methods behind the answers in the dashboard, and what each was measured to be
-worth. The numbers are in the [README](../README.md#how-sure-is-each-explanation).
+worth. The numbers are in the [README](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/master/README.md#how-sure-is-each-explanation).
 
 Everything works for any model that can score rows of a table:
 

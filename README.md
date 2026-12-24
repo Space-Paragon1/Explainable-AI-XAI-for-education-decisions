@@ -564,6 +564,8 @@ XAI-ED/
 │   ├── explain_student.py   Full report for one student, by ID
 │   ├── render_notebooks.py  Execute the notebooks into docs/notebooks/
 │   ├── paper.py             Put the results into the paper draft (`make paper`)
+│   ├── pilot_session.py     Set up and add up sessions with advisors (`make pilot-session CODE=P1`)
+│   ├── language_sheet.py    Every student text for a native speaker to check (`make language-sheet`)
 │   └── study_power.py       How many people the advisor study needs
 ├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
 ├── docs/                    Also a website: `make docs`, settings in mkdocs.yml
@@ -1541,7 +1543,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-916 tests across 44 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+935 tests across 45 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1587,9 +1589,10 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
 | `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
 | `test_screens.py` | 31 | What each screen may show to whom; a student's page has no score and always says that it is an estimate; the day's list holds still while an advisor works; trying a plan agrees with the plan; small groups withheld; the web app is served with its security policy; simulated students are always called that |
+| `test_people.py` | 16 | A session with an advisor has the students its tasks need, its own log and one key; the usability score and the stop rule; notes that the log contradicts are named; the language sheet holds every sentence a student can read; notes about people are never committed |
 | `test_events.py` | 6 | An activity log adds up to the features; nothing after the prediction week is used; silent students stay in the list; voided and unusable statements |
 | `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
-| `test_docs.py` | 32 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
+| `test_docs.py` | 35 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
 
 The web app has its own tests in `web/src` (`make web-check`): the decision is never chosen beforehand and
 needs a reason against the model, a student meets no score or risk, each role stays in its area, what was
@@ -1638,7 +1641,9 @@ stripping, mypy), so most problems are caught before a commit.
 
 ## Future Work
 
-The software is there; what is missing needs people: sessions with advisors
-([guide](docs/pilot/usability-sessions.md)), the study of whether explanations help them decide
-([protocol](docs/study/protocol.md)), native speakers for the Spanish and French texts, and an LTI
-connection tested against a real learning platform. See [ROADMAP.md](ROADMAP.md).
+What is missing mostly needs people, and is prepared: sessions with advisors
+([guide](docs/pilot/usability-sessions.md), [texts](docs/pilot/materials.md)), native speakers for the
+Spanish and French texts ([what to check](docs/pilot/language-review.md)), and the study of whether
+explanations help advisors decide ([protocol](docs/study/protocol.md),
+[ethics application](docs/study/ethics-application.md)). Two things are not built: the software that runs
+the study, and an LTI connection, which needs a real learning platform to test against. See [ROADMAP.md](ROADMAP.md).
