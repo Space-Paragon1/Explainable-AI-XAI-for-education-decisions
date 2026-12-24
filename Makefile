@@ -205,19 +205,39 @@ paper: ## Put the results of the current run into docs/paper/paper.md
 docs: ## Build the documentation site in site/ (downloads MkDocs Material when first run)
 	uvx --from 'mkdocs-material>=9,<10' mkdocs build
 
-check: lint typecheck cov ## Lint, types and tests with coverage (CI adds notebooks and Docker)
+check: lint typecheck cov ## Lint, types and tests with coverage (CI adds the web app, notebooks and Docker)
+
+# ── Web app (needs Node 22 or newer) ──────────────────────────────────────────
+
+.PHONY: web web-dev web-check
+
+web: web/dist/index.html ## Build the web app, which `make api` then serves at /app/
+
+web/node_modules/.package-lock.json: web/package-lock.json
+	npm --prefix web ci
+	@touch $@
+
+web/dist/index.html: web/node_modules/.package-lock.json web/package.json web/index.html web/vite.config.ts $(shell find web/src web/public -type f 2>/dev/null)
+	npm --prefix web run build
+
+web-dev: web/node_modules/.package-lock.json ## Web app on :5173 that follows your edits (run `make api` too)
+	npm --prefix web run dev
+
+web-check: web/node_modules/.package-lock.json ## Types and tests of the web app
+	npm --prefix web run types
+	npm --prefix web test
 
 # ── Apps ──────────────────────────────────────────────────────────────────────
 
 .PHONY: api dashboard docker-up docker-down
 
-api: ## Serve the REST API on :8000
+api: ## Serve the REST API on :8000, and the web app at /app/ once `make web` has built it
 	$(PYTHON) -m uvicorn app:app --reload --port 8000
 
 dashboard: ## Serve the Streamlit dashboard on :8501
 	$(PYTHON) -m streamlit run dashboard.py
 
-docker-up: ## Build and start the API and dashboard containers
+docker-up: ## Build and start the API with the web app, and the dashboard
 	GIT_COMMIT=$$(git rev-parse HEAD 2>/dev/null) docker compose up --build
 
 docker-down: ## Stop the containers
@@ -228,7 +248,7 @@ docker-down: ## Stop the containers
 .PHONY: clean help
 
 clean: ## Remove caches and build files (keeps data and outputs)
-	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage coverage.xml build dist *.egg-info src/*.egg-info
+	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage coverage.xml build dist web/dist *.egg-info src/*.egg-info
 	find . -name __pycache__ -type d -prune -not -path "./.venv/*" -exec rm -rf {} +
 
 help: ## Show this help

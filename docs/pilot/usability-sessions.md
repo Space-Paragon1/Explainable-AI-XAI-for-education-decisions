@@ -9,7 +9,7 @@ problems. **No session has been held yet.**
 - Recruit advisors from at least two departments, new ones and experienced ones.
 - Use the simulated class. No real student appears in a session.
 - Ask your ethics office whether approval is needed. Get written consent for notes or recordings.
-- Start the dashboard with one `advisor` key per person, on an empty decision log.
+- Start the web app with one `advisor` key per person, on an empty decision log.
 - Write down the IDs of: a student flagged with firm reasons (A), one the model cannot decide (B), and
   one who is flagged but in truth on track (C). `true_p_mastery` tells you which.
 

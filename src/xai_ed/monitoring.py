@@ -175,6 +175,7 @@ def _outcomes(
             "roc_auc": auc,
             "roc_auc_level": _level(max(fell, 0), AUC_LIMIT, spread, 2 * AUC_LIMIT),
             "missed": missed,
+            "needless": float(flagged[y == 1].mean()),
             "missed_level": _level(
                 max(more, 0), MISSED_LIMIT, 2.58 * float(np.sqrt(missed * (1 - missed) / neg)), 0.20
             ),

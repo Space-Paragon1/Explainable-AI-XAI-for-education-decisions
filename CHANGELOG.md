@@ -13,10 +13,18 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 - Narratives in English, Spanish and French, checked against the explanation.
 - API version 4 under `/v1`: batches, background jobs, caseload, PDF, monitoring, metrics.
 - Checks of new classes, and class lists from an xAPI log.
+- A web app at `/app/` with an area for each role, and API version 4.1 with what its screens need: the
+  queue with decisions, everything about one student, trying a plan, a student's page, groups and curves.
+- An objection can be answered with an invitation to talk.
 - Model Card, Datasheet, responsible-use and operations guides, decision records, study protocol.
 
 **Changed**
 - The dashboard follows the reader's light or dark theme.
+- A step in a student's text says its unit once: "from 0 to 226 minutes a week".
+
+**Fixed**
+- Two first requests at the same moment: one was told that there is no dataset.
+- The list of endpoints at `/` was empty with recent versions of FastAPI.
 
 **Deprecated**
 - API addresses without `/v1`. They will go in API version 5.

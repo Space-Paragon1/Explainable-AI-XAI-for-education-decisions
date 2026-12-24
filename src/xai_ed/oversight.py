@@ -42,6 +42,7 @@ REASONS: dict[str, str] = {
 OUTCOMES: dict[str, str] = {
     "record_corrected": "The record was wrong and has been corrected",
     "decision_changed": "The decision has been changed",
+    "talk": "Let us talk about it",
     "decision_kept": "The decision stands",
 }
 MAX_NOTE = 2000

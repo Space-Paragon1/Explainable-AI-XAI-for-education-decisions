@@ -178,6 +178,8 @@ def test_a_model_that_is_wrong_is_retrained(desk):
     assert result["verdict"] == "retrain"
     assert {"calibration", "roc_auc"} <= {f["about"] for f in result["findings"]}
     assert set(result["groups"]) == {"a", "b"}
+    flagged = model.predict_proba(X)[:, 1] < model.threshold_
+    assert result["outcomes"]["needless"] == pytest.approx(flagged[y.to_numpy() == 0].mean())
     with pytest.raises(ValueError, match="no students"):
         check_batch(model, data.X_train, X.iloc[:0])
 

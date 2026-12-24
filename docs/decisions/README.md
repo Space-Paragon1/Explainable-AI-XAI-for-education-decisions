@@ -12,3 +12,4 @@ decision is not edited later; a new one replaces it.
 | [5](0005-no-default-mitigation.md) | Apply no fairness remedy by default |
 | [6](0006-narratives-from-templates.md) | Narratives come from templates unless someone chooses otherwise |
 | [7](0007-append-only-log.md) | Oversight is an append-only file |
+| [8](0008-web-app.md) | A web app on the API |

@@ -2,8 +2,8 @@
 
 > An end-to-end explainable AI pipeline for flagging students who may need support —
 > with calibrated probabilities, an explicit at-risk decision rule, exact SHAP explanations
-> stored per student, LIME and counterfactuals, fairness auditing, an interactive
-> dashboard, a REST API, reproducible notebooks and a test suite.
+> stored per student, LIME and counterfactuals, fairness auditing, a web app with an area
+> for each role, a REST API, reproducible notebooks and a test suite.
 
 ---
 
@@ -129,7 +129,8 @@ what is still open, is in [ROADMAP.md](ROADMAP.md).
   brew install libomp
   ```
 
-- **Docker** (optional): runs the pipeline, API and dashboard with no local Python setup
+- **Node 22 or newer**, to build the web app
+- **Docker** (optional): runs the pipeline, API, web app and dashboard with neither Python nor Node installed
 
 ---
 
@@ -233,17 +234,23 @@ the benchmark datasets, LIME sample sizes, fairness tolerances and logging. High
 
 `xai-ed config` prints the values in effect.
 
-### 5. Dashboard and API
+### 5. Web app and API
+
+```bash
+make web           # builds the web app; once, and after changes to it
+```
+
+```bash
+make api           # http://localhost:8000/app/ and http://localhost:8000/docs
+```
+
+The older Streamlit dashboard, with more research pages, still runs:
 
 ```bash
 make dashboard     # http://localhost:8501
 ```
 
-```bash
-make api           # http://localhost:8000/docs
-```
-
-Both are open to everyone until `XAI_ED_API_KEYS_FILE` is set, which is fine on your own computer and
+All are open to everyone until `XAI_ED_API_KEYS_FILE` is set, which is fine on your own computer and
 nowhere else. [docs/operations.md](docs/operations.md) covers keys, roles, class lists, monitoring and
 logs.
 
@@ -254,7 +261,7 @@ make docker-up
 ```
 
 This builds one image from `uv.lock`, runs the pipeline once into a named volume (later
-starts reuse it), then serves the API on :8000 and the dashboard on :8501. Settings come
+starts reuse it), then serves the web app and the API on :8000 and the dashboard on :8501. Settings come
 from `.env`. `make docker-down` stops it.
 
 ### 7. Tests and checks
@@ -543,8 +550,11 @@ XAI-ED/
 │   ├── monitoring.py        Is the model still right about a new class?
 │   ├── pdf.py               A page per student and per class
 │   ├── casework.py          All of these together, for the API and the dashboard
-│   └── web.py               Request IDs, limits, audit, metrics and background jobs
+│   ├── screens.py           What each screen of the web app needs, in one answer
+│   └── web.py               Request IDs, limits, audit, metrics, background jobs, serving the web app
 ├── app.py                   FastAPI REST API
+├── web/                     The web app (React, TypeScript), served by the API at /app/
+│   └── src/                 advisor/, student/, equity/, research/, and what they share
 ├── dashboard.py             Streamlit entry point: navigation and sidebar
 ├── ui/                      Dashboard context, shared components and charts
 │   ├── views.py             Which pages each role sees
@@ -568,7 +578,7 @@ XAI-ED/
 │   ├── explanation-checks.md  Check explanations of students whose true reasons nobody knows
 │   ├── explanation-methods.md  How sure an explanation is, rules, curves, similar students
 │   ├── notebooks/           The same notebooks, rendered with their outputs
-│   └── images/              Dashboard screenshots, the leaderboard and the explanation figures
+│   └── images/              Screenshots, the leaderboard and the explanation figures
 ├── tests/                   pytest suite; golden texts in tests/golden/
 ├── data/
 │   ├── student_data.csv     3,000 synthetic students with IDs and demographics
@@ -585,8 +595,8 @@ XAI-ED/
 ├── Makefile                 Cached pipeline and dev tasks (`make help`)
 ├── pyproject.toml           Package, dependencies, ruff/mypy/pytest settings
 ├── uv.lock                  Exact versions of every dependency
-├── Dockerfile               One image for the pipeline, API and dashboard
-├── docker-compose.yml       pipeline → api (:8000) + dashboard (:8501)
+├── Dockerfile               One image for the pipeline, API, web app and dashboard
+├── docker-compose.yml       pipeline → api and web app (:8000) + dashboard (:8501)
 ├── .env.example             Every setting, documented
 ├── .streamlit/config.toml   Dashboard theme
 ├── CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, CHANGELOG.md, CITATION.cff
@@ -1195,7 +1205,30 @@ An attacker who asks "was this student in the training data?" does hardly better
 the glass boxes (ROC-AUC 0.52–0.53), and better against XGBoost and LightGBM (0.61) and the Random Forest
 (0.67). Differential privacy costs logistic regression little at ε = 5 (0.776 instead of 0.783).
 
+### Web app
+
+Your access key decides which area opens. Without a key file you are an administrator and can switch. It
+can be used with a keyboard alone, is labelled for screen readers and follows your light or dark theme;
+the student's page is made for a phone, the others for a laptop or a tablet. An automated check for WCAG
+2.1 AA (axe) finds nothing on any page. Nobody who uses a screen reader has tested it yet.
+
+| Area | Contents |
+|------|----------|
+| Advisor | Today's queue as tabs; for the open student why, what the school can do first and what is left for the student; the decision beside it, never chosen beforehand, with a reason when it goes against the model. The full record, week by week and with another plan to try. Objections to answer. A class list from a CSV, not saved |
+| Student | Next steps in plain words, in English, Spanish or French; where the school can help; what it is based on; a box to say what does not fit, and the answer. No score, label, rank or comparison, and nothing about stress; a device only as something the school can lend |
+| Equity | Who is harmed and how surely; what each remedy costs; whose effort the plans ask for; checks of new classes; how often advisors say no, and why. Groups only, and none too small |
+| Research | Each student through every lens; the models side by side with intervals, calibration, ROC and what a threshold does; harms and remedies; checks of the explanations; where the numbers come from. Tables export as CSV |
+
+Words come first and exact numbers are one click away. When the model cannot decide, the page says so and
+suggests nothing. Every staff page says that the students are simulated.
+
+| An advisor's day | What the same student reads |
+|---|---|
+| ![The advisor's queue as tabs, one student's reasons and plan, and the decision beside them](docs/images/app-caseload.png) | ![The student's page on a phone: next steps, what the school can do, and a box to object](docs/images/app-student.png) |
+
 ### Dashboard (16 pages)
+
+The Streamlit dashboard came first. It still works, and has the research pages the web app does not.
 
 What you see depends on your role: from your access key or, without a key file, from *View as* in the
 sidebar. Students see My Page; advisors the Caseload and the pages about one student; equity officers the
@@ -1263,8 +1296,13 @@ With a key file set, each call needs a key whose role allows it.
 | POST | `/models/compare` | DeLong's ROC-AUC test and McNemar's test at a matched flag rate |
 | POST | `/v1/batch`, `/v1/batch/csv` | Predictions for a class; rows that cannot be used come back with the reason |
 | POST, GET | `/v1/jobs/lime`, `/v1/jobs/{id}` | LIME in the background |
-| GET | `/v1/caseload` | Whom to see first |
-| GET | `/v1/students/{id}/narrative`, `/advice`, `/report.pdf` | One student in sentences, in plans, on paper |
+| GET | `/v1/me` | Whose key this is, the models in use, and whether the students are simulated |
+| GET | `/v1/caseload`, `/v1/queue` | Whom to see first; the queue keeps those already decided, with the decision |
+| GET | `/v1/students/{id}`, `/narrative`, `/advice`, `/report.pdf` | One student: everything, in sentences, in plans, on paper |
+| GET | `/v1/students/{id}/page` | What the student sees, without a score |
+| POST | `/v1/students/{id}/what-if` | The estimate if some habits changed; saves nothing |
+| GET | `/v1/flagged`, `/v1/models/{name}/curves` | For research: the flagged students with their groups; calibration, ROC and every threshold |
+| GET | `/v1/decisions/groups`, `/v1/advice/effort` | How often advisors said no, and what the plans ask, by group |
 | POST | `/v1/decisions`, `/v1/students/{id}/contest`, `/v1/contests/{id}/answer` | Overrule, object, answer |
 | GET | `/v1/equity`, `/advice-quality`, `/privacy`, `/oversight`, `/monitoring`, `/class/report.pdf` | Results by group; nobody is named |
 | GET | `/healthz`, `/readyz`, `/metrics` | Alive, ready, Prometheus metrics |
@@ -1503,7 +1541,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-884 tests across 43 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+916 tests across 44 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1548,9 +1586,14 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_narrative.py` | 31 | Texts in three languages pass their own checks; every kind of planted mistake is caught; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
 | `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
 | `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
+| `test_screens.py` | 31 | What each screen may show to whom; a student's page has no score and always says that it is an estimate; the day's list holds still while an advisor works; trying a plan agrees with the plan; small groups withheld; the web app is served with its security policy; simulated students are always called that |
 | `test_events.py` | 6 | An activity log adds up to the features; nothing after the prediction week is used; silent students stay in the list; voided and unusable statements |
 | `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
-| `test_docs.py` | 31 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
+| `test_docs.py` | 32 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
+
+The web app has its own tests in `web/src` (`make web-check`): the decision is never chosen beforehand and
+needs a reason against the model, a student meets no score or risk, each role stays in its area, what was
+written survives a failed send, and axe finds no barrier on the main pages.
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
 dataset in a temporary folder, with records missing not at random, so they all meet
@@ -1566,7 +1609,7 @@ the diff before committing.
 
 | Workflow | When | What it does |
 |----------|------|--------------|
-| [`ci.yml`](.github/workflows/ci.yml) | Every push and pull request | Ruff and mypy; the tests with the 85% coverage gate on Ubuntu and macOS with Python 3.11 and 3.12; the four notebooks against a small run; a Docker build |
+| [`ci.yml`](.github/workflows/ci.yml) | Every push and pull request | Ruff and mypy; the tests with the 85% coverage gate on Ubuntu and macOS with Python 3.11 and 3.12; the four notebooks against a small run; the web app's types, tests and build; a Docker build |
 | [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts |
 
 Both install from `uv.lock` and fail if it is out of date with `pyproject.toml`.
@@ -1581,12 +1624,13 @@ stripping, mypy), so most problems are caught before a commit.
 |-------|---------|
 | ML models | scikit-learn, XGBoost ≥ 2.0, LightGBM ≥ 4.0, InterpretML (EBM) ≥ 0.7, Optuna ≥ 4.0 (tuning) |
 | XAI | SHAP ≥ 0.51, LIME ≥ 0.2 |
+| Web app | React 19, TypeScript, Vite; Bricolage Grotesque and DM Sans, served with the app |
 | Dashboard | Streamlit (multipage), Plotly |
 | API | FastAPI, Pydantic v2, uvicorn |
 | Configuration | pydantic-settings (defaults, `.env`, environment, CLI) |
 | Data | pandas ≥ 2.2, numpy ≥ 2.1, pyarrow (Parquet stores), pandera ≥ 0.24 (dataset schemas) |
 | Statistics | NumPy and SciPy (Platt scaling, bootstrap, DeLong, exact McNemar, Holm) |
-| Testing | pytest, Hypothesis, pytest-cov, nbmake, httpx |
+| Testing | pytest, Hypothesis, pytest-cov, nbmake, httpx; Vitest, Testing Library and axe for the web app |
 | Tooling | uv (locked installs), ruff, mypy, pre-commit, nbstripout, Make |
 | Delivery | Docker, Docker Compose, GitHub Actions |
 

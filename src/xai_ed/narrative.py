@@ -156,6 +156,7 @@ T: dict[str, dict[str, str]] = {
     },
 }  # fmt: skip
 PLURAL = {"avg_quiz_score", "quiz_attempts"}
+MINUTES = {"en": "minutes a week", "es": "minutos por semana", "fr": "minutes par semaine"}
 SUPPORT: dict[str, dict[str, str]] = {
     "en": {
         "device_loan": "a loan laptop",
@@ -196,6 +197,7 @@ class Narrative:
     sentences: tuple[str, ...]
     source: Literal["template", "writer"]
     rejected_for: tuple[str, ...] = field(default=())
+    about: tuple[tuple[str | None, Direction | None], ...] = ()  # per sentence: factor, direction
 
     @property
     def text(self) -> str:
@@ -252,6 +254,19 @@ def gather(
     )
 
 
+def _from_to(feature: str, a: float, b: float, language: str) -> tuple[str, str]:
+    """Both ends of a change as the language writes them, with the unit said once."""
+    if feature == "study_time_min":
+        return f"{a:.0f}", f"{b:.0f} {MINUTES[language]}"
+    if feature == "quiz_attempts":
+        return f"{a:.0f}", f"{b:.0f}"
+    percent = "\u00a0%" if language == "fr" else "%"  # French keeps a space before the sign
+    return (
+        describe_value(feature, a).replace("%", percent),
+        describe_value(feature, b).replace("%", percent),
+    )
+
+
 def _claim(text: str, feature: str | None = None, direction: Direction | None = None) -> dict:
     return {"text": text, "feature": feature, "direction": direction}
 
@@ -279,10 +294,8 @@ def template(facts: Facts, audience: Audience, language: str = "en") -> list[dic
         for f in facts.helps:
             out.append(_claim(t["adv_helps"].format(x=names[f]), f, "helps"))
         for f, a, b in facts.actions:
-            text = t["adv_action"].format(
-                x=names[f], a=describe_value(f, a), b=describe_value(f, b)
-            )
-            out.append(_claim(text, f, "action"))
+            start, goal = _from_to(f, a, b, language)
+            out.append(_claim(t["adv_action"].format(x=names[f], a=start, b=goal), f, "action"))
         if support:
             out.append(_claim(t["adv_support"].format(x=joined)))
         return out
@@ -291,8 +304,8 @@ def template(facts: Facts, audience: Audience, language: str = "en") -> list[dic
         key = "helps_plural" if f in PLURAL else "helps"
         out.append(_claim(t[key].format(x=names[f]), f, "helps"))
     for f, a, b in facts.actions:
-        text = t["action_up" if b > a else "action_down"]
-        text = text.format(x=names[f], a=describe_value(f, a), b=describe_value(f, b))
+        start, goal = _from_to(f, a, b, language)
+        text = t["action_up" if b > a else "action_down"].format(x=names[f], a=start, b=goal)
         out.append(_claim(text, f, "action"))
     if not facts.actions and facts.lowers:
         out.append(
@@ -457,14 +470,22 @@ def narrate(
             claims = [dict(c) for c in writer(request_for(facts, audience, language))]
             wrong = problems(claims, facts, audience, language)
             if not wrong:
-                return Narrative(tuple(str(c["text"]).strip() for c in claims), "writer")
+                return Narrative(
+                    tuple(str(c["text"]).strip() for c in claims), "writer", about=_about(claims)
+                )
         except (
             Exception
         ) as e:  # a writer is outside code: whatever it does, the student gets a text
             wrong = [f"the writer failed: {type(e).__name__}"]
         logger.warning("narrative_rejected", extra={"problems": wrong})
     claims = template(facts, audience, language)
-    return Narrative(tuple(c["text"] for c in claims), "template", tuple(wrong))
+    return Narrative(
+        tuple(c["text"] for c in claims), "template", tuple(wrong), about=_about(claims)
+    )
+
+
+def _about(claims: Sequence[Mapping[str, Any]]) -> tuple[tuple[str | None, Direction | None], ...]:
+    return tuple((c.get("feature"), c.get("direction")) for c in claims)
 
 
 def corruptions(
@@ -505,8 +526,7 @@ def corruptions(
             i, text=claims[i]["text"].replace(old, str(int(float(old)) + 7))
         )
         f, a, b = next(x for x in facts.actions if x[0] == claims[i]["feature"])
-        turned = t["action_down" if b > a else "action_up"].format(
-            x=names[f], a=describe_value(f, a), b=describe_value(f, b)
-        )
+        start, goal = _from_to(f, a, b, language)
+        turned = t["action_down" if b > a else "action_up"].format(x=names[f], a=start, b=goal)
         out["the change the other way"] = changed(i, text=turned)
     return out

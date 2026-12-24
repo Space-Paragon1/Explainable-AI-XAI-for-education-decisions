@@ -41,5 +41,5 @@ This runs the linter, the type checker and the tests. If you changed how a numbe
 
 ## Where things are
 
-`src/xai_ed` is the package, `app.py` the API, `ui/` the dashboard, `tests/` the tests, `docs/` the
-documentation. The README's "Project Structure" describes every module.
+`src/xai_ed` is the package, `app.py` the API, `web/` the web app (`make web-dev`, `make web-check`),
+`ui/` the older dashboard, `tests/` the tests, `docs/` the documentation. The README's "Project Structure" describes every module.

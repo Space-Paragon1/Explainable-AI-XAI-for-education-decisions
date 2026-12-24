@@ -12,6 +12,8 @@ written before; they have the same rules. With ``XAI_ED_API_KEYS_FILE`` set, eve
 except the health checks needs a key (``Authorization: Bearer …``), and its role decides what
 it may do (``xai_ed.access``). Endpoints are plain functions, so FastAPI runs them in worker
 threads and a slow explanation does not hold up the others.
+
+The web app (``web/``) is served under ``/app/`` once it has been built (``make web``).
 """
 
 from __future__ import annotations
@@ -29,12 +31,12 @@ import pandas as pd
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
-from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))  # run from a checkout without installing
 
+from xai_ed import screens
 from xai_ed.access import Caller, RateLimiter
 from xai_ed.casework import Casework, UnknownStudentError
 from xai_ed.confidence import is_firm
@@ -48,12 +50,14 @@ from xai_ed.intake import MAX_BYTES, IntakeError, read_students
 from xai_ed.lime_explain import lime_weights_for_row
 from xai_ed.logs import configure_logging
 from xai_ed.oversight import OversightError
+from xai_ed.privacy import PUBLIC_RANGES
+from xai_ed.recourse import STUDENT_ACTIONS
 from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
 from xai_ed.translator import describe_rule, summarize_shap_to_text
-from xai_ed.web import JobStore, Metrics, allow, install
+from xai_ed.web import JobStore, Metrics, allow, install, serve_screens
 
-API_VERSION = "4.0.0"
+API_VERSION = "4.1.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
@@ -115,6 +119,8 @@ StaffOrSelf = Annotated[Caller, Depends(_allow("advisor", "student"))]
 Watcher = Annotated[Caller, Depends(_allow("equity"))]
 AnyStaff = Annotated[Caller, Depends(_allow("advisor", "equity", "researcher"))]
 Worker = Annotated[Caller, Depends(_allow("advisor", "researcher"))]
+Researcher = Annotated[Caller, Depends(_allow("researcher"))]
+Anyone = Annotated[Caller, Depends(_allow("student", "advisor", "equity", "researcher"))]
 
 app = FastAPI(
     title="XAI-ED API",
@@ -263,6 +269,25 @@ class AnswerRequest(BaseModel):
     note: str
 
 
+class WhatIfRequest(BaseModel):
+    model: str
+    changes: dict[str, float] = Field(
+        default_factory=dict, description="Habits to try, by feature, at their new value"
+    )
+    with_support: bool = Field(True, description="Start from what support makes possible?")
+
+    @field_validator("changes")
+    @classmethod
+    def _possible(cls, changes: dict[str, float]) -> dict[str, float]:
+        for f, value in changes.items():
+            if f not in STUDENT_ACTIONS:
+                raise ValueError(f"{f!r} is not something a student can change.")
+            low, high = PUBLIC_RANGES[f]
+            if not low <= value <= high:
+                raise ValueError(f"{f} must lie between {low:g} and {high:g}.")
+        return changes
+
+
 class Prediction(BaseModel):
     """A calibrated estimate and the decision it leads to."""
 
@@ -341,17 +366,12 @@ def root() -> dict[str, Any]:
         "model_load_errors": service.load_errors,
         "feature_columns": FEATURE_COLUMNS,
         "endpoints": [
-            f"{method:<4} {route.path}"
-            for route in _routes(app)
-            for method in sorted(route.methods)
-            if route.path.startswith("/v1/")
+            f"{method.upper():<4} {path}"
+            for path, methods in app.openapi()["paths"].items()
+            for method in sorted(methods)
+            if path.startswith("/v1/")
         ],
     }
-
-
-def _routes(owner: Any) -> list[APIRoute]:
-    """The endpoints, whichever way this version of FastAPI keeps included routers."""
-    return [r for r in owner.routes if isinstance(r, APIRoute)]
 
 
 @app.get("/healthz", summary="Is the process alive?", tags=["operations"])
@@ -801,6 +821,21 @@ def _found(result: dict[str, Any], command: str) -> dict[str, Any]:
     return result
 
 
+@v1.get("/me", summary="Whose key is this, and what may they see?", tags=["screens"])
+def get_me(caller: Anyone) -> dict[str, Any]:
+    """The role decides which area of the web app opens. Students are told nothing else."""
+    service = svc()
+    mine = {
+        "name": caller.name,
+        "role": caller.role,
+        "student_id": caller.student_id,
+        "key_needed": desk().keys.required,
+        "simulated": screens.is_simulated(service),
+        "live_model": service.settings.live_model,
+    }
+    return mine if caller.role == "student" else mine | screens.about(service)
+
+
 @v1.post(
     "/batch",
     summary="Predict for up to 1,000 students",
@@ -886,6 +921,50 @@ def get_caseload(
         row | {"effort": row["effort"] if np.isfinite(row["effort"]) else None}
         for row in queue.to_dict("records")
     ]
+
+
+@v1.get("/queue", summary="Every flagged student and what was decided", tags=["screens"])
+def get_queue(
+    model: ModelName,
+    _: Staff,
+    order: Annotated[Literal["need", "reach"], Query()] = "need",
+    capacity: Annotated[int | None, Query(ge=1)] = None,
+) -> list[dict[str, Any]]:
+    """
+    Like ``/caseload``, but students stay in it once somebody has decided, with that decision.
+    ``today`` marks the day's list, which does not change while an advisor works through it.
+    """
+    return screens.queue(desk(), model, order, capacity)
+
+
+@v1.get("/flagged", summary="The flagged students, for research", tags=["screens"])
+def get_flagged(model: ModelName, _: Researcher) -> list[dict[str, Any]]:
+    """Estimates, groups and effort; nothing an advisor decided or a student said."""
+    return screens.flagged(desk(), model)
+
+
+@v1.get("/students/{student_id}", summary="Everything about one student", tags=["screens"])
+def get_student(student_id: str, model: ModelName, caller: Worker) -> dict[str, Any]:
+    """
+    The record, the reasons and how firm they are, the plan and the weeks. Decisions and
+    objections are added for advisors only.
+    """
+    return screens.student(desk(), model, student_id, people=caller.role != "researcher")
+
+
+@v1.post("/students/{student_id}/what-if", summary="The estimate after a change", tags=["screens"])
+def post_what_if(student_id: str, req: WhatIfRequest, _: Worker) -> dict[str, Any]:
+    """Nothing is saved. A change also moves what it is known to lead to."""
+    return screens.what_if(
+        svc(), req.model, desk().student(student_id), req.changes, req.with_support
+    )
+
+
+@v1.get("/students/{student_id}/page", summary="A student's own page", tags=["screens"])
+def get_my_page(student_id: str, caller: StaffOrSelf, language: Language = "en") -> dict[str, Any]:
+    """From the model in use (``XAI_ED_LIVE_MODEL``); no score, label or comparison."""
+    _own(caller, student_id)
+    return screens.my_page(desk(), svc().settings.live_model, student_id, language)
 
 
 @v1.get(
@@ -1023,6 +1102,12 @@ def answer(contest_id: str, req: AnswerRequest, caller: Staff) -> dict[str, Any]
     return desk().log.answer(contest_id, req.outcome, by=caller.name, note=req.note)
 
 
+@v1.get("/decisions/groups", summary="How often advisors said no, by group", tags=["oversight"])
+def get_decisions_by_group(model: ModelName, _: Watcher) -> dict[str, Any]:
+    """A group's share is null until enough students in it have a decision."""
+    return screens.decisions_by_group(desk(), model)
+
+
 @v1.get("/oversight", summary="How often models are overruled, and why", tags=["oversight"])
 def get_oversight(_: Watcher) -> dict[str, Any]:
     """Counts only. ``first_broken_line`` is null while the log has not been tampered with."""
@@ -1050,6 +1135,19 @@ def get_advice_quality(_: AnyStaff) -> dict[str, Any]:
     return _found(svc().advice(), "advice")
 
 
+@v1.get(
+    "/models/{name}/curves", summary="Calibration, ROC and what a threshold does", tags=["results"]
+)
+def get_curves(name: str, _: AnyStaff) -> dict[str, Any]:
+    return screens.curves(svc(), name)
+
+
+@v1.get("/advice/effort", summary="What the plans ask of each group", tags=["results"])
+def get_effort(model: ModelName, _: AnyStaff) -> list[dict[str, Any]]:
+    """Median effort of this class's plans, alone and once support is in place."""
+    return screens.effort_by_group(desk(), model)
+
+
 @v1.get("/privacy", summary="What the models give away about their students", tags=["results"])
 def get_privacy(_: AnyStaff) -> dict[str, Any]:
     return _found(svc().privacy(), "privacy")
@@ -1067,3 +1165,4 @@ v1.include_router(students)
 app.include_router(v1)
 app.include_router(results, include_in_schema=False)  # the older addresses
 app.include_router(students, include_in_schema=False)
+serve_screens(app, PROJECT_ROOT / "web" / "dist")

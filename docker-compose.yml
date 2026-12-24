@@ -1,6 +1,6 @@
 # make docker-up   (or: GIT_COMMIT=$(git rev-parse HEAD) docker compose up --build)
 #   1. `pipeline` runs `make all` once (cached in the `outputs` volume)
-#   2. `api` serves http://localhost:8000/docs
+#   2. `api` serves the web app at http://localhost:8000/app/ and the API's own page at /docs
 #   3. `dashboard` serves http://localhost:8501
 # Settings come from .env (see .env.example).
 

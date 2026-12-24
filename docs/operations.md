@@ -10,8 +10,22 @@ are involved.
 make docker-up
 ```
 
-The pipeline runs once. Then the API answers on <http://localhost:8000/docs> and the dashboard on
-<http://localhost:8501>. Without Docker, use `make api` and `make dashboard`.
+The pipeline runs once. Then open the web app at <http://localhost:8000/app/>. The API describes itself
+at <http://localhost:8000/docs>, and the older dashboard is at <http://localhost:8501>.
+
+Without Docker, build the web app once (this needs [Node](https://nodejs.org) 22 or newer), then start the
+API, which serves it:
+
+```bash
+make web
+```
+
+```bash
+make api
+```
+
+The web app loads nothing from other sites: its fonts are part of it, and a security policy forbids the
+rest. A key is kept only until the browser tab is closed.
 
 **Out of the box everything is open.** That is fine for a demo on your own computer and for nothing
 else. Before anyone else can reach it:
@@ -28,16 +42,16 @@ Point `XAI_ED_API_KEYS_FILE` at a file, and give each person a key:
 xai-ed key add "Ana Silva" --role advisor
 ```
 
-The key is shown once. The file keeps only its hash. Revoking a key works at once, in the API and
-the dashboard. With a key file set, nobody gets in without a key.
+The key is shown once. The file keeps only its hash. Revoking a key works at once, everywhere. With a key
+file set, nobody gets in without a key.
 
-| Role | Dashboard | May |
+| Role | Opens on | May |
 |---|---|---|
-| `student` (needs `--student-id`) | My Page | Read their own page, object, read the answer |
-| `advisor` | Caseload and the pages about one student | See students, decide, answer objections |
-| `equity` | Equity Monitor, fairness, leaderboard | See groups and counts, never a student |
-| `researcher` | The research pages | See students and results; no decisions, no objections |
-| `admin` | Everything | Everything |
+| `student` (needs `--student-id`) | Their own page | Read it, object, read the answer |
+| `advisor` | Today's queue | See students, decide, answer objections, see a student's page as they do |
+| `equity` | Who is harmed | See groups and counts, never a student |
+| `researcher` | Students and models | See students and results; no decisions, no objections |
+| `admin` | Today's queue, and a switch to the other areas | Everything |
 
 In Docker, keep the key file in the volume: `XAI_ED_API_KEYS_FILE=/app/outputs/keys.json`.
 
@@ -54,8 +68,10 @@ at `/docs`.
 | `POST /v1/predict`, `/v1/explain/…` | One student at a time |
 | `POST /v1/batch`, `/v1/batch/csv` | A whole class, with every unusable row named |
 | `POST /v1/jobs/lime`, `GET /v1/jobs/{id}` | Slow explanations in the background |
-| `GET /v1/caseload` | Whom to see first |
-| `GET /v1/students/{id}/narrative`, `/advice`, `/report.pdf` | One student in words, plans or on paper |
+| `GET /v1/caseload`, `/v1/queue` | Whom to see first; the queue keeps those already decided |
+| `GET /v1/students/{id}`, `/narrative`, `/advice`, `/report.pdf` | One student: everything, in words, plans or on paper |
+| `POST /v1/students/{id}/what-if` | The estimate if some habits changed. Saves nothing |
+| `GET /v1/students/{id}/page` | What the student sees. No score in it |
 | `POST /v1/decisions`, `/v1/students/{id}/contest`, `/v1/contests/{id}/answer` | Human oversight |
 | `GET /v1/equity`, `/advice-quality`, `/privacy`, `/oversight`, `/monitoring` | Group results |
 | `GET /healthz`, `/readyz`, `/metrics` | For your platform: alive, ready, Prometheus counts |
@@ -88,7 +104,7 @@ xai-ed monitor class.csv --model ebm --label "Autumn 2026"
 
 It compares the class with the students the model was trained on: who they are, why they are flagged
 and, if the file has a `mastery` column, whether the model was right. Changes that chance explains
-are not reported. The history is on the Equity Monitor.
+are not reported. The history is in the equity review, under *New classes*.
 
 | Verdict | Meaning | What to do |
 |---|---|---|

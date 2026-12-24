@@ -58,6 +58,23 @@ jobs:
           name: coverage
           path: coverage.xml
 
+  web:
+    name: Web app
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build  # checks the types first
+
   notebooks:
     name: Notebooks (small run)
     runs-on: ubuntu-latest

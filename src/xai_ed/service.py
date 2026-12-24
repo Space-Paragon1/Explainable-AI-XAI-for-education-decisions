@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,7 +45,7 @@ from .decision import decision_threshold
 from .explain import ShapExplainer, load_shap_store, lookup_student_shap, shap_store_path
 from .lime_explain import lime_store_path, load_lime_store, make_lime_explainer
 from .manifest import read_manifest, verify_model_file
-from .recourse import advice_path
+from .recourse import CausalModel, advice_path, support
 from .rules import Rule, RuleFinder, SimilarStudents, similar_students
 from .settings import Settings
 from .train_model import TrainedModel, missing_flags
@@ -119,6 +121,7 @@ class XaiService:
         self._load_errors: dict[str, str] = {}
         self._data: SplitData | None = None
         self._data_loaded = False
+        self._data_lock = threading.Lock()
         self._shap_stores: dict[str, pd.DataFrame | None] = {}
         self._lime_stores: dict[str, pd.DataFrame | None] = {}
         self._confidence_stores: dict[str, pd.DataFrame | None] = {}
@@ -128,6 +131,7 @@ class XaiService:
         self._conformal: dict[str, ConformalRule | None] = {}
         self._weekly: pd.DataFrame | None = None
         self._weekly_loaded = False
+        self._causal: CausalModel | None = None
 
     # ── Models ────────────────────────────────────────────────────────────────
 
@@ -186,14 +190,15 @@ class XaiService:
 
     def data(self) -> SplitData | None:
         """The stored split, or None when the dataset has not been generated."""
-        if not self._data_loaded:
-            self._data_loaded = True
-            if self.paths.dataset_path.exists():
-                train_df, test_df = load_split_frames(
-                    self.paths.dataset_path, self.paths.splits_path
-                )
-                audit_df = load_audit_frame(self.paths.dataset_path, self.paths.splits_path)
-                self._data = SplitData(train_df=train_df, test_df=test_df, audit_df=audit_df)
+        with self._data_lock:  # two first requests at once: the second waits for the data
+            if not self._data_loaded:
+                if self.paths.dataset_path.exists():
+                    train_df, test_df = load_split_frames(
+                        self.paths.dataset_path, self.paths.splits_path
+                    )
+                    audit_df = load_audit_frame(self.paths.dataset_path, self.paths.splits_path)
+                    self._data = SplitData(train_df=train_df, test_df=test_df, audit_df=audit_df)
+                self._data_loaded = True
         return self._data
 
     def require_data(self) -> SplitData:
@@ -289,13 +294,25 @@ class XaiService:
         A student's weekly records up to the prediction week, or None when there are none
         (the legacy simulator) or they do not add up to the dataset.
         """
-        if not self._weekly_loaded:
-            self._weekly, self._weekly_loaded = self._load_weekly(), True
-        if self._weekly is None:
+        weekly = self._all_weeks()
+        if weekly is None:
             return None
-        rows = self._weekly[self._weekly[ID_COLUMN] == student_id]
+        rows = weekly[weekly[ID_COLUMN] == student_id]
         rows = rows[rows["week"] <= self.settings.prediction_week]
         return rows.set_index("week") if len(rows) else None
+
+    def weekly_typical(self) -> pd.DataFrame | None:
+        """Every week's medians over all the students, up to the prediction week."""
+        weekly = self._all_weeks()
+        if weekly is None:
+            return None
+        weekly = weekly[weekly["week"] <= self.settings.prediction_week]
+        return weekly.drop(columns=ID_COLUMN).groupby("week").median()
+
+    def _all_weeks(self) -> pd.DataFrame | None:
+        if not self._weekly_loaded:
+            self._weekly, self._weekly_loaded = self._load_weekly(), True
+        return self._weekly
 
     def _load_weekly(self) -> pd.DataFrame | None:
         from .timeline import load_weekly, weekly_matches
@@ -434,6 +451,25 @@ class XaiService:
             if abs(stored_p - p_mastery) > 1e-6:
                 return None  # computed with a different model
         return np.asarray(store.loc[student_id, FEATURE_COLUMNS].to_numpy(dtype=float))
+
+    # ── What if ───────────────────────────────────────────────────────────────
+
+    def _follow(self, before: pd.DataFrame, after: pd.DataFrame) -> pd.DataFrame:
+        """``after`` with what the changes cause, as the advice stage counts it."""
+        if self._causal is None:
+            self._causal = CausalModel(self.require_data().X_train)
+        values = self._causal.follow(before.to_numpy(float), after.to_numpy(float))
+        return pd.DataFrame(values, index=after.index, columns=after.columns)
+
+    def with_support(self, x: pd.DataFrame) -> pd.DataFrame:
+        """The students once the institution has done its part (``xai_ed.recourse.support``)."""
+        x = x[FEATURE_COLUMNS].astype(float)
+        return self._follow(x, support(x)[0])
+
+    def with_changes(self, x: pd.DataFrame, changes: Mapping[str, float]) -> pd.DataFrame:
+        """The students after ``changes`` to their habits, and what those lead to."""
+        x = x[FEATURE_COLUMNS].astype(float)
+        return self._follow(x, x.assign(**{str(f): float(v) for f, v in changes.items()}))
 
     # ── Decisions ─────────────────────────────────────────────────────────────
 

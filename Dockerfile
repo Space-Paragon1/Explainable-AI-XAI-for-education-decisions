@@ -1,8 +1,17 @@
 # syntax=docker/dockerfile:1
-# XAI-ED image: the package, the REST API and the dashboard, installed from uv.lock.
+# XAI-ED image: the package, the REST API with the web app, and the dashboard, from the lock files.
 #
 #   docker build -t xai-ed --build-arg GIT_COMMIT=$(git rev-parse HEAD) .
-#   docker compose up            # pipeline (once) -> API on :8000, dashboard on :8501
+#   docker compose up            # pipeline (once) -> web app and API on :8000, dashboard on :8501
+
+FROM node:24-slim AS web
+
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web ./
+RUN npm run build
+
 
 FROM python:3.12-slim AS app
 
@@ -33,6 +42,7 @@ COPY ui ./ui
 COPY app.py dashboard.py Makefile ./
 COPY .streamlit ./.streamlit
 COPY data ./data
+COPY --from=web /web/dist ./web/dist
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-extras
 

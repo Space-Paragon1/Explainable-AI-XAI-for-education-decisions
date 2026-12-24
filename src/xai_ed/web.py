@@ -1,7 +1,8 @@
 """
 web.py — What every request to the API goes through: identity, limits, a trace and a count.
 
-Needs the ``api`` extra (FastAPI). ``app.py`` holds the endpoints.
+Needs the ``api`` extra (FastAPI). ``app.py`` holds the endpoints; ``serve_screens`` puts the
+built web app next to them.
 """
 
 from __future__ import annotations
@@ -14,11 +15,13 @@ import uuid
 from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Executor
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from .access import Caller, RateLimiter, Role
 from .casework import Casework
@@ -27,6 +30,12 @@ from .intake import MAX_BYTES
 logger = logging.getLogger("xai_ed.api")
 REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
+SCREENS = "/app"
+# The page may load nothing from, and send nothing to, any other address
+PAGE_POLICY = (
+    "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
 QUIET = ("/healthz", "/readyz", "/metrics")  # probes: neither audited nor limited
 
 
@@ -176,8 +185,15 @@ def install(app: FastAPI, metrics: Metrics, desk: Callable[[], Casework | None])
         route = getattr(request.scope.get("route"), "path", "unmatched")
         metrics.add(request.method, route, response.status_code, seconds)
         response.headers["X-Request-ID"] = request_id
-        response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        if request.url.path.startswith(f"{SCREENS}/"):
+            response.headers["Content-Security-Policy"] = PAGE_POLICY
+            response.headers["Referrer-Policy"] = "no-referrer"
+        # Built files carry a hash of what they contain in their name; everything else is fresh
+        built = request.url.path.startswith(f"{SCREENS}/assets/") and response.status_code < 400
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if built else "no-store"
+        )
         now, caller = desk(), getattr(request.state, "caller", None)
         if now is not None and request.url.path not in QUIET and route != "unmatched":
             await run_in_threadpool(
@@ -191,3 +207,12 @@ def install(app: FastAPI, metrics: Metrics, desk: Callable[[], Casework | None])
                 ms=round(1000 * seconds, 1),
             )
         return response
+
+
+def serve_screens(app: FastAPI, folder: Path) -> bool:
+    """Serve the built web app under ``/app/``; False when it has not been built."""
+    if not (folder / "index.html").exists():
+        logger.info("no_screens", extra={"expected": str(folder), "build": "make web"})
+        return False
+    app.mount(SCREENS, StaticFiles(directory=folder, html=True), name="screens")
+    return True

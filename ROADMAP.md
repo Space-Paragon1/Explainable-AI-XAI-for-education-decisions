@@ -797,8 +797,12 @@ The second half needs people: [the session guide](docs/pilot/usability-sessions.
 - human raters for the texts, and native speakers for the Spanish and French ones;
 - a language model has not been tried with the narrative checks (none is needed: templates are the default);
 - LTI 1.3, which must be registered with and tested against a real Canvas or Moodle;
-- a full accessibility audit with a screen reader. Checked so far: every control has a label, colours that
-  colour-blind readers can tell apart, light and dark theme, and the student page on a phone.
+- a full accessibility audit with a screen reader. Checked so far, on every page of the web app: an
+  automated scan for WCAG 2.1 AA, colours that colour-blind readers can tell apart, light and dark theme,
+  the student page on a phone and the staff pages on a tablet.
+
+Since 24 Dec 2026 a web app in `web/` gives each role its own area
+([why](docs/decisions/0008-web-app.md)). The Streamlit dashboard still runs beside it.
 
 **Role-based experiences**
 - [x] **Student:** encouraging, specific, two or three actions at most, no raw risk score by default, and a way to say "this is wrong".

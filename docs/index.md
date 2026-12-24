@@ -3,7 +3,7 @@
 Which students may need support, why, and what would help, with every answer checked.
 
 **New here?** The [README](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions#readme)
-gets you from nothing to a running dashboard and shows the results.
+gets you from nothing to a running web app and shows the results.
 
 | You want to | Read |
 |---|---|

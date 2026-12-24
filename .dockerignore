@@ -7,6 +7,7 @@
 !LICENSE
 !src/
 !ui/
+!web/
 !app.py
 !dashboard.py
 !.streamlit/
@@ -14,6 +15,9 @@
 !data/
 # Public datasets fetched by `xai-ed fetch`: not ours to redistribute in an image
 data/external
+# Installed and built inside the image
+web/node_modules
+web/dist
 
 **/__pycache__
 **/*.py[cod]

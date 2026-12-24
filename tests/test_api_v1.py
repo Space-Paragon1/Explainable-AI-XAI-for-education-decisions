@@ -71,7 +71,9 @@ def test_each_role_may_do_what_it_should_and_no_more(world, method, path, body, 
 
 def test_every_v1_address_needs_a_key(world):
     client, *_ = world
-    for line in client.get("/").json()["endpoints"]:
+    endpoints = client.get("/").json()["endpoints"]
+    assert "GET  /v1/queue" in endpoints and len(endpoints) > 30  # an empty list checks nothing
+    for line in endpoints:
         method, path = line.split()
         path = path.replace("{", "").replace("}", "")
         assert client.request(method, path, json={}).status_code == 401, line
