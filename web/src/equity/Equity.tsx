@@ -8,7 +8,7 @@ import type {
   Equity as EquityData,
   Me,
 } from "../types";
-import { Bar, Download, Notice, State, Tabs, Wait, useSession, useTitle } from "../ui";
+import { Bar, Download, Notice, Scroll, State, Tabs, Wait, useSession, useTitle } from "../ui";
 import { REASONS, day, groupName, list, percent, places, plural, points } from "../words";
 import { AXES, HarmKey, HarmTable, bestFixes, fixName, gapText, headline, longestBar } from "./groups";
 
@@ -118,7 +118,7 @@ function Help({ live }: { live: string }) {
                 average harm.
               </p>
             </div>
-            <div className="scroll" tabIndex={0} role="region" aria-label="Options">
+            <Scroll label="Options">
               <table style={{ minWidth: 620 }}>
                 <thead>
                   <tr>
@@ -149,7 +149,7 @@ function Help({ live }: { live: string }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </Scroll>
             <div className="takeaways">
               {cheapest && (
                 <div>
@@ -225,7 +225,7 @@ function Effort({ model }: { model: string }) {
                 changes. A fair plan does not ask more of one group.
               </p>
             </div>
-            <div className="scroll" tabIndex={0} role="region" aria-label="Effort by group">
+            <Scroll label="Effort by group">
               <table style={{ minWidth: 640 }}>
                 <thead>
                   <tr>
@@ -250,7 +250,7 @@ function Effort({ model }: { model: string }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </Scroll>
             <div className="takeaways">
               <div>
                 <strong>What support takes off</strong>
@@ -325,7 +325,7 @@ function Classes({ model }: { model: string }) {
               </p>
             </div>
             {rows.length > 0 && (
-              <div className="scroll" tabIndex={0} role="region" aria-label="Classes">
+              <Scroll label="Classes">
                 <table style={{ minWidth: 760 }}>
                   <thead>
                     <tr>
@@ -367,7 +367,7 @@ function Classes({ model }: { model: string }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </Scroll>
             )}
             <section className="stack">
               <h2>When a class looks worse</h2>

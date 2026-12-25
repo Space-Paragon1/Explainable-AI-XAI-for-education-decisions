@@ -798,10 +798,11 @@ The second half needs people. Open:
 - human raters for the texts, and native speakers for the Spanish and French ones. Ready:
   [what to check](docs/pilot/language-review.md) and `make language-sheet`;
 - a language model has not been tried with the narrative checks (none is needed: templates are the default);
-- LTI 1.3, which must be registered with and tested against a real Canvas or Moodle;
-- a full accessibility audit with a screen reader. Checked so far, on every page of the web app: an
-  automated scan for WCAG 2.1 AA, colours that colour-blind readers can tell apart, light and dark theme,
-  the student page on a phone and the staff pages on a tablet.
+- the link from Canvas and Moodle, built on 24 Dec 2026, must be registered with and tested on a real one;
+- an accessibility audit by somebody who uses a screen reader. Checked so far, on all 17 pages of the web app and
+  the study: an automated scan (axe) for WCAG 2.2 AA in a real browser, light and dark, from 1,280 pixels down to 320;
+  contrast of at least 8:1 where the scan could not tell; colours that colour-blind readers can tell apart; and
+  the caseload and a case of the study with the keyboard alone.
 
 Since 24 Dec 2026 a web app in `web/` gives each role its own area
 ([why](docs/decisions/0008-web-app.md)). The Streamlit dashboard still runs beside it.
@@ -812,6 +813,7 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 - [x] **Equity officer:** fairness and recourse monitoring over time.
 - [x] **Researcher:** today's tabs, kept as an expert mode.
 - [ ] Accessibility: WCAG 2.1 AA, colour-blind-safe palettes, a light theme (today's charts hard-code a dark layout), mobile layouts.
+  *Partly done:* all but the audit with a screen reader.
 
 **Natural-language explanations**
 - [ ] LLM-generated narratives grounded **strictly** in the SHAP and recourse JSON.
@@ -829,6 +831,8 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 **Integration and operations**
 - [x] xAPI event ingestion (`xai-ed events`); validated CSV import.
 - [ ] An LTI 1.3 tool for Canvas and Moodle; Caliper events.
+  *Partly done:* both are built. The launch has been tested against a stand-in only
+  ([how to set it up](docs/operations.md#open-it-from-canvas-or-moodle)).
 - [x] Monitoring for data, calibration, fairness and explanation drift (Evidently or custom), with a retraining policy and model versioning.
   `xai-ed monitor`. On simulated classes it raises a false alarm at most 5% of the time and always
   notices a device-loan programme. A poorer cohort passes, rightly: the model still fits it.
@@ -842,16 +846,20 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 
 **Goal:** show it works with people, and make it easy for others to build on.
 
-**Status: prepared, not carried out (23 Dec 2026).** What can be written is written: the
-[protocol](docs/study/protocol.md) with its sample size, a [paper draft](docs/paper/paper.md) whose numbers come
-from the results, and the files of an open project. What is left needs the maintainer or other people:
+**Status: prepared, not carried out (24 Dec 2026).** What can be written is written: the
+[protocol](docs/study/protocol.md) with its sample size, the software that runs it and its analysis, a
+[paper draft](docs/paper/paper.md) whose numbers come from the results, and the files of an open project. What is left needs the maintainer or other people:
 ethics approval, participants, submission, publishing the site and a demo, and the 1.0.0 release with a DOI.
 
 **Human-subjects study**
 - [ ] Pre-register on OSF and get IRB/ethics approval.
   *Partly done:* the protocol and [a draft of the application](docs/study/ethics-application.md) are written.
 - [ ] Between-subjects conditions: no explanation, SHAP, counterfactual, LLM narrative.
+  *Partly done:* the software that runs the study is built (`make study`), with sentences from templates
+  instead of a language model. It needs participants.
 - [ ] Measures: decision accuracy, **appropriate reliance** (over- and under-reliance), trust calibration, time on task, and the System Causability Scale. Run with advisors and students.
+  *Partly done:* all are recorded, and the analysis is written and tested on made-up answers. The questionnaire
+  has to be entered: it is not ours to copy.
 
 **Papers**
 1. A ground-truth benchmark for explanations and recourse in educational early warning (EDM or LAK).

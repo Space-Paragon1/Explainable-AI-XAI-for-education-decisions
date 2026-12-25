@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { describe, expect, it } from "vitest";
 import { App } from "./App";
 import { contest, me, page, row, student } from "./test/data";
@@ -114,3 +115,32 @@ async function barriersOnce(title: string) {
   await screen.findByRole("heading", { name: title });
   return barriers();
 }
+
+describe("from a course page", () => {
+  it("opens with the ticket it was given, once, and leaves no trace of it", async () => {
+    window.location.hash = "#/from-course/ticket-1";
+    const sent = serve({ "POST /lti/session": { key: "visit" }, "GET /me": me("equity"), "GET /equity": {} });
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(window.location.hash).toBe("#/equity/harm"));
+    const asked = sent.filter((s) => s.path === "/lti/session").map((s) => s.body);
+    expect(asked).toEqual([{ ticket: "ticket-1" }]);
+    expect(sent.find((s) => s.path === "/me")?.key).toBe("Bearer visit");
+  });
+
+  it.each([
+    ["problem/unknown_person", "We do not know you here"],
+    ["problem/setup", "XAI-ED is not set up for your course page yet"],
+    ["problem/anything", "XAI-ED could not be opened"],
+    ["used-ticket", "This link has been used"],
+  ])("says what went wrong: %s", async (address, title) => {
+    window.location.hash = `#/from-course/${address}`;
+    serve({ "POST /lti/session": new Refusal(404, "This link has been used or is too old.") });
+    render(<App />);
+    await screen.findByText(title);
+    expect(await barriers()).toEqual([]);
+  });
+});

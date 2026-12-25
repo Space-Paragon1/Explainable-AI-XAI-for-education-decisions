@@ -31,11 +31,13 @@ from .datasets import DatasetAdapter, DatasetError
 from .events import CoursePlan, class_list, read_events
 from .intake import IntakeError, read_students, safe_csv
 from .logs import configure_logging
+from .lti import LaunchError, Registration, fetch_keys
 from .missingness import MissingData
 from .oversight import OversightLog
 from .policy import POLICIES
 from .privacy import k_anonymous
 from .settings import Settings
+from .study import StudyError
 
 logger = logging.getLogger("xai_ed.cli")
 MISSING_CHOICES = get_args(MissingData)
@@ -172,9 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("--k", type=int, dest="export_k", help="How many must look alike")
 
     p_events = sub.add_parser(
-        "events", parents=[common], help="Turn an xAPI activity log into a class list (CSV)"
+        "events", parents=[common], help="Turn an xAPI or Caliper log into a class list (CSV)"
     )
-    p_events.add_argument("file", type=Path, help="Statements: JSON or JSON lines")
+    p_events.add_argument("file", type=Path, help="The log: JSON or JSON lines")
     p_events.add_argument("out", type=Path, help="Where to write the class list")
     p_events.add_argument(
         "--start", type=date.fromisoformat, required=True, help="Day 1, e.g. 2026-09-07"
@@ -197,6 +199,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_key.add_argument("name", nargs="?", help="Whose key it is")
     p_key.add_argument("--role", choices=ROLES, default="advisor")
     p_key.add_argument("--student-id", help="For role student: the student who may use it")
+
+    p_study = sub.add_parser(
+        "study", parents=[common], help="The experiment on whether explanations help advisors"
+    )
+    p_study.add_argument("action", choices=("new", "status", "results"))
+    p_study.add_argument("--folder", type=Path, help="Default: study in the outputs folder")
+    p_study.add_argument(
+        "--conditions",
+        type=_names,
+        help="new: which to compare, 'none' among them. Default: all five; "
+        "'none,bars,ranges' answers H2 and H3 with fewer people",
+    )
+    p_study.add_argument(
+        "--preview", action="store_true", help="results: of the previews, to try the analysis"
+    )
+
+    sub.add_parser(
+        "lti",
+        parents=[common],
+        help="Canvas and Moodle: what to enter there, and whether the file XAI_ED_LTI_FILE works",
+    )
 
     p_oversight = sub.add_parser(
         "oversight",
@@ -345,6 +368,8 @@ def _events(args: argparse.Namespace) -> None:
         print(f"  … and {len(problems) - 10} more")
     for p in read_students(args.out).problems[:10]:
         print(f"  line {p['line']}, {p['column']}: {p['problem']}")
+    if missing := events.attrs.get("not_recorded"):
+        print(f"This kind of log does not hold {' or '.join(missing)}: fill them in yourself.")
     if roster is None:
         print("No --roster: students who did nothing at all are not in this list.")
 
@@ -394,6 +419,60 @@ def _adapter(cfg: Settings, name: str) -> DatasetAdapter:
     if name not in known:
         raise DatasetError(f"Unknown dataset {name!r}; choose from {sorted(known)}")
     return known[name]
+
+
+def _study(cfg: Settings, args: argparse.Namespace) -> None:
+    """``xai-ed study new|status|results``."""
+    from .study import CONDITIONS, Study, create, prepare
+    from .study_analysis import analyse, report
+
+    folder = args.folder or cfg.study_dir or cfg.outputs_dir / "study"
+    if args.action == "new":
+        from .service import XaiService
+
+        if (folder / "study.json").exists():
+            raise StudyError(f"There is already a study in {folder}. Choose another --folder.")
+        design = prepare(XaiService(cfg), args.conditions or tuple(CONDITIONS))
+        create(folder, design)
+        print(f"{len(design['cases'])} cases for {', '.join(design['conditions'])} in {folder}.")
+        print("Next: fill in texts.json there. Without an approval reference it stays a preview.")
+        print("Keep study.json to yourself until the study is over: it holds the truth.")
+        return
+    study = Study(folder)
+    if args.action == "status":
+        print(json.dumps(study.progress(), indent=2))
+        return
+    if not args.preview and not study.preview and study.texts["open"]:
+        raise StudyError(
+            "The study is still open. Looking at results before it is over changes what a p-value "
+            'means. Set "open" to false in texts.json first.'
+        )
+    preview = args.preview or study.preview
+    people, decisions = study.tables(preview=preview)
+    if people.empty:
+        raise StudyError("Nobody has taken part yet.")
+    text = report(analyse(people, decisions))
+    if preview:
+        text = text.replace("# Results of the study", "# Preview: not results", 1)
+    for name, table in (("people.csv", people), ("decisions.csv", decisions)):
+        (folder / name).write_text(safe_csv(table, index=False), encoding="utf-8")
+    (folder / "results.md").write_text(text, encoding="utf-8")
+    print(text)
+
+
+def _lti(cfg: Settings) -> None:
+    """``xai-ed lti``: the addresses to register, and a look at each platform's keys."""
+    if cfg.lti_file is None:
+        raise LaunchError("setup", "Set XAI_ED_LTI_FILE to the file with your platforms first.")
+    registration = Registration.read(cfg.lti_file)
+    print("Enter in Canvas or Moodle:")
+    for what, address in registration.addresses().items():
+        print(f"  {what}: {address}")
+    for platform in registration.platforms:
+        n = len(fetch_keys(platform))
+        print(
+            f"{platform.name}: {n} key{'s' * (n != 1)} found, {len(platform.staff)} staff listed."
+        )
 
 
 def _keys(ring: KeyRing, args: argparse.Namespace) -> None:
@@ -466,6 +545,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"  {finding['level']}: {finding['text']}")
         elif command == "key":
             _keys(KeyRing(cfg.api_keys_file), args)
+        elif command == "study":
+            _study(cfg, args)
+        elif command == "lti":
+            _lti(cfg)
         elif command == "oversight":
             log = OversightLog(cfg.outputs_dir / "oversight" / "log.jsonl")
             print(json.dumps(log.summary(), indent=2))
@@ -504,7 +587,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except FileNotFoundError as exc:
         logger.error("missing_input", extra={"error": str(exc)})
         return 2
-    except (AccessError, IntakeError) as exc:
+    except (AccessError, IntakeError, LaunchError, StudyError) as exc:
         logger.error("cannot_do_that", extra={"error": str(exc)})
         return 2
     except (DatasetError, URLError) as exc:

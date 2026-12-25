@@ -1,12 +1,12 @@
 import { useApi } from "../api";
 import { Scatter } from "../charts";
+import { signed } from "../effects";
 import { NotRun } from "../equity/Equity";
 import { AXES, HarmKey, HarmTable, bestFixes, fixName, longestBar } from "../equity/groups";
 import type { Equity, Model } from "../types";
 import { Notice, Wait } from "../ui";
 import { percent, points } from "../words";
 import { Card, Export, Ranged, Table } from "./Research";
-import { signed } from "./Students";
 
 export function Fairness({ model, models }: { model: Model; models: Model[] }) {
   const equity = useApi<Equity>("/equity");

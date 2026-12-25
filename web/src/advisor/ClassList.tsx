@@ -3,7 +3,7 @@ import { call, useSend } from "../api";
 import { Icon } from "../icons";
 import { to } from "../route";
 import type { ClassList as Answer } from "../types";
-import { Notice, useSession, useTitle } from "../ui";
+import { Notice, Scroll, useSession, useTitle } from "../ui";
 import { NAMES, chance, list, percent, plural } from "../words";
 import { useModel } from "./model";
 
@@ -78,7 +78,7 @@ export function ClassList() {
           </Notice>
         )}
         {answer && answer.predictions.length > 0 && (
-          <div className="scroll" tabIndex={0} role="region" aria-label="Estimates">
+          <Scroll label="Estimates">
             <table style={{ minWidth: 560 }}>
               <thead>
                 <tr>
@@ -117,7 +117,7 @@ export function ClassList() {
                   ))}
               </tbody>
             </table>
-          </div>
+          </Scroll>
         )}
       </main>
     </>

@@ -1,8 +1,17 @@
-/* The Day Planner design. Colours are tokens with a light and a dark value; a yellow panel is
-   light in both, so it sets color-scheme and everything inside follows. */
+/* The Day Planner design. Colours are tokens with a light and a dark value. A yellow panel is
+   light in both, and so is the study, where everybody has to see the same. They need the tokens
+   again: the build writes light-dark() in a way for older browsers that is settled where a token
+   is set, not where it is used. */
 
 :root {
   color-scheme: light dark;
+}
+.light {
+  color-scheme: light;
+}
+:root,
+.light,
+.sun {
   --ground: light-dark(#d5e3f7, #0d152b);
   --surface: light-dark(#ffffff, #18233f);
   --slot: light-dark(#b9cdec, #2a3a63);
@@ -898,6 +907,62 @@ details summary {
   overflow-wrap: anywhere;
 }
 
+/* ── The study ──────────────────────────────────────────────────────────── */
+
+.reading {
+  width: 100%;
+  max-width: 68ch;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  font-size: 17px;
+  line-height: 1.5;
+}
+.reading h2 {
+  font-size: 19px;
+}
+.reading fieldset {
+  width: 100%;
+}
+.reading .yes-no {
+  width: 100%;
+  max-width: 320px;
+}
+.preview {
+  padding: 0 28px 12px;
+}
+.scale {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+.way {
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--slot);
+}
+.way::-webkit-progress-bar {
+  background: var(--slot);
+}
+.way::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--accent);
+}
+.way::-moz-progress-bar {
+  background: var(--accent);
+}
+.says {
+  padding: 22px 24px;
+  border-radius: 20px;
+  background: var(--tint);
+}
+
 /* ── Research: denser ───────────────────────────────────────────────────── */
 
 .dense h1 {
@@ -1384,6 +1449,16 @@ dl.words dt {
 }
 
 @media (max-width: 700px) {
+  /* A bar needs the whole width to be compared with the others */
+  .effect {
+    grid-template-columns: 1fr auto;
+    grid-auto-flow: dense;
+  }
+  .effect .lane {
+    grid-column: 1 / -1;
+    margin-bottom: 8px;
+  }
+  .preview,
   .top,
   .day,
   .under-top,

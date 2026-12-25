@@ -6,6 +6,7 @@ export interface Sent {
   path: string; // without /v1 and without what follows the "?"
   query: URLSearchParams;
   key: string | null;
+  participant: string | null; // the code of somebody who takes part in the study
   body: unknown;
 }
 type Answer = unknown | ((sent: Sent) => unknown);
@@ -28,6 +29,7 @@ export function serve(answers: Record<string, Answer>): Sent[] {
       path: pathname.replace(/^\/v1/, ""),
       query: searchParams,
       key: new Headers(options.headers).get("Authorization"),
+      participant: new Headers(options.headers).get("X-Participant"),
       body: typeof options.body === "string" ? JSON.parse(options.body) : options.body,
     };
     all.push(sent);

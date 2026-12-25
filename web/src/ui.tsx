@@ -92,6 +92,15 @@ export function Notice({
   );
 }
 
+/** What scrolls sideways on its own in a narrow window, also with the keyboard. */
+export function Scroll({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="scroll" tabIndex={0} role="region" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
 export function Simulated() {
   return useSession().me.simulated ? (
     <span className="badge dashed">

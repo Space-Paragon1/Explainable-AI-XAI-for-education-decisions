@@ -69,6 +69,21 @@ def test_each_role_may_do_what_it_should_and_no_more(world, method, path, body, 
     assert client.request(method, path, json=body, headers=wrong).status_code == 401
 
 
+WITHOUT_A_KEY = {
+    ("POST", "/v1/lti/session"): {"ticket": "made-up"},  # the ticket of a launch
+    ("GET", "/v1/study"): None,  # the study is for people who have no key; it opens nothing else
+    ("POST", "/v1/study/join"): {
+        "agreed": True,
+        "experience": "under_3",
+        "work": "advisor",
+        "institution": "college",
+    },
+    ("GET", "/v1/study/now"): None,  # a participant's own code
+    ("POST", "/v1/study/answer"): {"step": "case/0/first", "support": True, "sure": 50},
+    ("POST", "/v1/study/stop"): None,
+}
+
+
 def test_every_v1_address_needs_a_key(world):
     client, *_ = world
     endpoints = client.get("/").json()["endpoints"]
@@ -76,7 +91,13 @@ def test_every_v1_address_needs_a_key(world):
     for line in endpoints:
         method, path = line.split()
         path = path.replace("{", "").replace("}", "")
-        assert client.request(method, path, json={}).status_code == 401, line
+        if (method, path) not in WITHOUT_A_KEY:
+            assert client.request(method, path, json={}).status_code == 401, line
+    # Those that ask for another proof. Neither a study nor a platform is set up: nothing is there
+    listed = {tuple(line.split()) for line in endpoints}
+    for (method, path), body in WITHOUT_A_KEY.items():
+        assert (method, path) in listed
+        assert client.request(method, path, json=body).status_code == 404, path
 
 
 def test_probes_are_open(world):

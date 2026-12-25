@@ -30,11 +30,15 @@ interface Options {
   method?: "GET" | "POST";
   json?: unknown;
   body?: BodyInit;
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
-async function send(path: string, { method, json, body, signal }: Options = {}): Promise<Response> {
-  const headers: Record<string, string> = {};
+async function send(
+  path: string,
+  { method, json, body, headers: more, signal }: Options = {},
+): Promise<Response> {
+  const headers: Record<string, string> = { ...more };
   const key = getKey();
   if (key) headers.Authorization = `Bearer ${key}`;
   if (json !== undefined) headers["Content-Type"] = "application/json";

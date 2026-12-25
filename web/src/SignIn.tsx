@@ -48,7 +48,8 @@ export function SignIn({ enter }: { enter: (key: string) => Promise<void> }) {
         <form onSubmit={submit} noValidate>
           <h1>Sign in</h1>
           <p className="muted">
-            Your access key opens the area for your role, and only that area.
+            Your access key opens the area for your role, and only that area. If you came from your
+            course page, open XAI-ED there again instead.
           </p>
           <label className="field">
             Access key

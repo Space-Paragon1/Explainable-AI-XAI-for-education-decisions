@@ -3,7 +3,7 @@ import { type Frame, Top } from "../App";
 import { saveAs } from "../api";
 import { to } from "../route";
 import type { Model } from "../types";
-import { Button, Tabs, useSession, useTitle } from "../ui";
+import { Button, Scroll, Tabs, useSession, useTitle } from "../ui";
 import { About } from "./About";
 import { Explanations } from "./Explanations";
 import { Fairness } from "./Fairness";
@@ -108,7 +108,7 @@ export function Table({
   children: ReactNode;
 }) {
   return (
-    <div className="scroll" tabIndex={0} role="region" aria-label={label}>
+    <Scroll label={label}>
       <table>
         <thead>
           <tr>
@@ -121,7 +121,7 @@ export function Table({
         </thead>
         <tbody>{children}</tbody>
       </table>
-    </div>
+    </Scroll>
   );
 }
 

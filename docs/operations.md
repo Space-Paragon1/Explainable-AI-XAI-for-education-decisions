@@ -84,17 +84,82 @@ Each answer carries an `X-Request-ID`. A key may make 120 requests a minute
 **From a CSV:** the columns are `student_id` and the ten features. A row with a mistake is left out and
 reported with its line number. Nothing is repaired silently.
 
-**From a learning platform's xAPI log:**
+**From a learning platform's log**, xAPI or Caliper 1.2:
 
 ```bash
-xai-ed events statements.json class.csv --start 2026-09-07 --weeks 6 --sessions 12 --practice 30 --roster ids.txt
+xai-ed events log.json class.csv --start 2026-09-07 --weeks 6 --sessions 12 --practice 30 --roster ids.txt
 ```
 
 Always pass the roster. A student who did nothing is not in the log, and may need help most. Students
-are matched by account name; statements that name them by e-mail address are refused.
+are matched by account name (xAPI) or by the number the institution gave them (Caliper). Events that name
+them by e-mail address are refused. **Caliper has no events for attendance and hints.** Those two columns
+stay empty, and the command says so: fill them in yourself.
 
-**LTI 1.3** (a button inside Canvas or Moodle) is not built. It must be registered with, and tested
-against, a real platform.
+## Open it from Canvas or Moodle
+
+With LTI 1.3, people open XAI-ED from their course page and need no key: the platform says who they are.
+Students get their own page. Being a teacher in some course opens nothing. Staff who may see other people's
+students are listed in a file, with a role.
+
+**This has been tested against a stand-in, never against a real Canvas or Moodle.** Try it with invented
+students first.
+
+1. Write the file. The three `canvas` addresses below are the ones for
+   [Canvas run by Instructure](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_launch_overview).
+   Everything else, and all of it for Moodle or your own Canvas, comes from the platform's administrator:
+
+```json
+{
+  "url": "https://xai-ed.example.edu",
+  "platforms": [
+    {
+      "name": "canvas",
+      "issuer": "https://canvas.instructure.com",
+      "client_id": "10000000000001",
+      "deployments": ["1:abc"],
+      "login_url": "https://sso.canvaslms.com/api/lti/authorize_redirect",
+      "keys_url": "https://sso.canvaslms.com/api/lti/security/jwks",
+      "staff": {"T17": "advisor", "T03": "equity"}
+    }
+  ]
+}
+```
+
+2. Point `XAI_ED_LTI_FILE` at it. This prints the four addresses to enter in Canvas or Moodle, and checks that
+   the platform's keys can be read:
+
+```bash
+xai-ed lti
+```
+
+3. Set the link to **open in a new window**. The pages refuse to be shown inside another site's page, because
+   somebody could lay a trap over them.
+
+**Who is who.** A person is the number that the platform passes on from the student information system
+(`lis.person_sourcedid`). It must be the `student_id` of the class list; staff are listed by the same number. In
+Canvas, the tool's privacy level must let it through: `name_only` or `public`, not `anonymous`. XAI-ED stores no name. If
+your platform cannot send it, set `"number_from": "custom"` and add the parameter `student_id` to the tool, but
+only where teachers cannot change that parameter: they could enter another student's number. Staff are then
+listed by the platform's own name for their account, never by that parameter. If somebody is turned away, the
+log says which name to enter.
+
+**With this file set, nobody gets in without a key or a launch.** A visit lasts eight hours. Visits are kept in the
+memory of one process, so run one, and everyone starts again from the course page after a restart. A launch
+that is turned away is in the log as `launch_refused`, with the reason.
+
+**Try it here** without Canvas or Moodle: `make lti-platform` starts the stand-in. In another terminal:
+
+```bash
+XAI_ED_LTI_FILE=outputs/lti.json make api
+```
+
+Then open <http://127.0.0.1:9000>. The stand-in lets anybody in as anybody, so never use it on a server.
+
+## Run the study
+
+The [study protocol](study/protocol.md#run-it) says how. While `XAI_ED_STUDY_DIR` is set, the study at
+`/app/#/study` needs no key, and everything else needs one. Run it apart from the system that advisors use.
+`make study` writes no list of visitors; see that the proxy in front of it does not either.
 
 ## Check every new class
 
@@ -128,6 +193,7 @@ account when you retrain.
 | `oversight/log.jsonl` | Decisions, objections, answers | As long as a decision can be appealed |
 | `audit/` | Who opened which student's data, and when | As your policy says |
 | `monitoring/` | Every check of a class | While the model is in use |
+| `study/` | The cases of the study and people's answers, without names | As the ethics board says |
 
 `make clean` does not touch them. **Back them up**: they cannot be computed again. `xai-ed oversight`
 checks that no decision was changed afterwards.
@@ -145,5 +211,6 @@ the Spanish and French.**
 ## What it cannot do yet
 
 - It runs on one machine. Limits, jobs and logs are per process or per disk.
-- Keys are its only login. For single sign-on, put a proxy in front.
+- People get in with a key or from Canvas or Moodle. For any other single sign-on, put a proxy in front.
+- It sends nothing back to Canvas or Moodle, such as a grade.
 - No advisor has used it with students. [The session guide](pilot/usability-sessions.md) is for that.

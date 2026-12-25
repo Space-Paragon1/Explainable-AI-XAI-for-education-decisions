@@ -1,5 +1,5 @@
 import type { Equity, Fix, Gap, GroupHarm, Harm } from "../types";
-import { Bar } from "../ui";
+import { Bar, Scroll } from "../ui";
 import { groupName, list, percent } from "../words";
 
 // Shared by the equity officer's pages and the researcher's fairness page.
@@ -56,7 +56,7 @@ export function HarmTable({
       </Bar>
     );
   return (
-    <div className="scroll" tabIndex={0} role="region" aria-label={`Harm ${name.charAt(0).toLowerCase()}${name.slice(1)}`}>
+    <Scroll label={`Harm ${name.charAt(0).toLowerCase()}${name.slice(1)}`}>
       <table style={{ minWidth: 560 }}>
         <thead>
           <tr>
@@ -86,7 +86,7 @@ export function HarmTable({
           })}
         </tbody>
       </table>
-    </div>
+    </Scroll>
   );
 }
 

@@ -3,7 +3,7 @@ import { useApi } from "../api";
 import { Icon } from "../icons";
 import { to } from "../route";
 import type { QueueRow } from "../types";
-import { Bar, Button, Wait, useSession, useTitle } from "../ui";
+import { Bar, Button, Scroll, Wait, useSession, useTitle } from "../ui";
 import { chance, day, percent, plural } from "../words";
 import { ORDERS, type Order } from "./Caseload";
 import { useModel } from "./model";
@@ -100,7 +100,7 @@ export function AllStudents() {
                   </label>
                 </div>
               </div>
-              <div className="scroll" tabIndex={0} role="region" aria-label="Students">
+              <Scroll label="Students">
                 <table style={{ minWidth: 760 }}>
                   <thead>
                     <tr>
@@ -144,7 +144,7 @@ export function AllStudents() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </Scroll>
               <div className="between" style={{ alignItems: "center" }}>
                 <p role="status" className="muted">
                   {kept.length

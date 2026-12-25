@@ -206,7 +206,9 @@ uv run xai-ed fetch oulad                  # download one (47 MB; uci_student is
 uv run xai-ed datasets --check oulad       # read it and validate every table
 uv run xai-ed benchmark                    # every model on every dataset that is here
 uv run xai-ed monitor class.csv --model ebm   # has a new class changed too much?
-uv run xai-ed events log.json class.csv …  # a class list from an xAPI log
+uv run xai-ed events log.json class.csv …  # a class list from an xAPI or Caliper log
+uv run xai-ed study new                    # draw the cases of the experiment with advisors
+uv run xai-ed lti                          # what to enter in Canvas or Moodle
 uv run xai-ed key add "Ana" --role advisor # an access key for the API and the dashboard
 uv run xai-ed oversight --export log.csv   # decisions and objections
 uv run xai-ed export shared.csv --k 10     # the dataset without IDs, demographics coarsened
@@ -546,15 +548,18 @@ XAI-ED/
 │   ├── caseload.py          Whom an advisor sees first, and which groups that reaches
 │   ├── narrative.py         An explanation in sentences (en, es, fr), and the checks on them
 │   ├── intake.py            A class list from a CSV, every mistake named
-│   ├── events.py            A class list from an xAPI activity log
+│   ├── events.py            A class list from an xAPI or Caliper log
 │   ├── monitoring.py        Is the model still right about a new class?
 │   ├── pdf.py               A page per student and per class
 │   ├── casework.py          All of these together, for the API and the dashboard
 │   ├── screens.py           What each screen of the web app needs, in one answer
+│   ├── lti.py               Opening XAI-ED from a course page in Canvas or Moodle
+│   ├── study.py             The experiment with advisors: its cases, participants and answers
+│   ├── study_analysis.py    Its analysis, written before there are data
 │   └── web.py               Request IDs, limits, audit, metrics, background jobs, serving the web app
 ├── app.py                   FastAPI REST API
 ├── web/                     The web app (React, TypeScript), served by the API at /app/
-│   └── src/                 advisor/, student/, equity/, research/, and what they share
+│   └── src/                 advisor/, student/, equity/, research/, study/, and what they share
 ├── dashboard.py             Streamlit entry point: navigation and sidebar
 ├── ui/                      Dashboard context, shared components and charts
 │   ├── views.py             Which pages each role sees
@@ -566,6 +571,7 @@ XAI-ED/
 │   ├── paper.py             Put the results into the paper draft (`make paper`)
 │   ├── pilot_session.py     Set up and add up sessions with advisors (`make pilot-session CODE=P1`)
 │   ├── language_sheet.py    Every student text for a native speaker to check (`make language-sheet`)
+│   ├── lti_platform.py      A stand-in for Canvas or Moodle, to try the link (`make lti-platform`)
 │   └── study_power.py       How many people the advisor study needs
 ├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
 ├── docs/                    Also a website: `make docs`, settings in mkdocs.yml
@@ -1543,7 +1549,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-935 tests across 45 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,017 tests across 47 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1589,14 +1595,17 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
 | `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
 | `test_screens.py` | 31 | What each screen may show to whom; a student's page has no score and always says that it is an estimate; the day's list holds still while an advisor works; trying a plan agrees with the plan; small groups withheld; the web app is served with its security policy; simulated students are always called that |
-| `test_people.py` | 16 | A session with an advisor has the students its tasks need, its own log and one key; the usability score and the stop rule; notes that the log contradicts are named; the language sheet holds every sentence a student can read; notes about people are never committed |
-| `test_events.py` | 6 | An activity log adds up to the features; nothing after the prediction week is used; silent students stay in the list; voided and unusable statements |
+| `test_people.py` | 17 | A session with an advisor has the students its tasks need, its own log and one key; the usability score and the stop rule; notes that the log contradicts are named; the language sheet holds every sentence a student can read; notes about people are never committed |
+| `test_events.py` | 9 | An activity log adds up to the features, from xAPI and from Caliper; what a log cannot say stays empty; nothing after the prediction week is used; silent students stay in the list; voided and unusable statements |
+| `test_study.py` | 26 | Each wrong case has right ones with the same estimate; the software's view and the truth only come when it is their turn; a preview never counts; conditions stay balanced; the analysis finds effects that are there, and false alarms are as rare as promised |
+| `test_lti.py` | 50 | A launch lets in the right person once; forged, changed, old, repeated and borrowed statements are turned away, and so is anybody who is not listed; visits end; with this link set up nothing is open |
 | `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
-| `test_docs.py` | 35 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
+| `test_docs.py` | 37 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
 
 The web app has its own tests in `web/src` (`make web-check`): the decision is never chosen beforehand and
 needs a reason against the model, a student meets no score or risk, each role stays in its area, what was
-written survives a failed send, and axe finds no barrier on the main pages.
+written survives a failed send, the study shows nothing before its turn, a course page's ticket is used once, and
+axe finds no barrier on the main pages.
 
 The API, dashboard and artifact tests first run the whole pipeline on a 600-student
 dataset in a temporary folder, with records missing not at random, so they all meet
@@ -1645,5 +1654,6 @@ What is missing mostly needs people, and is prepared: sessions with advisors
 ([guide](docs/pilot/usability-sessions.md), [texts](docs/pilot/materials.md)), native speakers for the
 Spanish and French texts ([what to check](docs/pilot/language-review.md)), and the study of whether
 explanations help advisors decide ([protocol](docs/study/protocol.md),
-[ethics application](docs/study/ethics-application.md)). Two things are not built: the software that runs
-the study, and an LTI connection, which needs a real learning platform to test against. See [ROADMAP.md](ROADMAP.md).
+[ethics application](docs/study/ethics-application.md), and `make study` runs it). The link from Canvas and
+Moodle is built but has only met a stand-in: it needs a real platform to be tested against. See
+[ROADMAP.md](ROADMAP.md).

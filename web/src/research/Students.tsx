@@ -1,8 +1,9 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { Weeks } from "../advisor/Weeks";
 import { changesOf, exactly, useFind } from "../advisor/parts";
 import { suggested } from "../advisor/model";
 import { useApi } from "../api";
+import { Effects } from "../effects";
 import { AXES } from "../equity/groups";
 import { to } from "../route";
 import type { Flagged, Model, Reason, Student } from "../types";
@@ -171,48 +172,15 @@ function Lenses({ id, model }: { id: string; model: Model }) {
   );
 }
 
-/** Bars from the middle: left lowers the chance of mastery, right raises it. */
 function Contributions({ reasons, student }: { reasons: Reason[]; student: Student }) {
-  const reach = Math.max(1e-6, ...reasons.map((r) => Math.abs(r.effect) + (r.margin ?? 0)));
-  const at = (v: number) => 50 + (50 * v) / reach;
   const record = new Map(student.record.map((r) => [r.feature, r.value]));
   return (
     <>
-      <div className="effect">
-        {reasons.map((r) => (
-          <Fragment key={r.feature}>
-            <span>
-              {NAMES[r.feature]}
-              <span className="sr">, {inWords(r.feature, record.get(r.feature) ?? null)}</span>
-            </span>
-            <span className="lane" aria-hidden="true">
-              <i
-                className={r.effect < 0 ? "down" : "up"}
-                style={{ left: `${Math.min(50, at(r.effect))}%`, width: `${Math.abs(at(r.effect) - 50)}%` }}
-              />
-              {r.margin !== null && (
-                <b
-                  style={{
-                    left: `${at(r.effect - r.margin)}%`,
-                    width: `${at(r.margin) - at(-r.margin)}%`,
-                  }}
-                />
-              )}
-            </span>
-            <span>
-              {signed(r.effect)}
-              {r.margin !== null && ` ± ${r.margin.toFixed(2)}`}
-            </span>
-          </Fragment>
-        ))}
-      </div>
+      <Effects reasons={reasons} aside={(f) => inWords(f, record.get(f) ?? null)} />
       <p className="muted">
-        In log-odds of mastery, against an average student. Dark bars to the left lower the chance,
-        light bars to the right raise it. The thin line is how far a value moves when the model is
-        trained again.
+        In log-odds of mastery, against an average student. Bars to the left lower the chance, bars
+        to the right raise it. The thin line is how far a value moves when the model is trained again.
       </p>
     </>
   );
 }
-export const signed = (v: number, digits = 2) =>
-  `${v < 0 ? "\u2212" : "+"}${Math.abs(v).toFixed(digits)}`;

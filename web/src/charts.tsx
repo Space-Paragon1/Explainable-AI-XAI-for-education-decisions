@@ -1,4 +1,5 @@
 import { type PointerEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Scroll } from "./ui";
 
 // One chart for every line in the app: thin lines, one axis each way, names at the lines' ends
 // or in a key above, a reading under the pointer and the same numbers as a table.
@@ -185,7 +186,7 @@ export function Numbers({ head, rows }: { head: string[]; rows: ReactNode[][] })
   return (
     <details>
       <summary>Show these numbers as a table</summary>
-      <div className="scroll">
+      <Scroll label={head.join(", ")}>
         <table>
           <thead>
             <tr>
@@ -204,7 +205,7 @@ export function Numbers({ head, rows }: { head: string[]; rows: ReactNode[][] })
             ))}
           </tbody>
         </table>
-      </div>
+      </Scroll>
     </details>
   );
 }

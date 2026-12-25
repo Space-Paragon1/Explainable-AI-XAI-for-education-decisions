@@ -18,6 +18,10 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 - An objection can be answered with an invitation to talk.
 - Tools for work with people: `make pilot-session`, `make pilot-summary` and `make language-sheet`, with an
   invitation, a consent sheet and a draft of the ethics application.
+- The software for the study with advisors: `make study-new`, `make study`, and the analysis that the
+  protocol fixes, with the number of people each hypothesis needs.
+- Opening XAI-ED from Canvas or Moodle (LTI 1.3), tested against a stand-in only. API version 4.2.
+- Class lists from a Caliper log.
 - A workflow, started by hand, that publishes the documentation as a website.
 - Model Card, Datasheet, responsible-use and operations guides, decision records, study protocol.
 
@@ -26,6 +30,10 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 - A step in a student's text says its unit once: "from 0 to 226 minutes a week".
 
 **Fixed**
+- In the dark theme of the built web app, the buttons and fields on yellow panels were pale on yellow.
+- Four tables of the web app could not be scrolled with the keyboard in a narrow window, and pages with a
+  single message had no main landmark for screen readers.
+- Bars and the Yes and No buttons were too small on phones.
 - Two first requests at the same moment: one was told that there is no dataset.
 - The list of endpoints at `/` was empty with recent versions of FastAPI.
 - Spanish and French texts used the singular "your" before a plural ("votre résultats").

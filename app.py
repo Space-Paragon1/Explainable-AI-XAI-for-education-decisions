@@ -25,12 +25,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import parse_qs
 
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -49,21 +50,33 @@ from xai_ed.fairness import compute_fairness_metrics
 from xai_ed.intake import MAX_BYTES, IntakeError, read_students
 from xai_ed.lime_explain import lime_weights_for_row
 from xai_ed.logs import configure_logging
+from xai_ed.lti import STATE_SECONDS, LaunchError, Registration, Tool
 from xai_ed.oversight import OversightError
 from xai_ed.privacy import PUBLIC_RANGES
 from xai_ed.recourse import STUDENT_ACTIONS
 from xai_ed.service import DataNotLoadedError, ModelNotFoundError, XaiService
 from xai_ed.settings import Settings
+from xai_ed.study import (
+    Experience,
+    Institution,
+    OutOfTurnError,
+    Study,
+    StudyError,
+    UnknownParticipantError,
+    Work,
+)
 from xai_ed.translator import describe_rule, summarize_shap_to_text
 from xai_ed.web import JobStore, Metrics, allow, install, serve_screens
 
-API_VERSION = "4.1.0"
+API_VERSION = "4.2.0"
 logger = logging.getLogger("xai_ed.api")
 
 # Settings used at startup; tests replace this with their own Settings object.
 SETTINGS: Settings | None = None
 SERVICE: XaiService | None = None
 DESK: Casework | None = None
+STUDY: Study | None = None
+TOOL: Tool | None = None
 LIMITER = RateLimiter(0)
 JOBS = JobStore()
 METRICS = Metrics()
@@ -73,12 +86,14 @@ _LIME = threading.Lock()  # its explainer draws from one stream of random number
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Build the read-only service (models, split, explanation stores) at startup."""
-    global SERVICE, DESK, LIMITER
+    global SERVICE, DESK, STUDY, TOOL, LIMITER
     cfg = SETTINGS if SETTINGS is not None else Settings()
     configure_logging(cfg.log_level, cfg.log_format)
     SERVICE = XaiService(cfg)
     SERVICE.models()
     DESK = Casework(SERVICE)
+    STUDY = Study(cfg.study_dir) if cfg.study_dir is not None else None
+    TOOL = Tool(Registration.read(cfg.lti_file), DESK.knows) if cfg.lti_file else None
     LIMITER = RateLimiter(cfg.rate_limit_per_minute)
     if not DESK.keys.required:
         logger.warning("open_access", extra={"reason": "no XAI_ED_API_KEYS_FILE is set"})
@@ -89,7 +104,7 @@ async def lifespan(app: FastAPI):
         JOBS.pool = pool
         yield
     JOBS.clear()
-    SERVICE = DESK = None
+    SERVICE = DESK = STUDY = TOOL = None
 
 
 def svc() -> XaiService:
@@ -102,6 +117,38 @@ def desk() -> Casework:
     if DESK is None:
         raise HTTPException(status_code=503, detail="Service not started.")
     return DESK
+
+
+def study() -> Study:
+    if STUDY is None:
+        raise HTTPException(status_code=404, detail="No study is running here.")
+    return STUDY
+
+
+def tool() -> Tool:
+    if TOOL is None:
+        raise HTTPException(status_code=404, detail="No learning platform is set up here.")
+    return TOOL
+
+
+async def _sent(request: Request) -> dict[str, str]:
+    """What a learning platform sent, in the address or as a form. A field sent twice is none."""
+    text = request.url.query if request.method == "GET" else (await request.body()).decode()
+    fields = parse_qs(text, keep_blank_values=True, max_num_fields=100)
+    return {k: v[0] for k, v in fields.items() if len(v) == 1}
+
+
+def _participant(request: Request, x_participant: Annotated[str | None, Header()] = None) -> str:
+    """The code of whoever takes part in the study; it is limited like a key, but opens nothing."""
+    host = request.client.host if request.client else "unknown"
+    wait = LIMITER.wait(f"study:{x_participant or host}")
+    if wait:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests; please slow down.",
+            headers={"Retry-After": str(int(wait) + 1)},
+        )
+    return x_participant or ""
 
 
 def _allow(*roles: Any) -> Any:
@@ -120,6 +167,8 @@ Watcher = Annotated[Caller, Depends(_allow("equity"))]
 AnyStaff = Annotated[Caller, Depends(_allow("advisor", "equity", "researcher"))]
 Worker = Annotated[Caller, Depends(_allow("advisor", "researcher"))]
 Researcher = Annotated[Caller, Depends(_allow("researcher"))]
+Sent = Annotated[dict[str, str], Depends(_sent)]
+Participant = Annotated[str, Depends(_participant)]
 Anyone = Annotated[Caller, Depends(_allow("student", "advisor", "equity", "researcher"))]
 
 app = FastAPI(
@@ -150,6 +199,17 @@ async def _unknown_student(_: Request, exc: UnknownStudentError) -> JSONResponse
     return JSONResponse(status_code=404, content={"detail": exc.args[0]})
 
 
+@app.exception_handler(UnknownParticipantError)
+async def _unknown_participant(_: Request, exc: UnknownParticipantError) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": exc.args[0]})
+
+
+@app.exception_handler(OutOfTurnError)
+async def _out_of_turn(_: Request, exc: OutOfTurnError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(StudyError)
 @app.exception_handler(OversightError)
 @app.exception_handler(IntakeError)
 async def _not_acceptable(_: Request, exc: ValueError) -> JSONResponse:
@@ -267,6 +327,24 @@ class ContestRequest(BaseModel):
 class AnswerRequest(BaseModel):
     outcome: str
     note: str
+
+
+class JoinRequest(BaseModel):
+    agreed: Literal[True] = Field(..., description="18 or older, has read the sheet, and agrees")
+    experience: Experience
+    work: Work
+    institution: Institution
+
+
+class StudyAnswer(BaseModel):
+    step: str = Field(..., max_length=40, description="The step this answers, as it was given")
+    support: bool | None = None
+    sure: int | None = Field(None, ge=0, le=100)
+    answers: list[int] | None = Field(None, max_length=100)
+
+
+class TicketRequest(BaseModel):
+    ticket: str = Field(..., max_length=100)
 
 
 class WhatIfRequest(BaseModel):
@@ -1112,6 +1190,102 @@ def get_decisions_by_group(model: ModelName, _: Watcher) -> dict[str, Any]:
 def get_oversight(_: Watcher) -> dict[str, Any]:
     """Counts only. ``first_broken_line`` is null while the log has not been tampered with."""
     return desk().log.summary()
+
+
+# ── Opened from Canvas or Moodle (LTI 1.3) ────────────────────────────────────
+
+
+def _into_app(url: str, *parts: str) -> RedirectResponse:
+    """To the web app. What follows the # stays in the browser and is in no server's log."""
+    return RedirectResponse(f"{url}/app/#/from-course/{'/'.join(parts)}", status_code=303)
+
+
+@app.exception_handler(LaunchError)
+async def _not_let_in(_: Request, exc: LaunchError) -> RedirectResponse:
+    logger.warning("launch_refused", extra={"problem": exc.problem, "detail": str(exc)})
+    return _into_app(tool().registration.url, "problem", exc.problem)
+
+
+@app.api_route(
+    "/lti/login", methods=["GET", "POST"], tags=["learning platforms"], include_in_schema=False
+)
+def lti_login(given: Sent) -> RedirectResponse:
+    """The platform begins: send the browser back there, to prove who it is."""
+    address, state = tool().login(given)
+    answer = RedirectResponse(address, status_code=302)
+    # It has to come back with a form sent by the platform's page: hence SameSite=None
+    answer.set_cookie(
+        Tool.cookie(state),
+        state,
+        max_age=STATE_SECONDS,
+        path="/lti",
+        secure=True,
+        httponly=True,
+        samesite="none",
+    )
+    return answer
+
+
+@app.post("/lti/launch", tags=["learning platforms"], include_in_schema=False)
+def lti_launch(request: Request, given: Sent) -> RedirectResponse:
+    """The platform says who has come. If that holds, open the app for them."""
+    name = Tool.cookie(given.get("state", ""))
+    caller = tool().launch(given, request.cookies.get(name))
+    request.state.caller = caller  # for the audit log
+    answer = _into_app(tool().registration.url, desk().sessions.ticket(caller))
+    answer.delete_cookie(name, path="/lti", secure=True, httponly=True, samesite="none")
+    return answer
+
+
+@app.get("/lti/keys", tags=["learning platforms"], include_in_schema=False)
+def lti_keys() -> dict[str, list[Any]]:
+    """Platforms ask for this address. Nothing is ever sent to them, so there is no key."""
+    tool()
+    return {"keys": []}
+
+
+@v1.post("/lti/session", summary="The key for a visit from a course", tags=["learning platforms"])
+def lti_session(req: TicketRequest) -> dict[str, str]:
+    """A ticket works once, within a minute. The key works for eight hours."""
+    key = desk().sessions.key(req.ticket)
+    if key is None:
+        raise HTTPException(status_code=404, detail="This link has been used or is too old.")
+    return {"key": key}
+
+
+# ── The study ─────────────────────────────────────────────────────────────────
+
+
+@v1.get("/study", summary="What the study is about", tags=["study"])
+def get_study(_: Participant) -> dict[str, Any]:
+    """404 unless ``XAI_ED_STUDY_DIR`` names a study. Needs no key, like the rest of the study."""
+    return study().welcome()
+
+
+@v1.post("/study/join", summary="Agree and take part", status_code=201, tags=["study"])
+def join_study(req: JoinRequest, _: Participant) -> dict[str, str]:
+    """
+    The code goes into the header ``X-Participant`` from now on. It is not stored and cannot be
+    looked up again.
+    """
+    return {"code": study().join(req.experience, req.work, req.institution)}
+
+
+@v1.get("/study/now", summary="The step a participant is at", tags=["study"])
+def get_study_step(code: Participant) -> dict[str, Any]:
+    """The software's estimate and the explanation are only here after the first decision."""
+    return study().state(code)
+
+
+@v1.post("/study/answer", summary="Answer the step, and get the next", tags=["study"])
+def answer_study(req: StudyAnswer, code: Participant) -> dict[str, Any]:
+    """409 when the step has been answered already; ask for ``/v1/study/now`` again."""
+    return study().answer(code, req.step, req.support, req.sure, req.answers)
+
+
+@v1.post("/study/stop", summary="Stop taking part", tags=["study"])
+def stop_study(code: Participant) -> dict[str, Any]:
+    return study().stop(code)
 
 
 # ── Responsible AI results ────────────────────────────────────────────────────

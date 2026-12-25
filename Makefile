@@ -62,7 +62,7 @@ report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 # number of worker processes and what only the running system uses are left out: they
 # change no artifact.
 $(CONFIG): FORCE | $(STAMPS)
-	@$(XAI) config --log-level WARNING --exclude log_level,log_format,workers,api_keys_file,rate_limit_per_minute,narrative_writer,advisor_capacity,live_model > $@.tmp
+	@$(XAI) config --log-level WARNING --exclude log_level,log_format,workers,api_keys_file,rate_limit_per_minute,narrative_writer,advisor_capacity,live_model,study_dir,lti_file > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; echo "settings changed -> $@"; fi
 
 $(DATA_CONFIG): FORCE | $(STAMPS)
@@ -202,13 +202,29 @@ notebooks-render: all ## Execute the notebooks on the full run and save them to 
 paper: ## Put the results of the current run into docs/paper/paper.md
 	$(PYTHON) scripts/paper.py --outputs $(OUTPUTS_DIR)
 
-.PHONY: pilot-session pilot-summary language-sheet
+.PHONY: pilot-session pilot-summary language-sheet study-new study study-status study-results lti-platform
+STUDY_DIR ?= $(OUTPUTS_DIR)/study
 
 pilot-session: ## Set up a usability session: make pilot-session CODE=P1
 	$(PYTHON) scripts/pilot_session.py new $(CODE)
 
 pilot-summary: ## Add up the usability sessions so far, and apply the stop rule
 	$(PYTHON) scripts/pilot_session.py summary
+
+study-new: ## Draw the cases of the experiment (CONDITIONS=none,bars,ranges for three)
+	$(PYTHON) -m xai_ed.cli study new --folder $(STUDY_DIR) $(if $(CONDITIONS),--conditions $(CONDITIONS))
+
+study: ## Run the experiment on :8001/app/#/study, storing no addresses; all else needs a key
+	XAI_ED_STUDY_DIR=$(STUDY_DIR) $(PYTHON) -m uvicorn app:app --port 8001 --no-access-log
+
+study-status: ## How many people took part so far; no results
+	$(PYTHON) -m xai_ed.cli study status --folder $(STUDY_DIR)
+
+study-results: ## The analysis of the protocol, once the study is closed
+	$(PYTHON) -m xai_ed.cli study results --folder $(STUDY_DIR)
+
+lti-platform: ## A stand-in for Canvas or Moodle on :9000, to try the launch (writes lti.json)
+	$(PYTHON) scripts/lti_platform.py $(OUTPUTS_DIR)/lti.json
 
 language-sheet: ## Every student text for a native speaker to check (needs Node)
 	$(PYTHON) scripts/language_sheet.py

@@ -118,3 +118,103 @@ def test_the_command_writes_a_class_list_the_models_accept(tmp_path, capsys):
     assert list(read.students.columns) == FEATURE_COLUMNS
     assert main(base) == 0
     assert "did nothing at all" in capsys.readouterr().out
+
+
+# ── Caliper ───────────────────────────────────────────────────────────────────
+
+LMS = "https://lms.test"
+ADA = {
+    "id": f"{LMS}/users/7",
+    "type": "Person",
+    "otherIdentifiers": [
+        {"type": "SystemIdentifier", "identifierType": "EmailAddress", "identifier": "a@b.test"},
+        {"type": "SystemIdentifier", "identifierType": "AccountUserName", "identifier": "ada"},
+        {"type": "SystemIdentifier", "identifierType": "SisSourcedId", "identifier": "S7"},
+    ],
+}
+QUIZ = {"id": f"{LMS}/quiz/1", "type": "Assessment"}
+TASK = {"id": f"{LMS}/task/1", "type": "AssignableDigitalResource"}
+
+
+def event(kind, action, thing, day, actor=ADA, **more):
+    at = datetime(2026, 9, 7, tzinfo=UTC) + timedelta(days=day)
+    when = at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    more = {"id": f"urn:uuid:{kind}-{action}-{day}"} | more
+    return {
+        "type": kind,
+        "actor": actor,
+        "action": action,
+        "object": thing,
+        "eventTime": when,
+    } | more
+
+
+def attempt(n, thing=None, **more):
+    return {"id": f"{LMS}/attempt/{n}", "type": "Attempt", "assignee": ADA["id"]} | (
+        {"assignable": (thing or QUIZ)["id"]} | more
+    )
+
+
+def grade(n, given, day, top=10):
+    score = {"id": f"{LMS}/score/{n}-{day}", "type": "Score", "scoreGiven": given, "maxScore": top}
+    teacher = {"id": f"{LMS}/users/1", "type": "Person"}
+    return event("GradeEvent", "Graded", attempt(n), day, actor=teacher, generated=score)
+
+
+def envelope(*events):
+    return {"sensor": LMS, "sendTime": "2026-09-30T00:00:00.000Z", "data": list(events)}
+
+
+def test_a_caliper_log_adds_up_too():
+    log = [
+        envelope(
+            ADA,  # a thing described on its own is not an event
+            event("AssignableEvent", "Submitted", TASK, 1, generated=attempt(9, duration="PT30M")),
+            event("AssessmentEvent", "Started", QUIZ, 2),
+            event(
+                "AssessmentEvent", "Submitted", QUIZ, 2.1, generated=attempt(1, duration="PT20M")
+            ),
+        ),
+        # Later things may be named by their address alone
+        envelope(
+            grade(1, 4, 3),
+            grade(1, 6, 4),  # the same attempt, corrected
+            grade(2, 10, 9),
+            event("NavigationEvent", "NavigatedTo", f"{LMS}/page", 10, actor=ADA["id"]),
+            grade(3, 0, 11),  # a teacher's grading is no sign of the student
+            grade(1, 10, 20),  # after the two weeks: nobody knew this yet
+        ),
+    ]
+    row = features(log).loc["S7"]
+    assert row["practice_completion_rate"] == pytest.approx(1 / 5)
+    assert row["study_time_min"] == pytest.approx((30 + 20) / 2)
+    assert row["quiz_attempts"] == 3
+    assert row["avg_quiz_score"] == pytest.approx((60 + 50) / 2)  # the weeks' averages
+    assert row["days_since_last_activity"] == pytest.approx(4)
+    # Caliper has no events for these: nothing is known, which is not the same as none
+    assert np.isnan(row["attendance_rate"]) and np.isnan(row["hint_usage_rate"])
+
+
+def test_the_time_an_attempt_took_can_come_from_its_start_and_end():
+    times = {"startedAtTime": "2026-09-08T10:00:00.000Z", "endedAtTime": "2026-09-08T10:45:00.000Z"}
+    done = event("AssignableEvent", "Completed", TASK, 1, generated=attempt(1, TASK, **times))
+    assert features([envelope(done, done)]).loc["S7", "study_time_min"] == pytest.approx(45 / 2)
+
+
+def test_unusable_caliper_events_are_named_and_software_is_nobody():
+    mail = {"id": "mailto:ada@lms.test", "type": "Person"}
+    app = {"id": f"{LMS}/app", "type": "SoftwareApplication"}
+    text = json.dumps(
+        envelope(
+            event("ViewEvent", "Viewed", TASK, 1, actor={"id": f"{LMS}/users/8", "type": "Person"}),
+            event("ViewEvent", "Viewed", TASK, 1.1, actor=mail),
+            event("SessionEvent", "TimedOut", {"id": "s", "type": "Session"}, 1.2, actor=app),
+            grade(1, 11, 2),
+            event("ViewEvent", "Viewed", TASK, 1.3) | {"eventTime": "2026-09-08T10:00:00"},
+            {k: v for k, v in event("ViewEvent", "Viewed", TASK, 1.4).items() if k != "action"},
+        )
+    )
+    events, problems = read_events(text.encode())
+    assert list(events["student_id"]) == ["8"]  # without a number of the institution's own
+    assert [p["statement"] for p in problems] == [2, 4, 5, 6]
+    assert "without a number" in problems[0]["problem"]

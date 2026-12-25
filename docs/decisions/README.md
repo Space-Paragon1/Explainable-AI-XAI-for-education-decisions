@@ -13,3 +13,5 @@ decision is not edited later; a new one replaces it.
 | [6](0006-narratives-from-templates.md) | Narratives come from templates unless someone chooses otherwise |
 | [7](0007-append-only-log.md) | Oversight is an append-only file |
 | [8](0008-web-app.md) | A web app on the API |
+| [9](0009-study-app.md) | The study runs on its own material |
+| [10](0010-course-page-link.md) | Course pages vouch for people, without a new library |

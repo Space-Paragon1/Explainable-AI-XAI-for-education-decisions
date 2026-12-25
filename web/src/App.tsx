@@ -10,6 +10,8 @@ const Advisor = lazy(() => import("./advisor/Advisor"));
 const MyPage = lazy(() => import("./student/MyPage"));
 const Equity = lazy(() => import("./equity/Equity"));
 const Research = lazy(() => import("./research/Research"));
+const Study = lazy(() => import("./study/Study"));
+const FromCourse = lazy(() => import("./FromCourse"));
 
 type Area = "advisor" | "student" | "equity" | "researcher";
 const HOME: Record<Exclude<Role, "admin" | "student">, string[]> = {
@@ -27,7 +29,18 @@ const AREA: Record<string, Area> = {
   research: "researcher",
 };
 
+/** Taking part in a study needs no key, and a course page brings its own; all else asks for one. */
 export function App() {
+  const [page, ...rest] = useRoute();
+  if (page !== "study" && page !== "from-course") return <WithKey />;
+  return (
+    <Suspense fallback={<Loading what="the page" />}>
+      {page === "study" ? <Study /> : <FromCourse said={rest} />}
+    </Suspense>
+  );
+}
+
+function WithKey() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [refused, setRefused] = useState(false);
@@ -61,7 +74,12 @@ export function App() {
         }}
       />
     );
-  if (error) return <Failed what="XAI-ED" error={error} retry={() => enter().catch(() => {})} />;
+  if (error)
+    return (
+      <main className="sheet">
+        <Failed what="XAI-ED" error={error} retry={() => enter().catch(() => {})} />
+      </main>
+    );
   return <Loading what={getKey() ? "your page" : "XAI-ED"} />;
 }
 

@@ -2,7 +2,7 @@ import { useApi } from "../api";
 import { Icon } from "../icons";
 import { to } from "../route";
 import type { Contest, Decision, QueueRow, Student } from "../types";
-import { Wait, useSession, useTitle } from "../ui";
+import { Scroll, Wait, useSession, useTitle } from "../ui";
 import { NAMES, REASONS, comparison, day, inWords, outlook, value } from "../words";
 import { Brief } from "./Caseload";
 import { Decide } from "./Decide";
@@ -164,7 +164,7 @@ function Details({ student: s }: { student: Student }) {
         {enough && <p>That support alone would be enough. Nothing is asked of the student.</p>}
         {plan && (
           <>
-            <div className="scroll">
+            <Scroll label="The plan">
               <table style={{ minWidth: 480, fontSize: 16 }}>
                 <thead>
                   <tr>
@@ -187,7 +187,7 @@ function Details({ student: s }: { student: Student }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </Scroll>
             <p className="muted">{effortText(plan.effort, changes.length)}</p>
           </>
         )}

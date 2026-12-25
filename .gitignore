@@ -55,6 +55,7 @@ outputs/monitoring/
 outputs/audit/
 outputs/sessions/
 outputs/language/
+outputs/study/
 outputs/.stamps/
 .nb-run/
 

@@ -139,7 +139,7 @@ def allow(
 
     def check(request: Request) -> Caller:
         host = request.client.host if request.client else "unknown"
-        caller = desk().keys.caller(_key(request))
+        caller = desk().caller(_key(request))
         wait = limiter().wait(caller.name if caller and desk().keys.required else f"ip:{host}")
         if wait:
             raise HTTPException(

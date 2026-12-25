@@ -59,13 +59,14 @@ def _hash(key: str) -> str:
 class KeyRing:
     """The keys in a JSON file: ``{hash: {"name", "role", "student_id"}}``."""
 
-    def __init__(self, path: str | Path | None):
+    def __init__(self, path: str | Path | None, closed: bool = False):
         self.path = Path(path) if path is not None else None
+        self.closed = closed  # nobody gets in without a key, even when there is no key file
 
     @property
     def required(self) -> bool:
         """Is a key needed at all? A path that was set but is missing still needs one."""
-        return self.path is not None
+        return self.closed or self.path is not None
 
     def _read(self) -> dict[str, dict[str, Any]]:
         if self.path is None or not self.path.exists():
@@ -120,6 +121,45 @@ class KeyRing:
             return None
         found = self._read().get(_hash(key))
         return Caller(found["name"], found["role"], found.get("student_id")) if found else None
+
+
+class Sessions:
+    """
+    Keys for people a learning platform vouches for: one per visit, for a working day, and in
+    memory only. A visit starts with a ticket, which works once, within a minute: it is part of
+    an address, and addresses stay in a browser's history.
+    """
+
+    def __init__(self, seconds: float = 8 * 3600, ticket_seconds: float = 60):
+        self.seconds, self.ticket_seconds = seconds, ticket_seconds
+        self._tickets: dict[str, tuple[Caller, float]] = {}
+        self._keys: dict[str, tuple[Caller, float]] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _add(to: dict[str, tuple[Caller, float]], caller: Caller, seconds: float) -> str:
+        now, secret = time.monotonic(), secrets.token_urlsafe(32)
+        for old in [k for k, (_, until) in to.items() if until <= now]:
+            del to[old]
+        to[_hash(secret)] = (caller, now + seconds)
+        return secret
+
+    def ticket(self, caller: Caller) -> str:
+        with self._lock:
+            return self._add(self._tickets, caller, self.ticket_seconds)
+
+    def key(self, ticket: str) -> str | None:
+        """The key for this visit; None when the ticket was used, is too old or was never one."""
+        with self._lock:
+            caller, until = self._tickets.pop(_hash(ticket), (None, 0.0))
+            if caller is None or until <= time.monotonic():
+                return None
+            return self._add(self._keys, caller, self.seconds)
+
+    def caller(self, key: str | None) -> Caller | None:
+        with self._lock:
+            caller, until = self._keys.get(_hash(key or ""), (None, 0.0))
+        return caller if until > time.monotonic() else None
 
 
 class RateLimiter:

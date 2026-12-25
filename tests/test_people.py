@@ -73,7 +73,9 @@ def test_a_session_starts_empty_with_one_key_and_one_objection(run, session):
         pilot.new(run, "Ana Silva")
 
 
-@pytest.mark.parametrize("folder", ["sessions", "language", "oversight", "audit", "monitoring"])
+@pytest.mark.parametrize(
+    "folder", ["sessions", "language", "study", "oversight", "audit", "monitoring"]
+)
 def test_notes_about_people_are_never_committed(folder):
     if shutil.which("git") is None or not (ROOT / ".git").exists():
         pytest.skip("not a Git checkout")

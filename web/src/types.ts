@@ -259,3 +259,68 @@ export interface Manifest {
   model_sha256?: string;
   git?: { commit: string | null };
 }
+
+// ── The study ───────────────────────────────────────────────────────────────
+
+export interface StudyAbout {
+  title: string;
+  who: string;
+  contact: string;
+  complaints: string;
+  approval: string;
+  minutes: number;
+  pay: string;
+  open: boolean;
+  preview: boolean;
+  cases: number;
+  threshold: number;
+  share_in_need: number;
+}
+export type Shows = "none" | "bars" | "ranges" | "plans" | "sentences";
+export interface Software {
+  at_risk: number;
+  suggests_support: boolean;
+  shows: Shows;
+  reasons?: { feature: Feature; effect: number; margin?: number }[];
+  plans?: Plan[];
+  sentences?: string[];
+}
+interface Turn {
+  preview: boolean;
+  of: number;
+}
+export interface CaseTurn extends Turn {
+  stage: "case";
+  step: string;
+  number: number;
+  record: { feature: Feature; value: number; typical: number }[];
+  first: { support: boolean; sure: number } | null; // with the next one: null until it is saved
+  software: Software | null;
+}
+export interface CheckTurn extends Turn {
+  stage: "check";
+  step: string;
+  choose: boolean;
+}
+export interface QuestionsTurn extends Turn {
+  stage: "questions";
+  step: string;
+  questions: string[];
+  scale: string[];
+}
+export interface StudyEnd extends Turn {
+  stage: "done";
+  stopped: boolean;
+  saw: string;
+  software_wrong: number;
+  cases: {
+    number: number;
+    needed_support: boolean;
+    software: boolean;
+    first: boolean;
+    final: boolean;
+  }[];
+  contact: string;
+  completion_code: string;
+}
+export type StudyTurn = CaseTurn | CheckTurn | QuestionsTurn | StudyEnd;

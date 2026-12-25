@@ -14,7 +14,7 @@ These are yours to settle; the board will ask.
 | Where do participants come from? | Your own colleagues may feel obliged to take part |
 | What are they paid? | [About 30 minutes each: 24 cases and a questionnaire.] Fair pay, also for those who stop |
 | Where are answers stored, and until when? | Data protection law, above all in the EU and the UK |
-| All five conditions, or three? | 500 or 300 people, see the protocol |
+| All five conditions, or three? | 750 or 450 people to find 10 points in every comparison, see the protocol |
 
 ## Summary in plain words
 
@@ -27,7 +27,7 @@ predictions. The result says which explanations are safe to show.
 ## Participants
 
 - **Who:** adults who work as academic advisors or tutors. Nobody under 18, no patients, no prisoners.
-- **How many:** [500 or 300], and five for a pilot. The protocol shows how the number was worked out.
+- **How many:** [750 or 450], and five for a pilot. The protocol shows how the number was worked out.
 - **Recruitment:** [professional associations, a panel provider]. Not by a person's own manager.
 - **Left out:** people who helped to build the software.
 
@@ -55,8 +55,10 @@ who decide about their support.
 
 ## Data
 
-- **Collected:** decisions, confidence, times, questionnaire answers, years of experience, kind of institution.
-- **Not collected:** names, e-mail addresses, IP addresses. Pay is handled by [the panel provider], who does
+- **Collected:** decisions, confidence, times, questionnaire answers, years of experience (in three groups),
+  kind of work and of institution.
+- **Not collected:** names, e-mail addresses, IP addresses. The answers are kept under a random code. The study
+  software writes no list of visitors; [check that the server in front of it does not either]. Pay is handled by [the panel provider], who does
   not see the answers.
 - **Kept:** on [an encrypted server of the institution] until [date].
 - **Published:** the answers without anything that could identify a person, with the analysis code. The
@@ -65,20 +67,23 @@ who decide about their support.
 
 ## Information sheet and consent
 
+The first page of the study shows these words. The names, the pay and the contacts come from `texts.json`. If
+the board asks for changes, change the page (`web/src/study/Welcome.tsx`) as well.
+
 > **Do explanations help advisors decide?**
 >
 > You are invited to a study by [name, institution]. Please read this before you decide.
 >
 > **What you do.** You judge 24 invented students: should they be offered support? You decide first on your
-> own, then after seeing what a prediction software says. Some people also see an explanation. A few
-> questions follow. It takes about [30] minutes.
+> own, then after seeing what a prediction software says. Some people also see an explanation. Three pages
+> only check that the questions are read. It takes about [30] minutes.
 >
 > **The software makes mistakes.** We will tell you how many at the end.
 >
-> **Your data.** We store your answers, how long you took, and a few facts about your work, without your name.
-> We publish the answers so that others can check our results. Nobody can tell from them who you are.
+> **Your data.** We store your answers, how long you took, and three facts about your work. We do not ask for or
+> store your name or address. We publish the answers so that others can check our results. Nobody can tell from them who you are.
 >
-> **Your choice.** You can stop at any time by closing the page. You are paid [amount] even then. Because we do
+> **Your choice.** You can stop at any time. You are paid [amount] even then. Because we do
 > not store your name, we cannot find your answers to delete them once you have finished.
 >
 > **Questions:** [name, contact]. **Complaints:** [ethics office, contact, reference number].

@@ -284,6 +284,11 @@ class Settings(BaseSettings):
     narrative_writer: str | None = None  # "module:function"; None: the built-in sentences
     advisor_capacity: int | None = Field(None, ge=1)  # students an advisor can see today
     live_model: ModelName = "ebm"  # the model whose results students see
+    # The folder of a study (see xai_ed.study). While it is set, anybody can open the study's own
+    # pages, and everything else needs a key even without a key file.
+    study_dir: Path | None = None
+    # How Canvas or Moodle may open this software (see xai_ed.lti). Needs a key otherwise, too.
+    lti_file: Path | None = None
 
     # Your own datasets, as "module:NAME" of a DatasetAdapter (see docs/datasets.md)
     dataset_adapters: list[str] = Field(default_factory=list)

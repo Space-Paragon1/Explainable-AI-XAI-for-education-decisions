@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .access import KeyRing
+from .access import Caller, KeyRing, Sessions
 from .caseload import Order, build_caseload
 from .config import FEATURE_COLUMNS, TARGET_COLUMN
 from .equity import INTERSECTION, group_labels, ses_cuts
@@ -40,12 +40,20 @@ class Casework:
     def __init__(self, service: XaiService) -> None:
         self.service = service
         cfg = service.settings
-        self.keys = KeyRing(cfg.api_keys_file)
+        # People from outside come to a study or from a learning platform. Then nothing else is
+        # open, even without a key file
+        outside = cfg.study_dir is not None or cfg.lti_file is not None
+        self.keys = KeyRing(cfg.api_keys_file, closed=outside)
+        self.sessions = Sessions()
         self.log = OversightLog(cfg.outputs_dir / "oversight" / "log.jsonl")
         self.monitoring_path = cfg.outputs_dir / "monitoring" / "history.jsonl"
         self.audit_path = cfg.outputs_dir / "audit" / "requests.jsonl"
         self.writer = load_writer(cfg.narrative_writer)
         self._audit_lock = threading.Lock()
+
+    def caller(self, key: str | None) -> Caller | None:
+        """Who holds ``key``, their own or the one for a visit from a learning platform."""
+        return self.keys.caller(key) or self.sessions.caller(key)
 
     # ── One student ───────────────────────────────────────────────────────────
 
@@ -55,6 +63,10 @@ class Casework:
         if student_id not in X.index:
             raise UnknownStudentError(f"There is no student {student_id!r}.")
         return X.loc[[student_id]]
+
+    def knows(self, student_id: str) -> bool:
+        """Is this a student of the class?"""
+        return student_id in self.service.require_data().X_test.index
 
     def facts(self, model: str, student_id: str, audience: Audience) -> Facts:
         """What may be said about a student to this audience."""

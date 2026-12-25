@@ -41,6 +41,8 @@ nav:
       - decisions/0006-narratives-from-templates.md
       - decisions/0007-append-only-log.md
       - decisions/0008-web-app.md
+      - decisions/0009-study-app.md
+      - decisions/0010-course-page-link.md
   - Research:
       - Usability sessions: pilot/usability-sessions.md
       - Texts for the sessions: pilot/materials.md
