@@ -552,7 +552,8 @@ def test_the_explanations_are_checked_on_every_dataset(run):
     report = (run.settings.outputs_dir / "report.md").read_text()
     assert "## Do the explanations hold up?" in report
     assert (run.settings.outputs_dir / "figures" / "explanation_checks.png").exists()
-    benchmarked = set(run.svc.benchmarks().get("datasets", {}))
+    listed = run.svc.benchmarks().get("datasets", {})  # also those that nobody has fetched
+    benchmarked = {k for k, d in listed.items() if d["status"] == "evaluated"}
     assert set(checks["datasets"]) == benchmarked | {"synthetic"}
     for data in checks["datasets"].values():
         assert f"### {data['title']}, {data['point'].lower()}" in report
