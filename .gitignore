@@ -58,6 +58,8 @@ outputs/language/
 outputs/study/
 outputs/texts/
 outputs/.stamps/
+# The class of `make demo`: simulated, and made again in minutes
+outputs/demo/
 .nb-run/
 
 # Keep the outputs/ directory structure tracked

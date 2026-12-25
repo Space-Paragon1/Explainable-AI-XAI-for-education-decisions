@@ -31,6 +31,15 @@ DATASET := $(DATA_DIR)/student_data.csv
 CONFIG  := $(STAMPS)/config.json
 DATA_CONFIG := $(STAMPS)/data-config.json
 
+# A step that is switched off writes no result. Without a trace of that, make would run it, and
+# all that depends on it, again every time; so it leaves a marker, which stands in for the result.
+NESTED_OFF := $(STAMPS)/nested-off
+BENCHMARK_OFF := $(STAMPS)/benchmark-off
+NESTED    := $(or $(wildcard $(NESTED_OFF)),$(OUTPUTS_DIR)/metrics/nested_cv.json)
+BENCHMARK := $(or $(wildcard $(BENCHMARK_OFF)),$(OUTPUTS_DIR)/metrics/benchmarks.json)
+# $(call mark-off,setting,marker): the marker is there exactly when the setting is off
+mark-off = @if grep -q '"$(1)": false' $(CONFIG); then touch $(2); else rm -f $(2); fi
+
 CORE_SRC := $(PKG)/config.py $(PKG)/settings.py $(PKG)/policy.py $(PKG)/data_loader.py $(PKG)/pipeline.py
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
@@ -43,7 +52,7 @@ data: $(STAMPS)/data ## Generate the synthetic dataset (kept if already up to da
 train: $(STAMPS)/train ## Split, train and calibrate the models
 explain: $(STAMPS)/explain ## SHAP for every test student, LIME for a sample
 evaluate: $(OUTPUTS_DIR)/metrics/metrics.json ## Test metrics with CIs, decision policies, CV, model tests
-nested: $(OUTPUTS_DIR)/metrics/nested_cv.json ## Is tuning worth it? Nested cross-validation with Optuna
+nested: $(NESTED) ## Is tuning worth it? Nested cross-validation with Optuna
 quality: $(OUTPUTS_DIR)/metrics/explanation_quality.json ## Are the explanations and the advice right?
 checks: $(OUTPUTS_DIR)/metrics/explanation_checks.json ## Do the explanations hold up, on real students too?
 confidence: $(OUTPUTS_DIR)/metrics/explanation_confidence.json ## How sure is each student's explanation?
@@ -54,7 +63,7 @@ fairness: $(OUTPUTS_DIR)/metrics/fairness.json ## Group fairness per model
 equity: $(OUTPUTS_DIR)/metrics/equity.json ## Who is missed, who is flagged without need, and what would help
 advice: $(OUTPUTS_DIR)/metrics/advice.json ## Is the advice worth its effort, and who has to make it?
 privacy: $(OUTPUTS_DIR)/metrics/privacy.json ## What models give away about their students, and what a guarantee costs
-benchmark: $(OUTPUTS_DIR)/metrics/benchmarks.json ## The models on public datasets (after `xai-ed fetch`)
+benchmark: $(BENCHMARK) ## The models on public datasets (after `xai-ed fetch`)
 report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 
 # The effective settings, rewritten only when they change, so that editing .env
@@ -89,16 +98,17 @@ $(OUTPUTS_DIR)/metrics/metrics.json: $(STAMPS)/train $(PKG)/evaluate.py $(PKG)/d
 	$(XAI) evaluate
 
 # Needs the split only, not the trained models: every model is fitted anew in the folds
-$(OUTPUTS_DIR)/metrics/nested_cv.json: $(STAMPS)/train $(PKG)/tuning.py $(PKG)/evaluate.py $(PKG)/inference.py
+$(NESTED): $(STAMPS)/train $(PKG)/tuning.py $(PKG)/evaluate.py $(PKG)/inference.py
 	$(XAI) nested
+	$(call mark-off,run_nested,$(NESTED_OFF))
 
 # Scores the hand-set models and the hyperparameters the nested stage's search chose
-$(OUTPUTS_DIR)/metrics/explanation_quality.json: $(STAMPS)/explain $(OUTPUTS_DIR)/metrics/nested_cv.json $(PKG)/quality.py \
+$(OUTPUTS_DIR)/metrics/explanation_quality.json: $(STAMPS)/explain $(NESTED) $(PKG)/quality.py \
 		$(PKG)/groundtruth.py $(PKG)/agreement.py $(PKG)/counterfactual.py $(PKG)/simulator.py $(PKG)/inference.py
 	$(XAI) quality
 
 # Fits every model anew, on the main dataset, on what is in data/external and on simulated courses
-$(OUTPUTS_DIR)/metrics/explanation_checks.json: $(STAMPS)/train $(OUTPUTS_DIR)/metrics/nested_cv.json $(PKG)/explanation_checks.py \
+$(OUTPUTS_DIR)/metrics/explanation_checks.json: $(STAMPS)/train $(NESTED) $(PKG)/explanation_checks.py \
 		$(PKG)/faithfulness.py $(PKG)/agreement.py $(PKG)/groundtruth.py $(PKG)/explain.py $(PKG)/benchmark.py \
 		$(PKG)/inference.py $(wildcard $(PKG)/datasets/*.py) $(wildcard $(DATA_DIR)/external/*/*)
 	$(XAI) checks
@@ -132,12 +142,13 @@ $(OUTPUTS_DIR)/metrics/privacy.json: $(STAMPS)/train $(PKG)/privacy.py $(PKG)/in
 	$(XAI) privacy
 
 # Reads data/external only; nothing here downloads anything
-$(OUTPUTS_DIR)/metrics/benchmarks.json: $(CONFIG) $(CORE_SRC) $(PKG)/benchmark.py $(wildcard $(PKG)/datasets/*.py) \
+$(BENCHMARK): $(CONFIG) $(CORE_SRC) $(PKG)/benchmark.py $(wildcard $(PKG)/datasets/*.py) \
 		$(PKG)/train_model.py $(PKG)/glassbox.py $(PKG)/evaluate.py $(PKG)/fairness.py $(PKG)/inference.py \
 		$(wildcard $(DATA_DIR)/external/*/*)
 	$(XAI) benchmark
+	$(call mark-off,run_benchmarks,$(BENCHMARK_OFF))
 
-$(OUTPUTS_DIR)/report.md: $(OUTPUTS_DIR)/metrics/benchmarks.json $(OUTPUTS_DIR)/metrics/explanation_quality.json $(OUTPUTS_DIR)/metrics/explanation_checks.json $(OUTPUTS_DIR)/metrics/explanation_confidence.json $(OUTPUTS_DIR)/metrics/explanation_methods.json $(OUTPUTS_DIR)/metrics/metrics.json $(OUTPUTS_DIR)/metrics/nested_cv.json $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json $(OUTPUTS_DIR)/metrics/equity.json $(OUTPUTS_DIR)/metrics/advice.json $(OUTPUTS_DIR)/metrics/privacy.json $(PKG)/responsible_report.py
+$(OUTPUTS_DIR)/report.md: $(BENCHMARK) $(OUTPUTS_DIR)/metrics/explanation_quality.json $(OUTPUTS_DIR)/metrics/explanation_checks.json $(OUTPUTS_DIR)/metrics/explanation_confidence.json $(OUTPUTS_DIR)/metrics/explanation_methods.json $(OUTPUTS_DIR)/metrics/metrics.json $(NESTED) $(OUTPUTS_DIR)/metrics/timeline.json $(OUTPUTS_DIR)/metrics/missing.json $(OUTPUTS_DIR)/metrics/fairness.json $(OUTPUTS_DIR)/metrics/equity.json $(OUTPUTS_DIR)/metrics/advice.json $(OUTPUTS_DIR)/metrics/privacy.json $(PKG)/responsible_report.py
 	$(XAI) report > /dev/null
 
 verify: ## Check the artifacts of the current run (tests/test_artifacts.py)
@@ -272,17 +283,25 @@ api: ## Serve the REST API on :8000, and the web app at /app/ once `make web` ha
 dashboard: ## Serve the Streamlit dashboard on :8501
 	$(PYTHON) -m streamlit run dashboard.py
 
-DEMO_DIR ?= outputs/demo
+DEMO_DIR  ?= outputs/demo
+DEMO_PORT ?= 7860
 DEMO_ENV = XAI_ED_DATA_DIR=$(abspath $(DEMO_DIR)/data) XAI_ED_OUTPUTS_DIR=$(abspath $(DEMO_DIR)/outputs)
 
-.PHONY: demo demo-class
+.PHONY: demo demo-class demo-serve
 demo-class: ## A small simulated class in outputs/demo, with a few invented decisions
 	set -a && . demo/settings.env && set +a && \
 		$(MAKE) all DATA_DIR=$(DEMO_DIR)/data OUTPUTS_DIR=$(DEMO_DIR)/outputs
 	test -s $(DEMO_DIR)/outputs/oversight/log.jsonl || $(DEMO_ENV) $(PYTHON) demo/fill.py
 
-demo: web demo-class ## What the public demonstration shows, on :7860: you can look, and nothing is saved
-	$(DEMO_ENV) XAI_ED_DEMO=true XAI_ED_ADVISOR_CAPACITY=8 $(PYTHON) -m uvicorn app:app --port 7860
+demo: ## What the public demonstration shows, on :7860: you can look, and nothing is saved
+	@$(PYTHON) demo/port.py $(DEMO_PORT); case $$? in \
+		0) $(MAKE) --no-print-directory demo-serve ;; \
+		3) ;; \
+		*) exit 1 ;; \
+	esac
+
+demo-serve: web demo-class
+	$(DEMO_ENV) XAI_ED_DEMO=true XAI_ED_ADVISOR_CAPACITY=8 $(PYTHON) -m uvicorn app:app --port $(DEMO_PORT)
 
 docker-up: ## Build and start the API with the web app, and the dashboard
 	GIT_COMMIT=$$(git rev-parse HEAD 2>/dev/null) docker compose up --build

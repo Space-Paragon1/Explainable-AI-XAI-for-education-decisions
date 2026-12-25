@@ -48,7 +48,10 @@ refuses to start as a demonstration with students who are not simulated.
 make demo
 ```
 
-Then open <http://localhost:7860>. To publish it:
+Then open <http://localhost:7860>. The first start takes five to ten minutes; later ones reuse the class in
+`outputs/demo`. If another program has the port, choose one: `make demo DEMO_PORT=7861`.
+
+To publish it:
 
 1. On Hugging Face, create a Space: SDK *Docker*, template *Blank*.
 2. Upload `demo/Dockerfile` and `demo/README.md` to it. Nothing else: the Space fetches the code from GitHub.

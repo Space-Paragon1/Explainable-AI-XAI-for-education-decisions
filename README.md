@@ -1561,7 +1561,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-1,099 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,105 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1615,7 +1615,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_docs.py` | 49 | Every link and heading in the documentation exists; the reference pages say what the code says; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
 | `test_writer.py` | 33 | The language model's address must be safe and its key never shown; what is sent holds no name or ID; answers in odd shapes are read or refused; a slow, broken or silent server means the template |
 | `test_texts.py` | 10 | The raters' sheets give nothing away; agreement equals Krippendorff's published examples; careless raters are named; ratings that cannot be read are listed |
-| `test_demo.py` | 9 | A visitor can look at everything and try a plan, and nothing they send is kept; no real students in a demonstration |
+| `test_demo.py` | 15 | A visitor can look at everything and try a plan, and nothing they send is kept; no real students in a demonstration; `make demo` says who has the port; `make` repeats nothing when a stage is switched off |
 | `test_tutorials.py` | 3 | The code of every tutorial runs and prints what it says; every command it names exists |
 | `test_release.py` | 7 | No release while the files disagree about the version; the package's page works on its own |
 

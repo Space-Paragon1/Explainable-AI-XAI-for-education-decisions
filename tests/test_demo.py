@@ -1,7 +1,13 @@
 """test_demo.py — A public demonstration shows everything and keeps nothing."""
 
 import dataclasses
+import json
+import os
+import shutil
+import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -9,7 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 import app as api
-from xai_ed import screens
+from xai_ed import cli, screens
 from xai_ed.config import TRUE_P_COLUMN
 from xai_ed.oversight import OversightLog
 from xai_ed.settings import Settings
@@ -18,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "demo"))
 
 from fill import BY, fill  # noqa: E402
+from port import main as ask_port  # noqa: E402
 
 MODEL = "logreg"
 
@@ -108,3 +115,111 @@ def test_a_demo_refuses_students_who_may_be_real(quality_run, monkeypatch):
     monkeypatch.setattr(api, "XaiService", lambda cfg: real)
     with pytest.raises(RuntimeError, match="simulated students only"), TestClient(api.app):
         pass
+
+
+@pytest.mark.parametrize(
+    ("me", "code", "said"),
+    [
+        ({"demo": True}, 3, "already running: open http://localhost:"),
+        ({"demo": False}, 1, "Another program uses port"),
+        (["not", "ours"], 1, "Another program uses port"),
+        (None, 1, "Another program uses port"),
+    ],
+)
+def test_make_demo_says_who_has_the_port(me, code, said, capsys):
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/v1/me" and me is not None else 404)
+            self.end_headers()
+            self.wfile.write(json.dumps(me).encode())
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Answer) as server:
+        port = server.server_port
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            assert ask_port(port) == code
+        finally:
+            server.shutdown()
+            thread.join()
+    out, err = capsys.readouterr()
+    assert said in (err if code == 1 else out) and str(port) in out + err
+    assert ask_port(port) == 0  # free again
+    assert capsys.readouterr() == ("", "")
+
+
+# Stands in for `python -m xai_ed.cli`: notes each stage and writes its result at once
+STAGES = """
+import json, os, sys
+from pathlib import Path
+
+out, stage = Path(os.environ["XAI_ED_OUTPUTS_DIR"]), sys.argv[1]
+on = os.environ["LONG_STAGES"] == "on"
+if stage == "config":
+    both = {"run_benchmarks": on, "run_nested": on} if "--exclude" in sys.argv else {}
+    sys.exit(print(json.dumps(both, indent=2)))
+with (out / "calls").open("a") as calls:
+    calls.write(stage + "\\n")
+names = {"evaluate": "metrics", "nested": "nested_cv", "benchmark": "benchmarks"}
+names |= {s: f"explanation_{s}" for s in ("quality", "checks", "confidence", "methods")}
+result = out / "metrics" / f"{names.get(stage, stage)}.json"
+if stage == "report":
+    result = out / "report.md"
+result.parent.mkdir(exist_ok=True)
+if on or stage not in ("nested", "benchmark"):
+    result.write_text("{}")
+else:
+    result.unlink(missing_ok=True)
+"""
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+def test_make_repeats_nothing_when_a_stage_is_switched_off(tmp_path):
+    # A copy of the code from long ago, so that only the results and the settings can be new
+    shutil.copy(ROOT / "Makefile", tmp_path)
+    shutil.copytree(ROOT / "src" / "xai_ed", tmp_path / "src" / "xai_ed")
+    for path in (tmp_path / "src").rglob("*"):
+        os.utime(path, (0, 0))
+    (tmp_path / "stages.py").write_text(STAGES)
+    out = tmp_path / "out"
+    (out / ".stamps").mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+
+    def run(long_stages):
+        """What `make all` ran, an hour after whatever ran before."""
+        for path in out.rglob("*"):
+            then = path.stat().st_mtime - 3600
+            os.utime(path, (then, then))
+        (out / "calls").write_text("")
+        subprocess.run(
+            ["make", "all", f"XAI={sys.executable} stages.py", "DATA_DIR=data", "OUTPUTS_DIR=out"],
+            cwd=tmp_path,
+            env=env | {"LONG_STAGES": long_stages},
+            check=True,
+            capture_output=True,
+        )
+        return (out / "calls").read_text().split()
+
+    first = run("off")
+    assert {"nested", "benchmark", "quality", "checks", "report"} <= set(first)
+    assert len(first) == len(set(first))
+    assert run("off") == []
+
+    long_results = [out / "metrics" / name for name in ("nested_cv.json", "benchmarks.json")]
+    for state in ("on", "off"):  # a change of the settings still reaches them, both ways
+        assert set(run(state)) == set(first) - {"data"}
+        assert [path.exists() for path in long_results] == [state == "on"] * 2
+        assert run(state) == []
+
+
+def test_the_makefile_reads_the_switches_as_they_are_written(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XAI_ED_RUN_NESTED", "false")
+    monkeypatch.setenv("XAI_ED_RUN_BENCHMARKS", "false")
+    assert cli.main(["config", "--outputs-dir", str(tmp_path)]) == 0
+    written = capsys.readouterr().out
+    for setting in ("run_nested", "run_benchmarks"):
+        assert f'"{setting}": false' in written
+        assert f"$(call mark-off,{setting}," in (ROOT / "Makefile").read_text()
