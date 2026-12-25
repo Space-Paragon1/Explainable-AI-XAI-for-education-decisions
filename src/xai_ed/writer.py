@@ -37,7 +37,7 @@ REFUSED_FORMAT = {400, 404, 415, 422, 501}
 SYSTEM = """\
 You word an explanation for a university. Another program has already decided what is true. You \
 get its points and a plain sentence for each. Write the same points so that they read as one \
-connected text by a thoughtful person, in {language}.
+connected text by a thoughtful person, in {language}. Plain text, without bold or other marks.
 
 {rules}
 
@@ -130,6 +130,11 @@ def messages(request: Mapping[str, Any]) -> list[dict[str, str]]:
     return out
 
 
+def _plain(text: Any) -> Any:
+    """Without the marks for bold and code, which a reader would see as stars and ticks."""
+    return re.sub(r"\*+|`+|__+", "", text) if isinstance(text, str) else text
+
+
 def read_answer(content: Any) -> list[dict[str, Any]]:
     """The sentences in a model's answer, without the wrapping some models put around it."""
     if not isinstance(content, str) or not content.strip():
@@ -145,7 +150,7 @@ def read_answer(content: Any) -> list[dict[str, Any]]:
         raise WriterError("the model did not answer in the agreed form")
     return [
         {
-            "text": x.get("text", ""),
+            "text": _plain(x.get("text", "")),
             "feature": x.get("feature") or None,
             "direction": x.get("direction") or None,
         }

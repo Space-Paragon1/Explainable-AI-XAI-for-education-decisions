@@ -191,6 +191,12 @@ def test_an_answer_that_cannot_be_used(server, answer, why):
     assert text.source == "template" and why in text.rejected_for[0]
 
 
+def test_a_reader_sees_no_marks_for_bold():
+    text = "Your **study time** went from __40%__ to `60%`."
+    (said,) = read_answer(json.dumps([{"text": text, "feature": "study_time_min"}]))
+    assert said["text"] == "Your study time went from 40% to 60%."
+
+
 def test_what_models_wrap_around_an_answer():
     plain = json.dumps({"sentences": FREE})
     for content in (

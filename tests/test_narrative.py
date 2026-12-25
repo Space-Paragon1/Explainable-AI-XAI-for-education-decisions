@@ -71,6 +71,7 @@ OTHER_WORDS = [
     ("Use hints more, from 40% to 70%.", "hint_usage_rate", "action", False),
     ("Log in more often this week.", "days_since_last_activity", "action", False),
     ("Your attendance is very high.", "attendance_rate", "helps", False),
+    ("Your attendance and your quiz scores help you.", "attendance_rate", "helps", False),
     ("Your laptop lets you down.", None, None, False),
     ("You will probably fail without help.", None, None, False),
     ("There is a 41% chance that you pass.", None, None, False),
@@ -89,6 +90,7 @@ OTHER_WORDS = [
         ("Lower stress levels pull the estimate down.", False),
         ("Su estrés es más bajo, y la estimación baja.", False),
         ("Leur stress est faible, et l'estimation baisse.", False),
+        ("Their stress lowers the estimate, despite conflicting models.", True),
     ],
 )
 def test_only_the_estimate_is_called_low_or_high(text, true):
@@ -97,6 +99,15 @@ def test_only_the_estimate_is_called_low_or_high(text, true):
     assert found == (
         [] if true else ["sentence 1: says how high stress_index is, which no fact does"]
     )
+
+
+def test_a_strength_is_not_called_mastered():
+    facts = Facts(flagged=False, helps=("prereq_mastery",), lowers=(), actions=(), support=())
+    for text, true in [
+        ("Your grasp of the earlier topics is a strength.", True),
+        ("You have already mastered the earlier topics.", False),
+    ]:
+        assert (problems(_say(text, "prereq_mastery", "helps"), facts, "student") == []) == true
 
 
 @pytest.mark.parametrize("text,feature,direction,faithful", OTHER_WORDS)

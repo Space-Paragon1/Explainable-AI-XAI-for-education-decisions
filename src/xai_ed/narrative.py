@@ -100,6 +100,7 @@ LEVEL_OF = (
     rf"\b(?:{_HIGH}) (?:(?:levels?|amounts?|rates?|use|number) of |class |overall )?(?=(?:{{cue}}))"
 )
 OF_THE_ESTIMATE = r"estima\w+|probab\w+|chance"
+MASTERED = r"\bmastered\b|\bdominas\b|\bmaîtrise[sz]\b"  # the topics: nothing left to learn
 CLAUSE_ENDS = r"[.,;:]|\b(?:because|since|as|while|and|but)\b"
 # Never in a text for a student: labels, verdicts and the raw score
 FORBIDDEN = r"at[- ]risk|risk score|fail(s|ed|ing|ure)?\b|lazy|probabilit\w+|predict\w*|en riesgo|fracas\w+|suspen\w+|probabilidad|à risque|échec|échou\w+|probabilité"
@@ -195,7 +196,7 @@ SUPPORT_CUES = {
     "flexible_schedule": r"flexib\w+|\bextensions?\b|extra time|prórrogas?",
 }
 HEDGE = (
-    r"disagree|do not agree|don.t agree|\bunsure|not sure|uncertain|less certain|\bmay\b|\bmight\b"
+    r"disagree|conflicting|do not agree|don.t agree|\bunsure|not sure|uncertain|less certain|\bmay\b|\bmight\b"
     r"|no coinciden|no es segur|no está clar|podría|incert|quizá"
     r"|ne s.accordent pas|pas sûr|peut-être|pourrait"
 )
@@ -380,11 +381,14 @@ def named(text: str) -> set[str]:
 
 def says_how_high(text: str, feature: str) -> bool:
     """
-    Whether a text calls the factor itself low or high, as in “their stress is lower”.
+    Whether a text calls the factor itself low or high, as in “their stress is lower”, or the
+    earlier topics mastered.
 
     “The estimate is lower because of their stress” is a fact; how high the stress is, is not
     among them, and a writer that adds it can be wrong while the direction looks right.
     """
+    if feature == "prereq_mastery" and re.search(MASTERED, text, re.IGNORECASE):
+        return True
     for found in re.finditer(LEVEL, text, re.IGNORECASE):
         subject = re.split(CLAUSE_ENDS, text[: found.start()], flags=re.IGNORECASE)[-1]
         about = re.search(CUES[feature], subject, re.IGNORECASE)
@@ -445,7 +449,8 @@ def problems(
             if feature not in words:
                 found.append(f"sentence {i}: does not name {feature}")
             if words - {feature}:
-                found.append(f"sentence {i}: also names {', '.join(sorted(words - {feature}))}")
+                more = ", ".join(sorted(words - {feature}))
+                found.append(f"sentence {i}: also names {more}; give each factor its own sentence")
             good, bad = (re.search(p, text, re.IGNORECASE) for p in (GOOD, BAD))
             if (way == "helps" and bad) or (way == "lowers" and good):
                 found.append(f"sentence {i}: the words point the other way for {feature}")

@@ -285,7 +285,7 @@ The factors a text mentions, by the words that give them away.
 says_how_high(text: str, feature: str) -> bool
 ```
 
-Whether a text calls the factor itself low or high, as in “their stress is lower”.
+Whether a text calls the factor itself low or high, as in “their stress is lower”, or the earlier topics mastered.
 
 ### offers
 
