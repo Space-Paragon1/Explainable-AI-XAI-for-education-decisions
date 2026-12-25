@@ -5,6 +5,10 @@
 > stored per student, LIME and counterfactuals, fairness auditing, a web app with an area
 > for each role, a REST API, reproducible notebooks and a test suite.
 
+![Demo of the web app: an advisor opens a student, reads the reasons, tries a plan and records a decision; then the student's own page, the fairness review and the comparison of models](docs/images/demo.gif)
+
+*Recorded in the real web app, with simulated students. To try it yourself: `make demo`.*
+
 ---
 
 ## Overview
@@ -20,7 +24,7 @@ counterfactual recommendations and group-level fairness auditing.
 1. **Dual-audience explanations** — The same SHAP computation produces an asset-based
    message for the student ("What's working for you", "What could help most this week")
    *and* a technical instructor report with the risk tier, threshold, SHAP feature table,
-   structural factors and a counterfactual summary. Students never see numbers, and are
+   structural factors and a counterfactual summary. Students never see a risk score, and are
    never told that stress or device access is something they did wrong; those appear only
    in the instructor view, as circumstances with suggested institutional support.
 2. **Exact, consistent explanations** — SHAP uses TreeExplainer (RF, XGBoost, LightGBM),

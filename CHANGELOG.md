@@ -28,6 +28,7 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 - `xai-ed texts`: try such a model on a class, make sheets for people who judge the texts, and add up what they say.
 - A demonstration mode in which visitors can look and nothing is saved (`make demo`), with the files to publish it.
 - A page that says what this is, in plain words, with one invented student. A demonstration opens with it.
+- A short recording of the web app at the top of the README.
 - Three tutorials, and a reference of the API, the settings, the commands and the Python package that is written
   from the code (`make reference`).
 - A Python package that is tried in an empty environment (`make package`), and a workflow, started by hand, that
