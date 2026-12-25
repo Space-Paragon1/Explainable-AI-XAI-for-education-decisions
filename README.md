@@ -1567,7 +1567,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-1,106 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,116 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1609,7 +1609,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_recourse.py` | 13 | The plan found is the cheapest of all; knock-on effects follow the graph; plans keep to what students can change and what students do; support first; robust plans convince the refits; effort and burden by hand |
 | `test_oversight.py` | 7 | Overruling needs a reason; any change to a past line shows; objections stay open until answered; many writers at once lose nothing |
 | `test_access.py` | 5 | Only hashes are stored; a revoked key stops working; students see only themselves; the request limit |
-| `test_narrative.py` | 39 | Texts in three languages pass their own checks; every kind of planted mistake is caught, and so is every kind of omission; a refused text gets one second chance; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
+| `test_narrative.py` | 48 | Texts in three languages pass their own checks; every kind of planted mistake is caught, and so is every kind of omission; a refused text gets one second chance; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
 | `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
 | `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
 | `test_screens.py` | 31 | What each screen may show to whom; a student's page has no score and always says that it is an estimate; the day's list holds still while an advisor works; trying a plan agrees with the plan; small groups withheld; the web app is served with its security policy; simulated students are always called that |
@@ -1620,7 +1620,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
 | `test_docs.py` | 49 | Every link and heading in the documentation exists; the reference pages say what the code says; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
 | `test_writer.py` | 33 | The language model's address must be safe and its key never shown; what is sent holds no name or ID; answers in odd shapes are read or refused; a slow, broken or silent server means the template |
-| `test_texts.py` | 10 | The raters' sheets give nothing away; agreement equals Krippendorff's published examples; careless raters are named; ratings that cannot be read are listed |
+| `test_texts.py` | 11 | The raters' sheets give nothing away; agreement equals Krippendorff's published examples; careless raters are named; ratings that cannot be read are listed |
 | `test_demo.py` | 15 | A visitor can look at everything and try a plan, and nothing they send is kept; no real students in a demonstration; `make demo` says who has the port; `make` repeats nothing when a stage is switched off |
 | `test_tutorials.py` | 3 | The code of every tutorial runs and prints what it says; every command it names exists |
 | `test_release.py` | 7 | No release while the files disagree about the version; the package's page works on its own |

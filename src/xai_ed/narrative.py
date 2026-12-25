@@ -93,6 +93,14 @@ CUES: dict[str, str] = {
 }
 GOOD = r"higher|help(s|ed|ing)? you|working (well )?for you|strengths?|raises?|good|great|strong|going well|punto fuerte|a tu favor|sube|point fort|en votre faveur|augmente"
 BAD = r"lowers?|holds? you back|holding|hurts?|weak\w*|poor\w*|bad\w*|too (little|low|few)|drags?|baja|perjudica|débil|baisse|pénalise|faible"
+# How high something is. The facts say this of the estimate only, never of a factor
+_HIGH = r"low|lower|high|higher|reduced|elevated|baj[oa]s?|alt[oa]s?|bas|basse|faibles?|élevée?s?"
+LEVEL = rf"\b(?:is|are|was|were|es|son|está|están|est|sont) (?:\w+ )?(?:{_HIGH})\b"
+LEVEL_OF = (
+    rf"\b(?:{_HIGH}) (?:(?:levels?|amounts?|rates?|use|number) of |class |overall )?(?=(?:{{cue}}))"
+)
+OF_THE_ESTIMATE = r"estima\w+|probab\w+|chance"
+CLAUSE_ENDS = r"[.,;:]|\b(?:because|since|as|while|and|but)\b"
 # Never in a text for a student: labels, verdicts and the raw score
 FORBIDDEN = r"at[- ]risk|risk score|fail(s|ed|ing|ure)?\b|lazy|probabilit\w+|predict\w*|en riesgo|fracas\w+|suspen\w+|probabilidad|à risque|échec|échou\w+|probabilité"
 
@@ -370,6 +378,21 @@ def named(text: str) -> set[str]:
     return {f for f, cue in CUES.items() if re.search(cue, text, re.IGNORECASE)}
 
 
+def says_how_high(text: str, feature: str) -> bool:
+    """
+    Whether a text calls the factor itself low or high, as in “their stress is lower”.
+
+    “The estimate is lower because of their stress” is a fact; how high the stress is, is not
+    among them, and a writer that adds it can be wrong while the direction looks right.
+    """
+    for found in re.finditer(LEVEL, text, re.IGNORECASE):
+        subject = re.split(CLAUSE_ENDS, text[: found.start()], flags=re.IGNORECASE)[-1]
+        about = re.search(CUES[feature], subject, re.IGNORECASE)
+        if about and not re.search(OF_THE_ESTIMATE, subject, re.IGNORECASE):
+            return True
+    return bool(re.search(LEVEL_OF.format(cue=CUES[feature]), text, re.IGNORECASE))
+
+
 def offers(text: str) -> set[str]:
     """The kinds of support a text mentions."""
     return {s for s, cue in SUPPORT_CUES.items() if re.search(cue, text, re.IGNORECASE)}
@@ -426,6 +449,8 @@ def problems(
             good, bad = (re.search(p, text, re.IGNORECASE) for p in (GOOD, BAD))
             if (way == "helps" and bad) or (way == "lowers" and good):
                 found.append(f"sentence {i}: the words point the other way for {feature}")
+            if way != "action" and feature in CUES and says_how_high(text, feature):
+                found.append(f"sentence {i}: says how high {feature} is, which no fact does")
             if way == "action" and feature in actions:
                 up = re.search(r"\b(raise|increase|more|aumentar|augmenter)\b", text, re.IGNORECASE)
                 down = re.search(
@@ -449,8 +474,9 @@ def problems(
             found.append(f"uses “{word.group(0)}” to a student")
         if sum(c.get("direction") == "action" for c in claims) > MAX_ACTIONS:
             found.append(f"asks for more than {MAX_ACTIONS} things")
-        if language == "en" and (grade := reading_grade(whole)) > MAX_GRADE:
-            found.append(f"reads at grade {grade:.0f}, above {MAX_GRADE:.0f}")
+        if language == "en" and reading_grade(whole) > MAX_GRADE:
+            # Without the grade: a model told “grade 10” has passed it on to the student
+            found.append("too hard to read: use shorter sentences and simpler words")
     return found
 
 
@@ -525,11 +551,13 @@ def request_for(facts: Facts, audience: Audience, language: str) -> dict[str, An
             "Say every action and all the support in the facts, and no other.",
             "Use no number that is not in the facts, and name no factor that is not in them.",
             "Name each factor with the words given for it.",
+            "Only the estimate is low or high. Never say how low or high a factor is.",
             "Write no greeting, no opening and no close: they are added.",
             f"At most {MAX_WORDS} words and {MAX_ACTIONS} actions.",
             *(
                 [
-                    "Write to the student as “you”: kind, plain, short sentences. No scores, no "
+                    "Write to the student as “you”: kind and plain. Everyday words, and at most "
+                    "about 12 words a sentence. No scores, no "
                     "labels, no circumstances, no promise, no comparison with others."
                 ]
                 if audience == "student"

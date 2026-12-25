@@ -70,10 +70,33 @@ OTHER_WORDS = [
     ("Raise your homework from 40% to 90%.", "practice_completion_rate", "action", False),
     ("Use hints more, from 40% to 70%.", "hint_usage_rate", "action", False),
     ("Log in more often this week.", "days_since_last_activity", "action", False),
+    ("Your attendance is very high.", "attendance_rate", "helps", False),
     ("Your laptop lets you down.", None, None, False),
     ("You will probably fail without help.", None, None, False),
     ("There is a 41% chance that you pass.", None, None, False),
 ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "text, true",
+    [
+        ("The estimate is lower because of their stress.", True),
+        ("Because of their stress, the estimate is lower.", True),
+        ("L'estimation est plus basse en raison de : stress.", True),
+        # A real model wrote this, though the facts do not say how high the stress is
+        ("The student's stress level is lower, which contributes to a reduced estimate.", False),
+        ("The estimate is lower because their stress is low.", False),
+        ("Lower stress levels pull the estimate down.", False),
+        ("Su estrés es más bajo, y la estimación baja.", False),
+        ("Leur stress est faible, et l'estimation baisse.", False),
+    ],
+)
+def test_only_the_estimate_is_called_low_or_high(text, true):
+    facts = Facts(flagged=True, helps=(), lowers=("stress_index",), actions=(), support=())
+    found = problems(_say(text, "stress_index", "lowers"), facts, "advisor")
+    assert found == (
+        [] if true else ["sentence 1: says how high stress_index is, which no fact does"]
+    )
 
 
 @pytest.mark.parametrize("text,feature,direction,faithful", OTHER_WORDS)

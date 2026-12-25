@@ -117,6 +117,7 @@ def outcome(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         used = g["source"] == "writer"
         first = used & (g["drafts"].map(len) == 0)
         texts = g["sentences"].map(" ".join)
+        copied = used & (texts == g["template"].map(" ".join))
         out["groups"].append(
             {
                 "audience": audience,
@@ -125,6 +126,7 @@ def outcome(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "first_try": float(first.mean()),
                 "after_correction": float((used & ~first).mean()),
                 "template_used": float((~used).mean()),
+                "copied": float(copied.mean()),
                 "seconds_median": float(g["seconds"].median()),
                 "seconds_p95": float(g["seconds"].quantile(0.95)),
                 "words": float(texts.str.split().map(len).mean()),
@@ -148,20 +150,26 @@ def outcome_report(result: Mapping[str, Any], written: bool) -> str:
         f"# {result['texts']} texts, checked",
         "",
         "| Reader | Language | Texts | Right at once | Right after one correction "
-        "| Template used instead | Seconds (median, 95%) | Words | Reading grade |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Template used instead | The template word for word "
+        "| Seconds (median, 95%) | Words | Reading grade |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for g in result["groups"]:
         grade = "–" if g["reading_grade"] is None else f"{g['reading_grade']:.1f}"
         lines.append(
             f"| {g['audience']} | {LANGUAGES[g['language']]} | {g['n']} | {g['first_try']:.0%} "
             f"| {g['after_correction']:.0%} | {g['template_used']:.0%} "
+            f"| {g['copied']:.0%} "
             f"| {g['seconds_median']:.1f}, {g['seconds_p95']:.1f} | {g['words']:.0f} | {grade} |"
         )
     if result["reasons"]:
         lines += ["", "Why the last try was refused:", ""]
         lines += [f"- {n}×: {reason}" for reason, n in result["reasons"]]
-    lines += ["", "The checks see wrong facts, not a wrong tone: have people rate the texts next."]
+    lines += [
+        "",
+        "A model that copies the template is right, but adds nothing to it. The checks see wrong "
+        "facts, not a wrong tone: have people rate the texts next.",
+    ]
     return "\n".join(lines)
 
 
@@ -218,7 +226,7 @@ def items(rows: Sequence[Mapping[str, Any]], seed: int = 0) -> list[dict[str, An
             "what_is_known": known(facts),
         }
         out.append(base | {"source": "template", "text": " ".join(row["template"])})
-        if row["source"] == "writer":
+        if row["source"] == "writer" and row["sentences"] != row["template"]:
             out.append(base | {"source": "writer", "text": " ".join(row["sentences"])})
         if row["drafts"]:
             # As the reader would have got it: with the template's first and last sentence

@@ -61,6 +61,15 @@ def test_a_trial_counts_what_the_checks_said():
     assert "No writer is set" in texts.outcome_report(result, written=False)
 
 
+def test_a_copy_of_the_template_is_counted_and_not_rated_twice():
+    rows = _rows(3)
+    rows[0]["sentences"] = rows[0]["template"]
+    (group,) = texts.outcome(rows)["groups"]
+    assert np.isclose(group["copied"], 1 / 3) and np.isclose(group["template_used"], 1 / 3)
+    rated = [t["source"] for t in texts.items(rows)]
+    assert rated.count("template") == 3 and rated.count("writer") == 1
+
+
 def test_reasons_of_one_kind_are_counted_together():
     a = "sentence 2: study_time_min (helps) is not one of the facts"
     b = "sentence 5: quiz_attempts (helps) is not one of the facts"

@@ -279,6 +279,14 @@ named(text: str) -> set[str]
 
 The factors a text mentions, by the words that give them away.
 
+### says_how_high
+
+```python
+says_how_high(text: str, feature: str) -> bool
+```
+
+Whether a text calls the factor itself low or high, as in “their stress is lower”.
+
 ### offers
 
 ```python
