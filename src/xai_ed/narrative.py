@@ -3,10 +3,12 @@ narrative.py — An explanation in plain sentences that says nothing the model d
 
 ``Facts`` holds everything a text may use: which factors raise or lower the estimate, the
 actions the advice suggests and the support on offer. ``template`` turns them into sentences
-in English, Spanish or French. A text from anywhere else (a language model, a colleague's
-script) can be plugged in with ``XAI_ED_NARRATIVE_WRITER``; it has to say per sentence which
-factor it is about and in which direction, and ``problems`` compares that, and the words
-themselves, with the facts. One problem is enough for the template to be used instead.
+in English, Spanish or French. Somebody else can word them instead: a language model
+(``xai_ed.writer``) or your own function (``XAI_ED_NARRATIVE_WRITER``). It has to say per
+sentence which factor it is about and in which direction. ``problems`` compares that, and the
+words themselves, with the facts, and ``gaps`` looks for what was left out or added. A writer
+may correct itself once; then the template is used. The first and the last sentence are always
+the template's: whether a student is flagged, and that this is an estimate, is not reworded.
 
 Nothing here contacts anything: the writer, if there is one, is the institution's own choice,
 and it is given the facts of one student without their ID.
@@ -35,6 +37,7 @@ Writer = Callable[[dict[str, Any]], Sequence[Mapping[str, Any]]]
 MAX_ACTIONS = 3
 MAX_WORDS = 160
 MAX_GRADE = 9.0  # Flesch–Kincaid grade of a text for students
+TRIES = 2  # a writer may correct itself once
 
 # How each factor is named, and words that give it away in a text
 NAMES: dict[str, dict[str, str]] = {
@@ -177,6 +180,23 @@ SUPPORT: dict[str, dict[str, str]] = {
 }
 
 
+# Words that give away an offer of support, in any language, and that a reason is not certain
+SUPPORT_CUES = {
+    "device_loan": r"\bloan\w*|\bborrow\w*|\blend\w*|préstamo|prestad[oa]|(le|un|du) prêt\b|emprunt\w*",
+    "tutoring": r"\btutor(s|ed|ing|ial\w*)\b|\ba tutor\b|tutorías?|tutorat",
+    "flexible_schedule": r"flexib\w+|\bextensions?\b|extra time|prórrogas?",
+}
+HEDGE = (
+    r"disagree|do not agree|don.t agree|\bunsure|not sure|uncertain|less certain|\bmay\b|\bmight\b"
+    r"|no coinciden|no es segur|no está clar|podría|incert|quizá"
+    r"|ne s.accordent pas|pas sûr|peut-être|pourrait"
+)
+
+
+class WriterError(RuntimeError):
+    """The writer gave no usable text; the message says why, and holds nothing about anybody."""
+
+
 @dataclass(frozen=True)
 class Facts:
     """All a text about one student may say. No ID, no group, nothing else to leak."""
@@ -199,6 +219,7 @@ class Narrative:
     source: Literal["template", "writer"]
     rejected_for: tuple[str, ...] = field(default=())
     about: tuple[tuple[str | None, Direction | None], ...] = ()  # per sentence: factor, direction
+    drafts: tuple[tuple[str, ...], ...] = ()  # what the writer wrote that was not accepted
 
     @property
     def text(self) -> str:
@@ -349,6 +370,11 @@ def named(text: str) -> set[str]:
     return {f for f, cue in CUES.items() if re.search(cue, text, re.IGNORECASE)}
 
 
+def offers(text: str) -> set[str]:
+    """The kinds of support a text mentions."""
+    return {s for s, cue in SUPPORT_CUES.items() if re.search(cue, text, re.IGNORECASE)}
+
+
 def reading_grade(text: str) -> float:
     """Flesch–Kincaid grade level (years of schooling) of an English text."""
     words = re.findall(r"[A-Za-z']+", text)
@@ -380,6 +406,8 @@ def problems(
             text, feature, way = str(claim["text"]), claim.get("feature"), claim.get("direction")
         except (KeyError, TypeError, AttributeError):
             return [f"sentence {i}: not in the agreed form"]
+        for s in sorted(offers(text) - set(facts.support)):
+            found.append(f"sentence {i}: offers {s}, which is not on offer")
         if feature is None:
             extra = named(text) - support_words
             if extra:
@@ -426,6 +454,38 @@ def problems(
     return found
 
 
+def gaps(claims: Sequence[Mapping[str, Any]], facts: Facts, audience: Audience) -> list[str]:
+    """
+    What a writer left out or added; empty when the text says all it has to and no more.
+
+    A student must hear every step and every offer of support, and an advisor every reason
+    against the student, with the doubt where refitted models disagree. A sentence about none
+    of the facts is refused: the checks could not tell whether it is true.
+    """
+    found: list[str] = []
+    said = {(c.get("feature"), c.get("direction")): str(c.get("text", "")) for c in claims}
+    for i, c in enumerate(claims, start=1):
+        if c.get("feature") is None and not offers(str(c.get("text", ""))) & set(facts.support):
+            found.append(f"sentence {i}: about neither a factor nor the support on offer")
+    for f, _, _ in facts.actions:
+        if (f, "action") not in said:
+            found.append(f"leaves out the step on {f}")
+    step_due = audience == "student" and facts.flagged and facts.lowers and not facts.actions
+    if step_due and not any(way == "action" for _, way in said):
+        found.append("names no next step")
+    if audience == "advisor":
+        for f in facts.lowers:
+            if (f, "lowers") not in said:
+                found.append(f"leaves out that {f} lowers the estimate")
+            elif f in facts.unsure and not re.search(HEDGE, said[f, "lowers"], re.IGNORECASE):
+                found.append(f"does not say that the models disagree about {f}")
+    offered = set().union(*(offers(str(c.get("text", ""))) for c in claims), set())
+    for s in facts.support:
+        if s not in offered:
+            found.append(f"leaves out the offer of {s}")
+    return found
+
+
 # ── Putting it together ───────────────────────────────────────────────────────
 
 
@@ -441,8 +501,17 @@ def load_writer(path: str | None) -> Writer | None:
     return result
 
 
+def _frame(
+    claims: Sequence[dict[str, Any]], audience: Audience
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The template's sentences as opening, middle and close. A writer words the middle."""
+    end = len(claims) - (audience == "student")
+    return list(claims[:1]), list(claims[1:end]), list(claims[end:])
+
+
 def request_for(facts: Facts, audience: Audience, language: str) -> dict[str, Any]:
     """What a writer is given: the facts, the rules, and an example in the agreed form."""
+    _, example, _ = _frame(template(facts, audience, language), audience)
     return {
         "facts": json.loads(json.dumps(asdict(facts))),
         "audience": audience,
@@ -450,44 +519,79 @@ def request_for(facts: Facts, audience: Audience, language: str) -> dict[str, An
         "names": NAMES[language],
         "support_names": SUPPORT[language],
         "rules": [
-            "Return a list of sentences: {text, feature, direction}. One factor per sentence; "
-            "feature and direction are null in a sentence about no factor.",
+            "Return a list of sentences: {text, feature, direction}. One factor per sentence. "
+            "feature and direction are null only in a sentence about the support on offer.",
             "direction is helps, lowers or action, and must agree with the facts.",
+            "Say every action and all the support in the facts, and no other.",
             "Use no number that is not in the facts, and name no factor that is not in them.",
+            "Name each factor with the words given for it.",
+            "Write no greeting, no opening and no close: they are added.",
             f"At most {MAX_WORDS} words and {MAX_ACTIONS} actions.",
             *(
-                ["Write to the student: kind, plain, no scores, no labels, no circumstances."]
+                [
+                    "Write to the student as “you”: kind, plain, short sentences. No scores, no "
+                    "labels, no circumstances, no promise, no comparison with others."
+                ]
                 if audience == "student"
-                else []
+                else [
+                    "Write to an advisor about the student: plain and exact. Say every factor "
+                    "that lowers the estimate, and for those under unsure that the models disagree."
+                ]
             ),
         ],
-        "example": template(facts, audience, language),
+        "example": example,
     }
 
 
 def narrate(
-    facts: Facts, audience: Audience, language: str = "en", writer: Writer | None = None
+    facts: Facts,
+    audience: Audience,
+    language: str = "en",
+    writer: Writer | None = None,
+    tries: int = TRIES,
 ) -> Narrative:
-    """The writer's text when it is faithful to the facts, else the template."""
+    """
+    The writer's text when it is faithful to the facts, else the template. A writer whose text
+    is refused is asked again with ``previous`` and ``problems`` added to the request.
+    """
     if language not in LANGUAGES:
         raise ValueError(f"No texts in {language!r}. One of: {', '.join(LANGUAGES)}.")
-    wrong: list[str] = []
-    if writer is not None:
-        try:
-            claims = [dict(c) for c in writer(request_for(facts, audience, language))]
-            wrong = problems(claims, facts, audience, language)
-            if not wrong:
-                return Narrative(
-                    tuple(str(c["text"]).strip() for c in claims), "writer", about=_about(claims)
-                )
-        except (
-            Exception
-        ) as e:  # a writer is outside code: whatever it does, the student gets a text
-            wrong = [f"the writer failed: {type(e).__name__}"]
-        logger.warning("narrative_rejected", extra={"problems": wrong})
     claims = template(facts, audience, language)
+    opening, middle, close = _frame(claims, audience)
+    wrong: list[str] = []
+    drafts: list[tuple[str, ...]] = []
+    if writer is not None and middle:
+        request = request_for(facts, audience, language)
+        for _ in range(tries):
+            try:
+                written = [dict(c) for c in writer(request)]
+                wrong = problems(written, facts, audience, language)
+                wrong += gaps(written, facts, audience) if written else []
+            except WriterError as e:
+                wrong = [f"the writer failed: {e}"]
+                break
+            except (
+                Exception
+            ) as e:  # a writer is outside code: whatever it does, the student gets a text
+                wrong = [f"the writer failed: {type(e).__name__}"]
+                break
+            if not wrong:
+                whole = [*opening, *written, *close]
+                return Narrative(
+                    tuple(str(c["text"]).strip() for c in whole),
+                    "writer",
+                    about=_about(whole),
+                    drafts=tuple(drafts),
+                )
+            drafts.append(tuple(str(c.get("text", "")) for c in written))
+            request = request | {"previous": written, "problems": wrong}
+        logger.warning("narrative_rejected", extra={"problems": wrong})
     return Narrative(
-        tuple(c["text"] for c in claims), "template", tuple(wrong), about=_about(claims)
+        tuple(c["text"] for c in claims),
+        "template",
+        tuple(wrong),
+        about=_about(claims),
+        drafts=tuple(drafts),
     )
 
 

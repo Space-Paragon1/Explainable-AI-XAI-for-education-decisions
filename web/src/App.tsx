@@ -1,6 +1,6 @@
 import { type ReactNode, Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { SignIn } from "./SignIn";
-import { ApiError, call, getKey, setKey, whenRefused } from "./api";
+import { ApiError, call, getKey, onlyLook, setKey, whenRefused } from "./api";
 import { go, to, useRoute } from "./route";
 import { Failed, Loading, Session, Simulated } from "./ui";
 import type { Me, Role } from "./types";
@@ -47,7 +47,9 @@ function WithKey() {
   const enter = useCallback(async () => {
     setError(null);
     try {
-      setMe(await call<Me>("/me"));
+      const who = await call<Me>("/me");
+      onlyLook(who.demo === true);
+      setMe(who);
       setRefused(false);
     } catch (e) {
       if (e instanceof ApiError && e.status !== 401) setError(e);

@@ -15,7 +15,7 @@ export default function Advisor({
   tools,
   setExact,
 }: Frame & { setExact: (exact: boolean) => void }) {
-  const { exact } = useSession();
+  const { exact, me } = useSession();
   const contests = useApi<Contest[]>("/contests");
   const open = contests.data?.filter((c) => !c.answer) ?? [];
   const full = page === "students" && rest[0];
@@ -38,7 +38,7 @@ export default function Advisor({
           Exact numbers
           <span />
         </button>
-        {page !== "class-list" && (
+        {page !== "class-list" && !me.demo && (
           <Button
             kind="quiet"
             icon="upload"

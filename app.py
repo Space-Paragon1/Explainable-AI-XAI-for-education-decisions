@@ -41,7 +41,7 @@ from xai_ed import screens
 from xai_ed.access import Caller, RateLimiter
 from xai_ed.casework import Casework, UnknownStudentError
 from xai_ed.confidence import is_firm
-from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS, TARGET_COLUMN
+from xai_ed.config import FEATURE_COLUMNS, MISSING_RECORDS, TARGET_COLUMN, TRUE_P_COLUMN
 from xai_ed.counterfactual import generate_counterfactual
 from xai_ed.effects import group_attributions
 from xai_ed.evaluate import compare_models as compare_two_models
@@ -66,7 +66,7 @@ from xai_ed.study import (
     Work,
 )
 from xai_ed.translator import describe_rule, summarize_shap_to_text
-from xai_ed.web import JobStore, Metrics, allow, install, serve_screens
+from xai_ed.web import SCREENS, JobStore, Metrics, allow, install, serve_screens
 
 API_VERSION = "4.2.0"
 logger = logging.getLogger("xai_ed.api")
@@ -92,6 +92,8 @@ async def lifespan(app: FastAPI):
     SERVICE = XaiService(cfg)
     SERVICE.models()
     DESK = Casework(SERVICE)
+    if cfg.demo and TRUE_P_COLUMN not in SERVICE.require_data().test_df:  # only a simulator has it
+        raise RuntimeError("A demonstration is open to everybody: use simulated students only.")
     STUDY = Study(cfg.study_dir) if cfg.study_dir is not None else None
     TOOL = Tool(Registration.read(cfg.lti_file), DESK.knows) if cfg.lti_file else None
     LIMITER = RateLimiter(cfg.rate_limit_per_minute)
@@ -434,9 +436,11 @@ def _validate_features(features: StudentFeatures) -> pd.DataFrame:
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
-@app.get("/", summary="Health check and model list")
-def root() -> dict[str, Any]:
+@app.get("/", summary="Health check and model list", response_model=dict[str, Any])
+def root() -> Any:
     service = svc()
+    if service.settings.demo:  # visitors come for the web app
+        return RedirectResponse(f"{SCREENS}/")
     return {
         "status": "ok",
         "version": API_VERSION,
@@ -909,6 +913,7 @@ def get_me(caller: Anyone) -> dict[str, Any]:
         "student_id": caller.student_id,
         "key_needed": desk().keys.required,
         "simulated": screens.is_simulated(service),
+        "demo": service.settings.demo,
         "live_model": service.settings.live_model,
     }
     return mine if caller.role == "student" else mine | screens.about(service)

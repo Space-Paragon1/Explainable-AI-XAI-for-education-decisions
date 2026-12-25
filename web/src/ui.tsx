@@ -102,10 +102,11 @@ export function Scroll({ label, children }: { label: string; children: ReactNode
 }
 
 export function Simulated() {
-  return useSession().me.simulated ? (
+  const { me } = useSession();
+  return me.simulated ? (
     <span className="badge dashed">
       <Icon name="info" size={16} />
-      Simulated students, not real people
+      {me.demo ? "Demonstration with simulated students: nothing is saved" : "Simulated students, not real people"}
     </span>
   ) : null;
 }

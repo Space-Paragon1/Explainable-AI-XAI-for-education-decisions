@@ -26,6 +26,7 @@ export interface Me {
   student_id: string | null;
   key_needed: boolean;
   simulated: boolean;
+  demo?: boolean; // open to everybody, and nothing is saved
   live_model: string;
   models?: Model[]; // staff only, with the next two
   capacity?: number;

@@ -3,9 +3,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // The key is kept for this tab only and sent in a header, never in an address.
 const KEY = "xai-ed-key";
 let onRefused: () => void = () => {};
+// In a demonstration nothing that a visitor types or chooses leaves the browser, except to try a
+// plan. The server refuses it as well.
+let demo = false;
+const DEMO_NOTE = "This is a demonstration: nothing you enter is sent or saved.";
+export function onlyLook(yes: boolean): void {
+  demo = yes;
+}
 
 export function getKey(): string | null {
-  return sessionStorage.getItem(KEY);
+  try {
+    return sessionStorage.getItem(KEY);
+  } catch {
+    return null; // a page shown inside another one may not be allowed to keep anything
+  }
 }
 export function setKey(key: string | null): void {
   if (key) sessionStorage.setItem(KEY, key);
@@ -38,6 +49,8 @@ async function send(
   path: string,
   { method, json, body, headers: more, signal }: Options = {},
 ): Promise<Response> {
+  method ??= json === undefined && body === undefined ? "GET" : "POST";
+  if (demo && method !== "GET" && !path.endsWith("/what-if")) throw new ApiError(403, DEMO_NOTE);
   const headers: Record<string, string> = { ...more };
   const key = getKey();
   if (key) headers.Authorization = `Bearer ${key}`;
@@ -45,7 +58,7 @@ async function send(
   let answer: Response;
   try {
     answer = await fetch(`/v1${path}`, {
-      method: method ?? (json === undefined && body === undefined ? "GET" : "POST"),
+      method,
       headers,
       body: json === undefined ? body : JSON.stringify(json),
       signal,

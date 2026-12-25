@@ -15,6 +15,24 @@ env:
   MPLBACKEND: Agg
 
 jobs:
+  demo:
+    name: The public demonstration builds and answers
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t xai-ed-demo --build-arg REF=${{ github.sha }} demo
+      - name: It shows students, and keeps nothing
+        run: |
+          docker run -d --name demo -p 7860:7860 xai-ed-demo
+          curl --fail --silent --retry 30 --retry-delay 2 --retry-all-errors http://localhost:7860/readyz
+          curl --fail --silent --location http://localhost:7860/ | grep -q "<title>XAI-ED"
+          curl --fail --silent "http://localhost:7860/v1/queue?model=ebm" | grep -q student_id
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --data x "http://localhost:7860/v1/batch/csv?model=ebm")
+          test "$status" = 403
+      - if: failure()
+        run: docker logs demo
+
   pipeline:
     runs-on: ubuntu-latest
     timeout-minutes: 240  # nested cross-validation refits every model ~700 times, twice

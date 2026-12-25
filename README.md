@@ -136,6 +136,9 @@ what is still open, is in [ROADMAP.md](ROADMAP.md).
 
 ## Quick Start
 
+New here? [Your first class](docs/tutorials/first-class.md) is the short way: a small class and the web app, step by
+step. This section covers everything.
+
 ### 1. Install
 
 ```bash
@@ -547,6 +550,8 @@ XAI-ED/
 │   ├── oversight.py         Decisions, objections and answers in an append-only log
 │   ├── caseload.py          Whom an advisor sees first, and which groups that reaches
 │   ├── narrative.py         An explanation in sentences (en, es, fr), and the checks on them
+│   ├── writer.py            A language model that words those sentences, if you set one up
+│   ├── texts.py             Try such a model, and have people judge its texts
 │   ├── intake.py            A class list from a CSV, every mistake named
 │   ├── events.py            A class list from an xAPI or Caliper log
 │   ├── monitoring.py        Is the model still right about a new class?
@@ -572,13 +577,20 @@ XAI-ED/
 │   ├── pilot_session.py     Set up and add up sessions with advisors (`make pilot-session CODE=P1`)
 │   ├── language_sheet.py    Every student text for a native speaker to check (`make language-sheet`)
 │   ├── lti_platform.py      A stand-in for Canvas or Moodle, to try the link (`make lti-platform`)
-│   └── study_power.py       How many people the advisor study needs
+│   ├── study_power.py       How many people the advisor study needs
+│   ├── reference.py         Write docs/reference/ from the code (`make reference`)
+│   ├── release.py           One version number in every file, or no release
+│   └── try_package.py       The built package in an empty environment (`make package`)
+├── demo/                    The public demonstration: its image, its small class, its invented decisions
 ├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
 ├── docs/                    Also a website: `make docs`, settings in mkdocs.yml
 │   ├── model-card.md        What the models may be used for, how good they are, whom they fail
 │   ├── datasheet.md         The simulated course and the public datasets
 │   ├── responsible-use.md   Rules, trade-offs, privacy, and a checklist for the law
 │   ├── operations.md        Keys, roles, API, class lists, monitoring, logs
+│   ├── tutorials/           Your first class, your own class list, use it from Python
+│   ├── reference/           Every address, setting, command and function, written from the code
+│   ├── releasing.md         Publishing a version, and the demonstration
 │   ├── decisions/           Why it is built this way
 │   ├── pilot/, study/, paper/  Sessions with advisors, the study protocol, the paper draft
 │   ├── datasets.md          The public datasets, and how to add your own
@@ -599,7 +611,7 @@ XAI-ED/
 │   ├── oversight/, audit/, monitoring/  Written while in use: decisions, requests, class checks. Back them up
 │   ├── figures/             The leaderboard, explanation quality and checks, effect curves, and figures saved by the notebooks
 │   └── report.md            Summary of the run
-├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility)
+├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility), docs.yml and release.yml (by hand)
 ├── Makefile                 Cached pipeline and dev tasks (`make help`)
 ├── pyproject.toml           Package, dependencies, ruff/mypy/pytest settings
 ├── uv.lock                  Exact versions of every dependency
@@ -1549,7 +1561,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-1,017 tests across 47 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,099 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1591,7 +1603,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_recourse.py` | 13 | The plan found is the cheapest of all; knock-on effects follow the graph; plans keep to what students can change and what students do; support first; robust plans convince the refits; effort and burden by hand |
 | `test_oversight.py` | 7 | Overruling needs a reason; any change to a past line shows; objections stay open until answered; many writers at once lose nothing |
 | `test_access.py` | 5 | Only hashes are stored; a revoked key stops working; students see only themselves; the request limit |
-| `test_narrative.py` | 31 | Texts in three languages pass their own checks; every kind of planted mistake is caught; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
+| `test_narrative.py` | 39 | Texts in three languages pass their own checks; every kind of planted mistake is caught, and so is every kind of omission; a refused text gets one second chance; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
 | `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
 | `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
 | `test_screens.py` | 31 | What each screen may show to whom; a student's page has no score and always says that it is an estimate; the day's list holds still while an advisor works; trying a plan agrees with the plan; small groups withheld; the web app is served with its security policy; simulated students are always called that |
@@ -1600,7 +1612,12 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_study.py` | 26 | Each wrong case has right ones with the same estimate; the software's view and the truth only come when it is their turn; a preview never counts; conditions stay balanced; the analysis finds effects that are there, and false alarms are as rare as promised |
 | `test_lti.py` | 50 | A launch lets in the right person once; forged, changed, old, repeated and borrowed statements are turned away, and so is anybody who is not listed; visits end; with this link set up nothing is open |
 | `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
-| `test_docs.py` | 37 | Every link and heading in the documentation exists; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
+| `test_docs.py` | 49 | Every link and heading in the documentation exists; the reference pages say what the code says; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
+| `test_writer.py` | 33 | The language model's address must be safe and its key never shown; what is sent holds no name or ID; answers in odd shapes are read or refused; a slow, broken or silent server means the template |
+| `test_texts.py` | 10 | The raters' sheets give nothing away; agreement equals Krippendorff's published examples; careless raters are named; ratings that cannot be read are listed |
+| `test_demo.py` | 9 | A visitor can look at everything and try a plan, and nothing they send is kept; no real students in a demonstration |
+| `test_tutorials.py` | 3 | The code of every tutorial runs and prints what it says; every command it names exists |
+| `test_release.py` | 7 | No release while the files disagree about the version; the package's page works on its own |
 
 The web app has its own tests in `web/src` (`make web-check`): the decision is never chosen beforehand and
 needs a reason against the model, a student meets no score or risk, each role stays in its area, what was
@@ -1621,8 +1638,10 @@ the diff before committing.
 
 | Workflow | When | What it does |
 |----------|------|--------------|
-| [`ci.yml`](.github/workflows/ci.yml) | Every push and pull request | Ruff and mypy; the tests with the 85% coverage gate on Ubuntu and macOS with Python 3.11 and 3.12; the four notebooks against a small run; the web app's types, tests and build; a Docker build |
-| [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts |
+| [`ci.yml`](.github/workflows/ci.yml) | Every push and pull request | Ruff and mypy; the tests with the 85% coverage gate on Ubuntu and macOS with Python 3.11 and 3.12; the four notebooks against a small run; the web app's types, tests and build; the Python package in an empty environment; a Docker build |
+| [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts; the public demonstration, built and visited |
+| [`docs.yml`](.github/workflows/docs.yml) | By hand | Publishes the documentation as a website |
+| [`release.yml`](.github/workflows/release.yml) | By hand | Checks the version numbers, tries the package, then publishes the release, on PyPI too if you ask ([how](docs/releasing.md)) |
 
 Both install from `uv.lock` and fail if it is out of date with `pyproject.toml`.
 `make install` also sets up the pre-commit hooks (ruff, formatting, notebook output
@@ -1655,5 +1674,7 @@ What is missing mostly needs people, and is prepared: sessions with advisors
 Spanish and French texts ([what to check](docs/pilot/language-review.md)), and the study of whether
 explanations help advisors decide ([protocol](docs/study/protocol.md),
 [ethics application](docs/study/ethics-application.md), and `make study` runs it). The link from Canvas and
-Moodle is built but has only met a stand-in: it needs a real platform to be tested against. See
+Moodle is built but has only met a stand-in: it needs a real platform to be tested against. A language model can
+word the texts, but none has been tried, and [people have to judge](docs/pilot/text-ratings.md) what it writes. The
+[first release, the website and the demonstration](docs/releasing.md) are ready to be published. See
 [ROADMAP.md](ROADMAP.md).

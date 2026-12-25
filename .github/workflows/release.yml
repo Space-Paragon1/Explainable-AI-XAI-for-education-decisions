@@ -1,0 +1,91 @@
+# Publishes a version. Runs only when somebody starts it by hand (Actions → Release → Run
+# workflow), on a commit prepared as docs/releasing.md says. It stops before publishing
+# anything if the version numbers disagree or the package does not work when installed.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      pypi:
+        description: Also publish on PyPI (its trusted publisher must be set up first)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  build:
+    name: Check and build
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - id: version
+        run: |
+          version=$(python3 scripts/release.py check)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: This version is not out already
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "v$VERSION is already released." >&2
+            exit 1
+          fi
+      - run: uv lock --check
+      - run: uv build --out-dir dist
+      - run: uv run --no-project python scripts/try_package.py dist
+      - run: python3 scripts/release.py notes > notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            notes.md
+
+  pypi:
+    name: PyPI
+    needs: build
+    if: inputs.pypi
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # PyPI knows this workflow by its identity; there is no password to leak
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+
+  github:
+    name: GitHub release
+    needs: [build, pypi]
+    # After PyPI, or without it when it was not asked for; never after it failed
+    if: always() && needs.build.result == 'success' && needs.pypi.result != 'failure' && needs.pypi.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Tag the commit and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" --title "XAI-ED $VERSION" --notes-file notes.md

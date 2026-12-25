@@ -22,6 +22,15 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
   protocol fixes, with the number of people each hypothesis needs.
 - Opening XAI-ED from Canvas or Moodle (LTI 1.3), tested against a stand-in only. API version 4.2.
 - Class lists from a Caliper log.
+- A language model can word the texts: one on your own computer or any server with the common chat format. Its
+  text is checked for wrong and for missing facts, may be corrected once, and gives way to the template. No model
+  has been tried yet.
+- `xai-ed texts`: try such a model on a class, make sheets for people who judge the texts, and add up what they say.
+- A demonstration mode in which visitors can look and nothing is saved (`make demo`), with the files to publish it.
+- Three tutorials, and a reference of the API, the settings, the commands and the Python package that is written
+  from the code (`make reference`).
+- A Python package that is tried in an empty environment (`make package`), and a workflow, started by hand, that
+  publishes a version.
 - A workflow, started by hand, that publishes the documentation as a website.
 - Model Card, Datasheet, responsible-use and operations guides, decision records, study protocol.
 
@@ -30,6 +39,7 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 - A step in a student's text says its unit once: "from 0 to 226 minutes a week".
 
 **Fixed**
+- The equity page said that there are no results when some option was better than doing nothing in every way.
 - In the dark theme of the built web app, the buttons and fields on yellow panels were pale on yellow.
 - Four tables of the web app could not be scrolled with the keyboard in a narrow window, and pages with a
   single message had no main landmark for screen readers.

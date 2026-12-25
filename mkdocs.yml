@@ -6,6 +6,7 @@ docs_dir: docs
 exclude_docs: |
   *.in
   notebooks/
+  package.md
 theme:
   name: material
   font: false  # no fonts from another server
@@ -17,10 +18,15 @@ theme:
 markdown_extensions:
   - tables
   - attr_list
+  - admonition
   - pymdownx.superfences
   - pymdownx.tasklist
 nav:
   - Home: index.md
+  - Tutorials:
+      - Your first class: tutorials/first-class.md
+      - Your own class list: tutorials/your-class-list.md
+      - Use it from Python: tutorials/from-python.md
   - Use it responsibly:
       - Model Card: model-card.md
       - Datasheet: datasheet.md
@@ -31,6 +37,11 @@ nav:
       - Explanation checks: explanation-checks.md
       - Explanation methods: explanation-methods.md
       - Datasets: datasets.md
+  - Reference:
+      - API: reference/api.md
+      - Commands: reference/commands.md
+      - Settings: reference/settings.md
+      - Python: reference/python.md
   - Decisions:
       - decisions/README.md
       - decisions/0001-simulated-course.md
@@ -47,7 +58,10 @@ nav:
       - Usability sessions: pilot/usability-sessions.md
       - Texts for the sessions: pilot/materials.md
       - Checking the translations: pilot/language-review.md
+      - Having people judge the texts: pilot/text-ratings.md
+      - Checking with a screen reader: pilot/screen-reader.md
       - Study protocol: study/protocol.md
       - Ethics application: study/ethics-application.md
       - Papers: paper/README.md
       - Paper draft: paper/paper.md
+  - Releases: releasing.md

@@ -62,7 +62,7 @@ report: $(OUTPUTS_DIR)/report.md ## Markdown summary of the run
 # number of worker processes and what only the running system uses are left out: they
 # change no artifact.
 $(CONFIG): FORCE | $(STAMPS)
-	@$(XAI) config --log-level WARNING --exclude log_level,log_format,workers,api_keys_file,rate_limit_per_minute,narrative_writer,advisor_capacity,live_model,study_dir,lti_file > $@.tmp
+	@$(XAI) config --log-level WARNING --exclude log_level,log_format,workers,api_keys_file,rate_limit_per_minute,narrative_writer,writer_url,writer_model,writer_key_file,writer_timeout,writer_options,advisor_capacity,live_model,study_dir,lti_file,demo > $@.tmp
 	@if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; echo "settings changed -> $@"; fi
 
 $(DATA_CONFIG): FORCE | $(STAMPS)
@@ -164,7 +164,7 @@ lock: ## Re-resolve uv.lock after changing dependencies in pyproject.toml
 
 # ── Quality ───────────────────────────────────────────────────────────────────
 
-.PHONY: lint format typecheck test cov notebooks notebooks-render check paper docs
+.PHONY: lint format typecheck test cov notebooks notebooks-render check paper docs reference package
 
 lint: ## Ruff lint and format check
 	$(PYTHON) -m ruff check .
@@ -232,6 +232,14 @@ language-sheet: ## Every student text for a native speaker to check (needs Node)
 docs: ## Build the documentation site in site/ (downloads MkDocs Material when first run)
 	uvx --from 'mkdocs-material>=9,<10' mkdocs build --strict
 
+reference: ## Write docs/reference/ again after a change to the API, the settings or the commands
+	$(PYTHON) scripts/reference.py
+
+package: ## Build the Python package in dist/ and try it in an empty environment
+	rm -f dist/*.whl dist/*.tar.gz
+	$(UV) build --out-dir dist
+	$(PYTHON) scripts/try_package.py dist
+
 check: lint typecheck cov ## Lint, types and tests with coverage (CI adds the web app, notebooks and Docker)
 
 # ── Web app (needs Node 22 or newer) ──────────────────────────────────────────
@@ -263,6 +271,18 @@ api: ## Serve the REST API on :8000, and the web app at /app/ once `make web` ha
 
 dashboard: ## Serve the Streamlit dashboard on :8501
 	$(PYTHON) -m streamlit run dashboard.py
+
+DEMO_DIR ?= outputs/demo
+DEMO_ENV = XAI_ED_DATA_DIR=$(abspath $(DEMO_DIR)/data) XAI_ED_OUTPUTS_DIR=$(abspath $(DEMO_DIR)/outputs)
+
+.PHONY: demo demo-class
+demo-class: ## A small simulated class in outputs/demo, with a few invented decisions
+	set -a && . demo/settings.env && set +a && \
+		$(MAKE) all DATA_DIR=$(DEMO_DIR)/data OUTPUTS_DIR=$(DEMO_DIR)/outputs
+	test -s $(DEMO_DIR)/outputs/oversight/log.jsonl || $(DEMO_ENV) $(PYTHON) demo/fill.py
+
+demo: web demo-class ## What the public demonstration shows, on :7860: you can look, and nothing is saved
+	$(DEMO_ENV) XAI_ED_DEMO=true XAI_ED_ADVISOR_CAPACITY=8 $(PYTHON) -m uvicorn app:app --port 7860
 
 docker-up: ## Build and start the API with the web app, and the dashboard
 	GIT_COMMIT=$$(git rev-parse HEAD 2>/dev/null) docker compose up --build

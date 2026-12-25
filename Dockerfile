@@ -32,7 +32,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.16 /uv /usr/local/bin/uv
 WORKDIR /app
 
 # Dependencies first (cached unless pyproject.toml or uv.lock change)
-COPY pyproject.toml uv.lock README.md LICENSE ./
+COPY pyproject.toml uv.lock LICENSE ./
+COPY docs/package.md ./docs/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-extras --no-install-project
 

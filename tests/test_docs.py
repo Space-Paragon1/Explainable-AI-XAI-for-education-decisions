@@ -42,6 +42,17 @@ def test_the_site_lists_pages_that_exist():
         assert (ROOT / "docs" / page).exists(), page
 
 
+def test_the_reference_is_up_to_date():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from reference import PAGES as FOLDER
+    from reference import WRITERS
+
+    for name, write in WRITERS.items():
+        page = (FOLDER / name).read_text(encoding="utf-8")
+        assert page == write(), f"{name} is out of date: run `make reference`"
+        assert str(ROOT) not in page
+
+
 def test_the_paper_has_no_number_without_a_source():
     sys.path.insert(0, str(ROOT / "scripts"))
     from paper import render

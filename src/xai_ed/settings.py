@@ -282,6 +282,14 @@ class Settings(BaseSettings):
     api_keys_file: Path | None = None
     rate_limit_per_minute: int = Field(120, ge=0)
     narrative_writer: str | None = None  # "module:function"; None: the built-in sentences
+    # Or a language model behind any server that speaks the common chat format (see
+    # xai_ed.writer): its address up to /v1, a model it has, and a file with the key if it wants
+    # one. writer_options go into each request as they are, such as {"temperature": 0.3}.
+    writer_url: str | None = None
+    writer_model: str | None = None
+    writer_key_file: Path | None = None
+    writer_timeout: float = Field(30, gt=0, le=600)  # seconds, for the whole answer
+    writer_options: dict[str, Any] = Field(default_factory=dict)
     advisor_capacity: int | None = Field(None, ge=1)  # students an advisor can see today
     live_model: ModelName = "ebm"  # the model whose results students see
     # The folder of a study (see xai_ed.study). While it is set, anybody can open the study's own
@@ -289,6 +297,9 @@ class Settings(BaseSettings):
     study_dir: Path | None = None
     # How Canvas or Moodle may open this software (see xai_ed.lti). Needs a key otherwise, too.
     lti_file: Path | None = None
+
+    # A public demonstration with simulated students: open to everybody, and nothing is saved
+    demo: bool = False
 
     # Your own datasets, as "module:NAME" of a DatasetAdapter (see docs/datasets.md)
     dataset_adapters: list[str] = Field(default_factory=list)
@@ -326,6 +337,21 @@ class Settings(BaseSettings):
         if value == 0:
             raise ValueError("workers must be a number of processes, or -1 for every core")
         return value
+
+    @model_validator(mode="after")
+    def _one_writer(self) -> Settings:
+        if self.writer_url and self.narrative_writer:
+            raise ValueError("set writer_url or narrative_writer, not both")
+        if bool(self.writer_url) != bool(self.writer_model):
+            raise ValueError("a language model needs both writer_url and writer_model")
+        return self
+
+    @model_validator(mode="after")
+    def _a_demo_is_only_that(self) -> Settings:
+        for name in ("api_keys_file", "lti_file", "study_dir", "writer_url", "narrative_writer"):
+            if self.demo and getattr(self, name) is not None:
+                raise ValueError(f"a demo is open to everybody: unset {name}")
+        return self
 
     @model_validator(mode="after")
     def _leaves_students_to_train_on(self) -> Settings:

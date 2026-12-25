@@ -813,14 +813,18 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 - [x] **Equity officer:** fairness and recourse monitoring over time.
 - [x] **Researcher:** today's tabs, kept as an expert mode.
 - [ ] Accessibility: WCAG 2.1 AA, colour-blind-safe palettes, a light theme (today's charts hard-code a dark layout), mobile layouts.
-  *Partly done:* all but the audit with a screen reader.
+  *Partly done:* all but the audit with a screen reader ([what to try](docs/pilot/screen-reader.md)).
 
 **Natural-language explanations**
 - [ ] LLM-generated narratives grounded **strictly** in the SHAP and recourse JSON.
+  *Partly done:* any language model can be connected, also one on your own computer, and what it leaves out is
+  caught as well as what it gets wrong ([how](docs/operations.md#narratives)). No real model has been tried.
 - [x] Automatic faithfulness checks (every named factor and direction must match the attribution), reading-level control, multilingual output, and a template fallback.
   All planted mistakes are caught. They are worded like the templates, which is the easy case; 13 freely
   worded sentences are judged rightly too.
 - [ ] Evaluate with both automatic checks and human raters.
+  *Partly done:* `xai-ed texts` tries a model, makes blinded sheets for raters and adds up what they say
+  ([guide](docs/pilot/text-ratings.md)). It needs a model and at least three people.
 
 **API v1**
 - [x] Versioned routes (`/v1`), typed response models, auth (API keys or OAuth2), rate limiting, request IDs.
@@ -869,12 +873,16 @@ ethics approval, participants, submission, publishing the site and a demo, and t
 **Open-source maturity**
 - [x] LICENSE (MIT or Apache-2.0), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, issue and PR templates.
 - [ ] Semver releases, a PyPI package (`xai-ed`), Conventional Commits. Today's history is mostly "New" and "Modified".
+  *Partly done:* the package is built and tried on its own, and a workflow publishes a version when started by
+  hand ([how](docs/releasing.md)). Nothing has been released.
 - [ ] A docs site (MkDocs Material) with tutorials, API reference and architecture decision records.
-  *Partly done:* the site builds without warnings, and a workflow publishes it when started by hand. It has
-  not been published.
+  *Partly done:* the site is complete and builds without warnings, and a workflow publishes it when started
+  by hand. It has not been published.
 - [ ] `CITATION.cff`, a Zenodo DOI per release, and `make paper` to regenerate every figure and table.
   *Partly done:* all but the DOI.
 - [ ] A hosted demo (Hugging Face Spaces or Streamlit Community Cloud) on synthetic data.
+  *Partly done:* `make demo` shows it here, and the files for a Space are in `demo/`
+  ([how](docs/releasing.md#the-public-demonstration)). It is not online.
 
 **Exit criteria:** user study completed; at least one paper submitted; v1.0.0 released with DOI; public benchmark and leaderboard online.
 

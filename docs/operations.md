@@ -201,12 +201,39 @@ checks that no decision was changed afterwards.
 ## Narratives
 
 The sentences on the student page and in the briefs come from templates, in English, Spanish and
-French. A language model can write them instead: set `XAI_ED_NARRATIVE_WRITER=module:function`. Every
-sentence it writes is checked: each factor must be in the explanation, with the right direction, and
-no score may appear on a student's page. If one check fails, the template is used. This sends a
-student's explanation to whoever runs that model, so it is off by default and needs a data
-agreement. **No language model has been tested with it, and native speakers have not yet reviewed
-the Spanish and French.**
+French. A language model can write them instead. It is off by default.
+
+**The safest choice is a model on your own computer**, for example with [Ollama](https://ollama.com): then no
+student's explanation leaves it. Any server that speaks the common `/chat/completions` format works:
+
+```bash
+export XAI_ED_WRITER_URL=http://localhost:11434/v1 XAI_ED_WRITER_MODEL=the-model-you-installed
+```
+
+A model run by somebody else needs a data agreement, an address with `https`, and a key in a file
+(`XAI_ED_WRITER_KEY_FILE`). It gets the factors, the steps and the support on offer, and for an advisor's text
+the estimate. It never gets a name or a student ID.
+
+What keeps a mistake from reaching a student:
+
+- The first sentence, and for students the last, always come from the template.
+- Every other sentence is checked: each factor must be in the explanation, with the right direction. Nothing
+  may be added, such as a tutor the university does not have, and nothing important left out. A student's text
+  may hold no score.
+- A refused text goes back once, with the reasons. If the second one fails too, or the server does not answer
+  in time, the template is used.
+
+Before you switch it on for students, [have people judge its texts](pilot/text-ratings.md). For anything
+else, write a function of your own and set `XAI_ED_NARRATIVE_WRITER=module:function`; the checks are the same.
+
+**No language model has been tried with this yet, only a stand-in that answers like one. Native speakers have
+not reviewed the Spanish and French.**
+
+## A public demonstration
+
+`XAI_ED_DEMO=true` opens everything to everybody, refuses whatever would be saved, and writes no list of requests. It
+starts only with simulated students. `make demo` shows it on your own computer, and
+[Publishing](releasing.md#the-public-demonstration) says how to put it online.
 
 ## What it cannot do yet
 

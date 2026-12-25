@@ -92,6 +92,14 @@ describe("the equity review", () => {
     expect(await screen.findByText(/xai-ed equity/)).toBeTruthy();
   });
 
+  it("compares with doing nothing, even when a fix beats that at everything", async () => {
+    const all = Object.values(equity.mitigation.courses).flat();
+    const beaten = { logreg: all.map((f) => ({ ...f, on_front: f.method !== "none" })) };
+    open("#/equity/help", { "GET /equity": { ...equity, mitigation: { courses: beaten } } });
+    expect(await screen.findByRole("rowheader", { name: "Do nothing" })).toBeTruthy();
+    expect(screen.queryByText(/Nothing to show yet/)).toBeNull();
+  });
+
   it("explains a check of a class, and judges none that is too small", async () => {
     open("#/equity/classes", {
       "GET /monitoring": [

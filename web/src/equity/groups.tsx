@@ -128,12 +128,15 @@ export function gapText(gap: Gap | null | undefined): string {
   return `${about(gap.gap)} ${about(gap.gap) === "1" ? "point" : "points"} (likely between ${about(gap.interval[0])} and ${about(gap.interval[1])}; chance alone gives about ${about(gap.by_chance)})`;
 }
 
-/** One row per kind of fix: the setting that narrows the gap most without waste. */
+/**
+ * One row per kind of fix: the setting that narrows the gap most without waste. Doing nothing is
+ * always there, even when some fix beats it at everything: the others are compared with it.
+ */
 export function bestFixes(all: Fix[]): Fix[] {
   const best = new Map<string, Fix>();
   for (const f of all) {
     const now = best.get(f.method);
-    if (f.on_front && (!now || f.gap_ses_index.mean < now.gap_ses_index.mean)) best.set(f.method, f);
+    if ((f.on_front || f.method === "none") && (!now || f.gap_ses_index.mean < now.gap_ses_index.mean)) best.set(f.method, f);
   }
   return [...best.values()].sort((a, b) => b.gap_ses_index.mean - a.gap_ses_index.mean);
 }

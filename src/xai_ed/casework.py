@@ -24,10 +24,13 @@ from .config import FEATURE_COLUMNS, TARGET_COLUMN
 from .equity import INTERSECTION, group_labels, ses_cuts
 from .intake import Intake
 from .monitoring import check_batch, history, record
-from .narrative import Audience, Facts, Narrative, gather, load_writer, narrate
+from .narrative import Audience, Facts, Narrative, gather, narrate
 from .oversight import OversightLog
 from .pdf import class_pdf, student_pdf
 from .service import XaiService
+from .writer import writer_from
+
+KEPT_TEXTS = 5000  # texts of a writer that are remembered
 
 
 class UnknownStudentError(KeyError):
@@ -48,7 +51,8 @@ class Casework:
         self.log = OversightLog(cfg.outputs_dir / "oversight" / "log.jsonl")
         self.monitoring_path = cfg.outputs_dir / "monitoring" / "history.jsonl"
         self.audit_path = cfg.outputs_dir / "audit" / "requests.jsonl"
-        self.writer = load_writer(cfg.narrative_writer)
+        self.writer = writer_from(cfg)
+        self._texts: dict[tuple[Facts, str, str], Narrative] = {}
         self._audit_lock = threading.Lock()
 
     def caller(self, key: str | None) -> Caller | None:
@@ -88,8 +92,21 @@ class Casework:
     def narrative(
         self, model: str, student_id: str, audience: Audience, language: str = "en"
     ) -> Narrative:
-        """The student's explanation in sentences, checked against the facts."""
-        return narrate(self.facts(model, student_id, audience), audience, language, self.writer)
+        """
+        The student's explanation in sentences, checked against the facts. A writer words the
+        same facts once: a student who opens the page again reads the same text.
+        """
+        facts = self.facts(model, student_id, audience)
+        if self.writer is None:
+            return narrate(facts, audience, language)
+        known = self._texts.get((facts, audience, language))
+        if known is None:
+            known = narrate(facts, audience, language, self.writer)
+            if not any("the writer failed" in reason for reason in known.rejected_for):
+                if len(self._texts) >= KEPT_TEXTS:
+                    self._texts.clear()
+                self._texts[facts, audience, language] = known
+        return known
 
     def student_page(
         self, model: str, student_id: str, audience: Audience, language: str = "en"

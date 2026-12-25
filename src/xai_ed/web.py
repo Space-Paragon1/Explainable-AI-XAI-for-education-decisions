@@ -37,6 +37,15 @@ PAGE_POLICY = (
     "form-action 'none'; frame-ancestors 'none'"
 )
 QUIET = ("/healthz", "/readyz", "/metrics")  # probes: neither audited nor limited
+# In a demonstration visitors only look, but may try a plan, which saves nothing. The page may be
+# shown inside another one, because there is nothing to press by mistake
+LOOK = ("GET", "HEAD", "OPTIONS")
+TRY = re.compile(r"/v1/students/[^/]+/what-if")
+DEMO_NOTE = (
+    "This is a demonstration: nothing is saved, and no class list can be sent. "
+    "Please never enter anything about a real student."
+)
+DEMO_POLICY = PAGE_POLICY.replace("frame-ancestors 'none'", "frame-ancestors *")
 
 
 class Metrics:
@@ -172,8 +181,12 @@ def install(app: FastAPI, metrics: Metrics, desk: Callable[[], Casework | None])
         request_id = given if REQUEST_ID.fullmatch(given) else uuid.uuid4().hex
         start = time.perf_counter()
         length = request.headers.get("content-length", "0")
+        ready = desk()
+        demo = ready is not None and ready.service.settings.demo
         if not length.isdigit() or int(length) > MAX_BYTES:
             response: Response = JSONResponse({"detail": "The request is too large."}, 413)
+        elif demo and request.method not in LOOK and not TRY.fullmatch(request.url.path):
+            response = JSONResponse({"detail": DEMO_NOTE}, 403)
         else:
             try:
                 response = await call_next(request)
@@ -187,7 +200,7 @@ def install(app: FastAPI, metrics: Metrics, desk: Callable[[], Casework | None])
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         if request.url.path.startswith(f"{SCREENS}/"):
-            response.headers["Content-Security-Policy"] = PAGE_POLICY
+            response.headers["Content-Security-Policy"] = DEMO_POLICY if demo else PAGE_POLICY
             response.headers["Referrer-Policy"] = "no-referrer"
         # Built files carry a hash of what they contain in their name; everything else is fresh
         built = request.url.path.startswith(f"{SCREENS}/assets/") and response.status_code < 400
@@ -195,7 +208,8 @@ def install(app: FastAPI, metrics: Metrics, desk: Callable[[], Casework | None])
             "public, max-age=31536000, immutable" if built else "no-store"
         )
         now, caller = desk(), getattr(request.state, "caller", None)
-        if now is not None and request.url.path not in QUIET and route != "unmatched":
+        listed = request.url.path not in QUIET and route != "unmatched"
+        if now is not None and listed and not demo:  # visitors of a demo are not written down
             await run_in_threadpool(
                 now.audit,
                 request_id=request_id,

@@ -33,11 +33,13 @@ from .intake import IntakeError, read_students, safe_csv
 from .logs import configure_logging
 from .lti import LaunchError, Registration, fetch_keys
 from .missingness import MissingData
+from .narrative import LANGUAGES
 from .oversight import OversightLog
 from .policy import POLICIES
 from .privacy import k_anonymous
 from .settings import Settings
 from .study import StudyError
+from .texts import TextsError
 
 logger = logging.getLogger("xai_ed.cli")
 MISSING_CHOICES = get_args(MissingData)
@@ -214,6 +216,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_study.add_argument(
         "--preview", action="store_true", help="results: of the previews, to try the analysis"
     )
+
+    p_texts = sub.add_parser(
+        "texts", parents=[common], help="Try the texts of a writer, and have people rate them"
+    )
+    p_texts.add_argument("action", choices=("try", "sheets", "judge"))
+    p_texts.add_argument("--students", type=int, default=20, help="try: how many, at random")
+    p_texts.add_argument("--model", choices=ALL_MODELS, help="try: default, the one in use")
+    p_texts.add_argument(
+        "--audiences", type=_names, default=["student", "advisor"], help="try: who reads them"
+    )
+    p_texts.add_argument(
+        "--languages", type=_names, default=["en"], help=f"try: any of {','.join(LANGUAGES)}"
+    )
+    p_texts.add_argument("--raters", type=int, default=3, help="sheets: how many people")
+    p_texts.add_argument("--folder", type=Path, help="Default: texts in the outputs folder")
 
     sub.add_parser(
         "lti",
@@ -460,6 +477,42 @@ def _study(cfg: Settings, args: argparse.Namespace) -> None:
     print(text)
 
 
+def _texts(cfg: Settings, args: argparse.Namespace) -> None:
+    """``xai-ed texts try|sheets|judge``."""
+    from . import texts
+
+    folder = args.folder or cfg.outputs_dir / "texts"
+    kept = folder / "trial.json"
+    if args.action == "try":
+        from .casework import Casework
+        from .service import XaiService
+
+        for given, known in ((args.audiences, ("student", "advisor")), (args.languages, LANGUAGES)):
+            if unknown := set(given) - set(known):
+                raise TextsError(f"Unknown: {', '.join(sorted(unknown))}. One of {list(known)}.")
+        desk = Casework(XaiService(cfg))
+        rows = texts.trial(
+            desk, args.model or cfg.live_model, args.students, args.audiences, args.languages
+        )
+        folder.mkdir(parents=True, exist_ok=True)
+        kept.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+        page = texts.outcome_report(texts.outcome(rows), desk.writer is not None)
+        (folder / "trial.md").write_text(page + "\n", encoding="utf-8")
+        print(page)
+    elif args.action == "sheets":
+        if not kept.exists():
+            raise TextsError("There are no texts yet. Run `xai-ed texts try` first.")
+        rated = texts.items(json.loads(kept.read_text(encoding="utf-8")))
+        for path in texts.write_sheets(rated, folder / "ratings", args.raters):
+            print(path)
+        print(f"{len(rated)} texts each. Keep key.json to yourself until all sheets are back.")
+    else:
+        ratings, wrong = texts.read_sheets(folder / "ratings")
+        page = texts.judgement_report(texts.judge(ratings), wrong)
+        (folder / "ratings.md").write_text(page + "\n", encoding="utf-8")
+        print(page)
+
+
 def _lti(cfg: Settings) -> None:
     """``xai-ed lti``: the addresses to register, and a look at each platform's keys."""
     if cfg.lti_file is None:
@@ -547,6 +600,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             _keys(KeyRing(cfg.api_keys_file), args)
         elif command == "study":
             _study(cfg, args)
+        elif command == "texts":
+            _texts(cfg, args)
         elif command == "lti":
             _lti(cfg)
         elif command == "oversight":
@@ -587,7 +642,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except FileNotFoundError as exc:
         logger.error("missing_input", extra={"error": str(exc)})
         return 2
-    except (AccessError, IntakeError, LaunchError, StudyError) as exc:
+    except (AccessError, IntakeError, LaunchError, StudyError, TextsError) as exc:
         logger.error("cannot_do_that", extra={"error": str(exc)})
         return 2
     except (DatasetError, URLError) as exc:

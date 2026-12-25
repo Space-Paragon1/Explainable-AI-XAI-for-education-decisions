@@ -103,7 +103,12 @@ describe("who sees what", () => {
     serve({ ...school, "GET /me": me("advisor") });
     const { unmount } = render(<App />);
     expect(await screen.findByText(/Simulated students/)).toBeTruthy();
+    expect(screen.queryByText(/nothing is saved/)).toBeNull();
     unmount();
+    serve({ ...school, "GET /me": me("advisor", { demo: true }) });
+    const shown = render(<App />);
+    expect(await screen.findByText(/Demonstration with simulated students: nothing is saved/)).toBeTruthy();
+    shown.unmount();
     serve({ ...school, "GET /me": me("advisor", { simulated: false }) });
     render(<App />);
     await screen.findByText(/fit in today/);

@@ -13,6 +13,7 @@ from xai_ed.narrative import (
     LANGUAGES,
     Facts,
     corruptions,
+    gaps,
     gather,
     load_writer,
     narrate,
@@ -96,25 +97,94 @@ def test_what_was_not_recorded_is_not_praised():
     assert "avg_quiz_score" not in facts.helps and "attendance_rate" in facts.helps
 
 
+FREE = [
+    *_say("You show up to class: great.", "attendance_rate", "helps"),
+    *_say("Try to do more homework: go from 40% to 60%.", "practice_completion_rate", "action"),
+    *_say("Peek at a hint less: go from 70% to 40%.", "hint_usage_rate", "action"),
+    *_say("Would tutoring help? Your school has it."),
+]
+
+
 def test_a_faithful_writer_is_used_and_others_are_not():
     def good(request):
         assert "student_id" not in str(request) and request["facts"]["flagged"]
-        return _say("You show up to class: great.", "attendance_rate", "helps")
+        return FREE
 
-    used = narrate(FACTS, "student", writer=good)
-    assert (used.source, used.text) == ("writer", "You show up to class: great.")
+    used, usual = narrate(FACTS, "student", writer=good), narrate(FACTS, "student").sentences
+    assert used.source == "writer" and used.sentences[1:-1] == tuple(c["text"] for c in FREE)
+    # That a student is flagged, and that this is an estimate, is never reworded
+    assert (used.sentences[0], used.sentences[-1]) == (usual[0], usual[-1])
     for bad in (
         lambda r: _say("Your attendance is poor.", "attendance_rate", "lowers"),
         lambda r: [],
         lambda r: "just text",
         lambda r: 1 / 0,
         lambda r: _say("Keep going. " * 100),
+        lambda r: [{"text": 3}],
+        lambda r: [{"feature": "attendance_rate", "direction": "helps"}],
+        lambda r: FREE[:-1],
     ):
         text = narrate(FACTS, "student", writer=bad)
         assert text.source == "template" and text.rejected_for
         assert text.sentences == narrate(FACTS, "student").sentences
     with pytest.raises(ValueError, match="No texts in"):
         narrate(FACTS, "student", "xx")
+
+
+def test_a_writer_may_correct_itself_once():
+    asked = []
+
+    def slip(request):
+        asked.append(request)
+        return FREE if "problems" in request else FREE[1:3]
+
+    text = narrate(FACTS, "student", writer=slip)
+    assert text.source == "writer" and not text.rejected_for
+    assert text.drafts == (tuple(c["text"] for c in FREE[1:3]),)
+    assert asked[1]["problems"] == ["leaves out the offer of tutoring"]
+    assert asked[1]["previous"] == FREE[1:3] and "problems" not in asked[0]
+    never = narrate(FACTS, "student", writer=lambda r: FREE[1:3])
+    assert never.source == "template" and len(never.drafts) == 2
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("audience,facts", [("student", FACTS), ("advisor", ADVISOR)])
+def test_the_template_leaves_nothing_out(language, audience, facts):
+    everything = Facts(
+        **{**facts.__dict__, "support": ("device_loan", "tutoring", "flexible_schedule")}
+    )
+    claims = template(everything, audience, language)
+    assert problems(claims, everything, audience, language) == []
+    middle = claims[1:-1] if audience == "student" else claims[1:]
+    assert gaps(middle, everything, audience) == []
+    for i, claim in enumerate(middle):
+        # What helps may be left out; the rest is owed to the reader
+        assert bool(gaps(middle[:i] + middle[i + 1 :], everything, audience)) == (
+            claim["direction"] != "helps"
+        )
+
+
+def test_what_a_writer_leaves_out_or_adds():
+    def said(*claims, facts=FACTS, audience="student"):
+        return gaps([c for x in claims for c in x], facts, audience)
+
+    assert said(FREE, _say("You will surely get an A.")) == [
+        "sentence 5: about neither a factor nor the support on offer"
+    ]
+    no_plan = Facts(**{**FACTS.__dict__, "actions": (), "support": ()})
+    assert said(FREE[:1], facts=no_plan) == ["names no next step"]
+    # An advisor must hear the doubt
+    lowers = ("practice_completion_rate", "study_time_min")
+    flat = [_say(f"Lower because of {f}.", f, "lowers") for f in lowers]
+    doubt = Facts(**{**ADVISOR.__dict__, "actions": (), "support": ()})
+    assert said(*flat, facts=doubt, audience="advisor") == [
+        "does not say that the models disagree about study_time_min"
+    ]
+    # Help that the university does not have
+    assert problems(_say("Ask for a loan laptop."), FACTS, "student")
+    assert problems(_say("Ask for an extension."), FACTS, "student")
+    assert not problems(_say("Ask for tutoring."), FACTS, "student")
+    assert not problems(_say("Habla con tu tutor."), no_plan, "student", "es")  # their advisor
 
 
 def test_the_writer_setting_names_a_function():

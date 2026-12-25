@@ -3,7 +3,7 @@
 *
 !pyproject.toml
 !uv.lock
-!README.md
+!docs/package.md
 !LICENSE
 !src/
 !ui/

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "xai-ed"
 version = "0.2.0"
 description = "Explainable AI for educational decisions: calibrated at-risk predictions with SHAP, LIME, counterfactuals and fairness audits."
-readme = "README.md"
+readme = "docs/package.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Alex Chidera Umeasalugo" }]
@@ -50,6 +50,8 @@ xai-ed = "xai_ed.cli:main"
 
 [project.urls]
 Repository = "https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions"
+Changes = "https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/master/CHANGELOG.md"
+Issues = "https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/issues"
 
 [dependency-groups]
 dev = [

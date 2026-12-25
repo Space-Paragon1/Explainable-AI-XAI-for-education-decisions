@@ -154,6 +154,22 @@ describe("another plan", () => {
   });
 });
 
+it("in a demonstration nothing leaves the browser", async () => {
+  const demo = { "GET /me": me("advisor", { demo: true }) };
+  const sent = await open("#/caseload", { ...demo, "POST /decisions": decision(true) });
+  const p = await panel();
+  fireEvent.click(p.getByRole("button", { name: "Yes" }));
+  fireEvent.click(p.getByRole("button", { name: "Record my decision" }));
+  expect(await p.findByText(/nothing you enter is sent or saved/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Upload class list/ })).toBeNull();
+  window.location.hash = "#/class-list";
+  fireEvent.change(await screen.findByLabelText("Choose a file"), {
+    target: { files: [new File(["student_id\nA1"], "class.csv", { type: "text/csv" })] },
+  });
+  expect(await screen.findByText(/nothing you enter is sent or saved/)).toBeTruthy();
+  expect(sent.filter((s) => s.method !== "GET")).toEqual([]);
+});
+
 it("a class list shows what could not be used", async () => {
   await open("#/class-list", {
     "POST /batch/csv": {
