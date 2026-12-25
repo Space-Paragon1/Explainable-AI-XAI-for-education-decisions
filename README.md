@@ -1567,7 +1567,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-1,120 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,129 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1609,7 +1609,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_recourse.py` | 13 | The plan found is the cheapest of all; knock-on effects follow the graph; plans keep to what students can change and what students do; support first; robust plans convince the refits; effort and burden by hand |
 | `test_oversight.py` | 7 | Overruling needs a reason; any change to a past line shows; objections stay open until answered; many writers at once lose nothing |
 | `test_access.py` | 5 | Only hashes are stored; a revoked key stops working; students see only themselves; the request limit |
-| `test_narrative.py` | 51 | Texts in three languages pass their own checks; every kind of planted mistake is caught, and so is every kind of omission; a refused text gets one second chance; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
+| `test_narrative.py` | 60 | Texts in three languages pass their own checks; every kind of planted mistake is caught, and so is every kind of omission; a refused text gets one second chance; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
 | `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
 | `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
 | `test_screens.py` | 31 | What each screen may show to whom; a student's page has no score and always says that it is an estimate; the day's list holds still while an advisor works; trying a plan agrees with the plan; small groups withheld; the web app is served with its security policy; simulated students are always called that |
@@ -1648,7 +1648,7 @@ the diff before committing.
 | [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts; the public demonstration, built and visited |
 | [`docs.yml`](.github/workflows/docs.yml) | By hand | Publishes the documentation as a website |
 | [`release.yml`](.github/workflows/release.yml) | By hand | Checks the version numbers, tries the package, then publishes the release, on PyPI too if you ask ([how](docs/releasing.md)) |
-| [`trials.yml`](.github/workflows/trials.yml) | By hand | XAI-ED opened from two real versions of Moodle, and texts written by three open language models; not run yet |
+| [`trials.yml`](.github/workflows/trials.yml) | By hand | XAI-ED opened from two real versions of Moodle, and texts written by three open language models ([what came out](docs/pilot/text-ratings.md#what-three-models-did)) |
 
 Both install from `uv.lock` and fail if it is out of date with `pyproject.toml`.
 `make install` also sets up the pre-commit hooks (ruff, formatting, notebook output
@@ -1680,9 +1680,9 @@ What is missing mostly needs people, and is prepared: sessions with advisors
 ([guide](docs/pilot/usability-sessions.md), [texts](docs/pilot/materials.md)), native speakers for the
 Spanish and French texts ([what to check](docs/pilot/language-review.md)), and the study of whether
 explanations help advisors decide ([protocol](docs/study/protocol.md),
-[ethics application](docs/study/ethics-application.md), and `make study` runs it). The link from Canvas and
-Moodle is built but has only met a stand-in, and a language model can word the texts, but none has been tried. A
-[workflow](.github/workflows/trials.yml) that tries both for real is ready to be started. After that,
-[people have to judge](docs/pilot/text-ratings.md) the texts. The
+[ethics application](docs/study/ethics-application.md), and `make study` runs it). The link from a course page
+[works from a real Moodle](docs/operations.md#open-it-from-canvas-or-moodle), but nobody has tried it from a real
+Canvas. A language model can word the texts. Three were tried, and [people have to judge](docs/pilot/text-ratings.md)
+the texts of the best one before students read any. The
 [first release, the website and the demonstration](docs/releasing.md) are ready to be published. See
 [ROADMAP.md](ROADMAP.md).

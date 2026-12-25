@@ -101,10 +101,21 @@ With LTI 1.3, people open XAI-ED from their course page and need no key: the pla
 Students get their own page. Being a teacher in some course opens nothing. Staff who may see other people's
 students are listed in a file, with a role.
 
-**This has been tested against a stand-in, never against a real Canvas or Moodle.** Try it with invented
-students first. For Moodle a trial is ready: the workflow
+**It works from a real Moodle, versions 4.5 and 5.3 (tried on 25 Dec 2026). It has never been tried with a real
+Canvas.** In each Moodle, five invented people opened XAI-ED from the course page with Chrome:
+
+| Who | What happened |
+|---|---|
+| A student of the class | Got their own page; another student's page and the caseload stayed shut |
+| An advisor on the list | Got the caseload |
+| A teacher who is not on the list | Turned away |
+| A student of another class | Turned away |
+| A student without an ID number | Turned away |
+
+Moodle passed on no name and no e-mail address, and a launch could not be used twice. Both were new installations
+with one course. Yours has its own settings, so try it with invented students first. The workflow
 [`trials.yml`](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/master/.github/workflows/trials.yml),
-started by hand, sets up two real versions, and five people open XAI-ED there with a real browser.
+started by hand, repeats this trial.
 
 1. Write the file. The three `canvas` addresses below are the ones for
    [Canvas run by Instructure](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_launch_overview).
@@ -231,9 +242,17 @@ What keeps a mistake from reaching a student:
 Before you switch it on for students, [have people judge its texts](pilot/text-ratings.md). For anything
 else, write a function of your own and set `XAI_ED_NARRATIVE_WRITER=module:function`; the checks are the same.
 
-**No language model has been tried with this yet, only a stand-in that answers like one. Native speakers have
-not reviewed the Spanish and French.** A trial of three open models is ready:
-[the guide for raters](pilot/text-ratings.md#1-try-the-model) says how to start it.
+Three open models were tried on 25 Dec 2026, in English and on simulated students
+([results](pilot/text-ratings.md#what-three-models-did)). In short:
+
+- **For advisors, keep the template.** The models copied it, or did worse.
+- **For students, one of the three is worth rating:** `qwen2.5:7b` worded 19 of 20 texts itself.
+- **The checks are not enough on their own.** They had accepted some wrong statements. Those are now refused,
+  but there may be others.
+- **Allow for the time.** Without a graphics card a text typically took 14 to 107 seconds, depending on the model.
+  XAI-ED waits 30 before it uses the template. `XAI_ED_WRITER_TIMEOUT` changes that.
+
+**No person has rated the texts yet, and native speakers have not reviewed the Spanish and French.**
 
 ## A public demonstration
 

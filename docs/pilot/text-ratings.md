@@ -4,8 +4,8 @@ A computer checks every text a language model writes: is each factor in the expl
 direction, and is nothing important left out? It cannot tell whether a text is **clear, kind or useful**, or
 whether it could **hurt** somebody. People have to say that, before a student reads a word.
 
-**Nobody has rated any text yet, and no language model has been tried.** This page and the commands are
-ready for when you do.
+**Nobody has rated any text yet.** Three models have been tried ([what they did](#what-three-models-did)), so
+there are texts to rate.
 
 ## 1. Try the model
 
@@ -23,8 +23,33 @@ three open models on the same 20 simulated students, which takes an hour or more
 model did, and its files hold the texts. Unpack one into a folder and name it with `--folder` in the commands
 below.
 
-**If the template was used for more than one text in five, change the model first.** Rating its texts would
-waste people's time.
+**If the template was used for more than one text in five, or the model copied it, change the model first.**
+Rating its texts would waste people's time.
+
+### What three models did
+
+On 25 Dec 2026, for 20 simulated students, in English, on GitHub's machines without a graphics card:
+
+| Model | Reader | Accepted at once | After one correction | Template used instead | Copied the template | Typical time |
+|---|---|---|---|---|---|---|
+| `qwen2.5:7b` | student | 75% | 20% | 5% | 0% | 20 s |
+| `qwen2.5:7b` | advisor | 85% | 5% | 10% | 85% | 46 s |
+| `granite4:3b` | student | 100% | 0% | 0% | 90% | 14 s |
+| `granite4:3b` | advisor | 100% | 0% | 0% | 100% | 31 s |
+| `ministral-3:8b` | student | 15% | 35% | 50% | 0% | 62 s |
+| `ministral-3:8b` | advisor | 0% | 45% | 55% | 0% | 107 s |
+
+- **Only `qwen2.5:7b`, for students, is worth rating.** The smallest model copies the template, and
+  `ministral-3:8b` too often puts two factors in one sentence or leaves one out.
+- **For advisors no model is worth it.** Their text is a list of reasons, and the template already gives that.
+- **The checks had gaps, and may have more.** This was the second round. After the first, the checks were made to
+  refuse “their stress is lower” (no fact says how high it is) and “you have mastered the earlier topics”. In the
+  second, 5 of the 96 accepted texts still said something wrong or unfounded. Two told a student to use *more*
+  hints, when fewer are better. Three said how often or how long, such as “frequent practice quizzes”. All five
+  are refused now. The models have not been run again since, so the template would be used a little more often
+  than the table says: for `qwen2.5:7b` and students, for up to 3 texts in 20.
+- **Some accepted sentences promise more than anybody knows**, such as “which will help you in later courses”.
+  No check sees that. It is what raters are for.
 
 ## 2. Make the sheets
 

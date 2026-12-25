@@ -797,9 +797,10 @@ The second half needs people. Open:
   [invitation and consent](docs/pilot/materials.md), and `make pilot-session`, which sets one up;
 - human raters for the texts, and native speakers for the Spanish and French ones. Ready:
   [what to check](docs/pilot/language-review.md) and `make language-sheet`;
-- a language model has not been tried with the narrative checks (none is needed: templates are the default);
-- the link from Canvas and Moodle, built on 24 Dec 2026, must be registered with and tested on a real one.
-  For this and the language model, [a workflow](.github/workflows/trials.yml) is ready to be started;
+- a language model whose texts people have judged (none is needed: templates are the default). Three were tried on
+  25 Dec 2026, and one, for students only, is worth rating ([results](docs/pilot/text-ratings.md#what-three-models-did));
+- the link from Canvas and Moodle, built on 24 Dec 2026, works from two real versions of Moodle. Canvas needs
+  somebody who has one. [A workflow](.github/workflows/trials.yml) repeats this trial and the one of the models;
 - an accessibility audit by somebody who uses a screen reader. Checked so far, on all 17 pages of the web app and
   the study: an automated scan (axe) for WCAG 2.2 AA in a real browser, light and dark, from 1,280 pixels down to 320;
   contrast of at least 8:1 where the scan could not tell; colours that colour-blind readers can tell apart; and
@@ -819,13 +820,15 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 **Natural-language explanations**
 - [ ] LLM-generated narratives grounded **strictly** in the SHAP and recourse JSON.
   *Partly done:* any language model can be connected, also one on your own computer, and what it leaves out is
-  caught as well as what it gets wrong ([how](docs/operations.md#narratives)). No real model has been tried; a trial of three is ready to be started.
+  caught as well as what it gets wrong ([how](docs/operations.md#narratives)). Three real models were tried. They
+  got past the checks with a few wrong statements, which are refused now. No text has been judged by a person.
 - [x] Automatic faithfulness checks (every named factor and direction must match the attribution), reading-level control, multilingual output, and a template fallback.
-  All planted mistakes are caught. They are worded like the templates, which is the easy case; 13 freely
+  All planted mistakes are caught. They are worded like the templates, which is the easy case; 15 freely
   worded sentences are judged rightly too.
 - [ ] Evaluate with both automatic checks and human raters.
   *Partly done:* `xai-ed texts` tries a model, makes blinded sheets for raters and adds up what they say
-  ([guide](docs/pilot/text-ratings.md)). It needs a model and at least three people.
+  ([guide](docs/pilot/text-ratings.md)). The automatic half is done for three models; the other half needs at
+  least three people.
 
 **API v1**
 - [x] Versioned routes (`/v1`), typed response models, auth (API keys or OAuth2), rate limiting, request IDs.
@@ -836,9 +839,9 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 **Integration and operations**
 - [x] xAPI event ingestion (`xai-ed events`); validated CSV import.
 - [ ] An LTI 1.3 tool for Canvas and Moodle; Caliper events.
-  *Partly done:* both are built. The launch has been tested against a stand-in only
-  ([how to set it up](docs/operations.md#open-it-from-canvas-or-moodle)). A trial with two real versions of
-  Moodle is ready to be started; Canvas needs somebody who has one.
+  *Partly done:* both are built. On 25 Dec 2026 five invented people opened XAI-ED from a real Moodle 4.5 and 5.3,
+  and each got what they should ([how to set it up](docs/operations.md#open-it-from-canvas-or-moodle)). Canvas needs
+  somebody who has one.
 - [x] Monitoring for data, calibration, fairness and explanation drift (Evidently or custom), with a retraining policy and model versioning.
   `xai-ed monitor`. On simulated classes it raises a false alarm at most 5% of the time and always
   notices a device-loan programme. A poorer cohort passes, rightly: the model still fits it.
