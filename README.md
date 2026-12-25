@@ -1234,6 +1234,7 @@ the student's page is made for a phone, the others for a laptop or a tablet. An 
 
 | Area | Contents |
 |------|----------|
+| What is this? | For somebody who has never seen it: what it does, one invented student from estimate to decision, and the words on the other pages. A demonstration opens with it; elsewhere staff find it at the top right |
 | Advisor | Today's queue as tabs; for the open student why, what the school can do first and what is left for the student; the decision beside it, never chosen beforehand, with a reason when it goes against the model. The full record, week by week and with another plan to try. Objections to answer. A class list from a CSV, not saved |
 | Student | Next steps in plain words, in English, Spanish or French; where the school can help; what it is based on; a box to say what does not fit, and the answer. No score, label, rank or comparison, and nothing about stress; a device only as something the school can lend |
 | Equity | Who is harmed and how surely; what each remedy costs; whose effort the plans ask for; checks of new classes; how often advisors say no, and why. Groups only, and none too small |

@@ -20,7 +20,8 @@ decides.
   are refused. Please never enter anything about a real student.
 - The class is small, so numbers are rougher than in the paper.
 
-Change the area at the top right: advisor, equity officer or researcher.
+It opens with a page that says what it is. Then change the area at the top right: advisor, equity officer or
+researcher.
 
 Code, documentation and what this must not be used for:
 [github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions)

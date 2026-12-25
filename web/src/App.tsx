@@ -10,15 +10,17 @@ const Advisor = lazy(() => import("./advisor/Advisor"));
 const MyPage = lazy(() => import("./student/MyPage"));
 const Equity = lazy(() => import("./equity/Equity"));
 const Research = lazy(() => import("./research/Research"));
+const Welcome = lazy(() => import("./Welcome"));
 const Study = lazy(() => import("./study/Study"));
 const FromCourse = lazy(() => import("./FromCourse"));
 
 type Area = "advisor" | "student" | "equity" | "researcher";
-const HOME: Record<Exclude<Role, "admin" | "student">, string[]> = {
+export const HOME: Record<Exclude<Role, "admin" | "student">, string[]> = {
   advisor: ["caseload"],
   equity: ["equity", "harm"],
   researcher: ["research", "students"],
 };
+const WELCOME = ["welcome"];
 const AREA: Record<string, Area> = {
   caseload: "advisor",
   students: "advisor",
@@ -95,19 +97,22 @@ function leave(setMe: (me: null) => void) {
 function SignedIn({ me, leave }: { me: Me; leave: () => void }) {
   const [page = "", ...rest] = useRoute();
   const [exact, setExact] = useState(false);
-  const home = me.role === "admin" ? HOME.advisor : me.role === "student" ? [] : HOME[me.role];
+  const own = me.role === "admin" ? HOME.advisor : me.role === "student" ? [] : HOME[me.role];
+  const home = me.demo ? WELCOME : own; // visitors of a demonstration have never seen it
+  const welcome = page === "welcome" && me.role !== "student";
   const asked = AREA[page];
   const allowed =
     me.role === "student" ? "student" : me.role === "admin" || asked === me.role || (me.role === "advisor" && asked === "student");
   const area: Area | undefined = me.role === "student" ? "student" : allowed ? asked : undefined;
   useEffect(() => {
-    if (!area) go(...home);
-  }, [area, home]);
-  if (!area) return null;
+    if (!area && !welcome) go(...home);
+  }, [area, home, welcome]);
+  if (!area && !welcome) return null;
   const frame = { page, rest, tools: <Tools me={me} leave={leave} area={area} /> };
   return (
     <Session.Provider value={{ me, exact }}>
       <Suspense fallback={<Loading what="the page" />}>
+        {welcome && <Welcome tools={frame.tools} />}
         {area === "advisor" && <Advisor {...frame} setExact={setExact} />}
         {area === "student" && (
           <MyPage id={me.role === "student" ? me.student_id : (rest[0] ?? null)} leave={leave} />
@@ -119,11 +124,16 @@ function SignedIn({ me, leave }: { me: Me; leave: () => void }) {
   );
 }
 
-/** Sign out, and for an administrator the way to the other areas. */
-function Tools({ me, leave, area }: { me: Me; leave: () => void; area: Area }) {
+/** Sign out, what this is, and for an administrator the way to the other areas. */
+function Tools({ me, leave, area }: { me: Me; leave: () => void; area: Area | undefined }) {
   return (
     <>
-      {me.role === "admin" && (
+      {area && (
+        <a className="link" href={to(...WELCOME)}>
+          What is this?
+        </a>
+      )}
+      {area && me.role === "admin" && (
         <label className="row">
           Area
           <select
@@ -173,13 +183,15 @@ export function Top({
         Skip to the content
       </button>
       <strong className="brand">XAI-ED</strong>
-      <nav aria-label="Main">
-        {nav.map(([name, ...parts]) => (
-          <a key={name} href={to(...parts)} aria-current={parts[0] === at ? "page" : undefined}>
-            {name}
-          </a>
-        ))}
-      </nav>
+      {nav.length > 0 && (
+        <nav aria-label="Main">
+          {nav.map(([name, ...parts]) => (
+            <a key={name} href={to(...parts)} aria-current={parts[0] === at ? "page" : undefined}>
+              {name}
+            </a>
+          ))}
+        </nav>
+      )}
       <Simulated />
       <div className="tools">{children}</div>
     </header>

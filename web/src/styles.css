@@ -1423,6 +1423,79 @@ dl.words dt {
   font-weight: 600;
 }
 
+/* ── Welcome: the advisor's page, taken apart in the order in which things happen ─ */
+
+.welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding-top: 28px;
+}
+.welcome > header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 0 28px 36px;
+  font-size: 17px;
+}
+.welcome > header > * {
+  max-width: 680px;
+}
+.welcome h1 {
+  font-size: 44px;
+  line-height: 1.08;
+}
+.welcome > section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.welcome > section > h2 {
+  padding: 0 28px;
+}
+.welcome .sheet {
+  gap: 36px;
+  padding-inline: 28px;
+}
+.welcome .sheet > section {
+  gap: 14px;
+}
+.welcome .words {
+  grid-template-columns: 150px minmax(0, 76ch);
+  font-size: 16px;
+}
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border-bottom: 2px solid var(--ground);
+  font-size: 16px;
+}
+.steps > li {
+  flex: 1 1 320px;
+  min-width: 0;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.steps .support li {
+  min-height: 64px;
+}
+.areas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 16px 32px;
+  font-size: 16px;
+}
+.areas a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font: 700 21px/1.2 var(--display);
+}
+
 /* A laptop: the top bar stays on one line, so that the queue and the decision keep their room */
 @media (min-width: 1100px) and (max-width: 1400px) {
   .top {
@@ -1462,7 +1535,11 @@ dl.words dt {
   .top,
   .day,
   .under-top,
-  .tabs {
+  .tabs,
+  .welcome > header,
+  .welcome > section > h2,
+  .welcome .sheet,
+  .steps > li {
     padding-left: 16px;
     padding-right: 16px;
   }
@@ -1473,7 +1550,8 @@ dl.words dt {
   }
   h1,
   .title,
-  .full h1 {
+  .full h1,
+  .welcome h1 {
     font-size: 28px;
   }
   .state {
@@ -1484,7 +1562,8 @@ dl.words dt {
     padding: 28px 24px;
     gap: 24px;
   }
-  dl.words {
+  dl.words,
+  .welcome .words {
     grid-template-columns: 1fr;
     gap: 2px;
   }

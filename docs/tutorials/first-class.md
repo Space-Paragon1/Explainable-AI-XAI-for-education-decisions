@@ -38,6 +38,7 @@ XAI_ED_DATA_DIR=outputs/demo/data XAI_ED_OUTPUTS_DIR=outputs/demo/outputs make a
 
 Open <http://localhost:8000/app/>. You are an administrator here, so the switch **Area** at the top right shows
 you what each role sees.
+**What is this?** beside it explains the pages and their words with one invented student.
 
 ## 4. Be an advisor for five minutes
 
