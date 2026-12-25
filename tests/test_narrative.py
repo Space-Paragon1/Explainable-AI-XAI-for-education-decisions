@@ -19,6 +19,7 @@ from xai_ed.narrative import (
     narrate,
     problems,
     reading_grade,
+    request_for,
     template,
 )
 
@@ -99,6 +100,43 @@ def test_only_the_estimate_is_called_low_or_high(text, true):
     assert found == (
         [] if true else ["sentence 1: says how high stress_index is, which no fact does"]
     )
+
+
+@pytest.mark.parametrize(
+    "text, feature, true",
+    [
+        # Two real models wrote these about the same student; only one can be right
+        ("Try using hints less often.", "hint_usage_rate", True),
+        ("Try using hints more often.", "hint_usage_rate", False),
+        ("Focus more on your use of hints.", "hint_usage_rate", True),  # neither more nor less
+        ("Increase your study time.", "study_time_min", True),
+        ("Try fewer practice quizzes.", "quiz_attempts", False),
+        ("Usa las pistas más a menudo.", "hint_usage_rate", False),
+        ("Utilisez les indices moins souvent.", "hint_usage_rate", True),
+    ],
+)
+def test_advice_without_a_step_still_points_the_right_way(text, feature, true):
+    facts = Facts(flagged=False, helps=(), lowers=(feature,), actions=(), support=())
+    wrong = f"sentence 1: the change to {feature} goes the other way"
+    assert (wrong not in problems(_say(text, feature, "action"), facts, "student")) == true
+
+
+def test_the_writer_is_told_which_way_hints_go():
+    def rules(lowers):
+        facts = Facts(flagged=False, helps=(), lowers=lowers, actions=(), support=())
+        return " ".join(request_for(facts, "student", "en")["rules"])
+
+    assert "Fewer hints" in rules(("hint_usage_rate",))
+    assert "hints" not in rules(("attendance_rate",))
+
+
+def test_how_often_is_not_a_fact_either():
+    facts = Facts(flagged=False, helps=(), lowers=("quiz_attempts",), actions=(), support=())
+    for text, true in [
+        ("Their practice quizzes lower the estimate.", True),
+        ("Frequent practice quizzes lower the estimate.", False),  # they were few
+    ]:
+        assert (problems(_say(text, "quiz_attempts", "lowers"), facts, "advisor") == []) == true
 
 
 def test_a_strength_is_not_called_mastered():

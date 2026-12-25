@@ -27,6 +27,7 @@ from typing import Any, Literal
 import numpy as np
 
 from .config import FEATURE_COLUMNS, STRUCTURAL_FEATURES
+from .recourse import STUDENT_ACTIONS
 from .translator import describe_value
 
 logger = logging.getLogger("xai_ed.narrative")
@@ -96,11 +97,15 @@ BAD = r"lowers?|holds? you back|holding|hurts?|weak\w*|poor\w*|bad\w*|too (littl
 # How high something is. The facts say this of the estimate only, never of a factor
 _HIGH = r"low|lower|high|higher|reduced|elevated|baj[oa]s?|alt[oa]s?|bas|basse|faibles?|élevée?s?"
 LEVEL = rf"\b(?:is|are|was|were|es|son|está|están|est|sont) (?:\w+ )?(?:{_HIGH})\b"
-LEVEL_OF = (
-    rf"\b(?:{_HIGH}) (?:(?:levels?|amounts?|rates?|use|number) of |class |overall )?(?=(?:{{cue}}))"
-)
+_OFTEN = r"frequent|infrequent|rare|many|few|fewer|long|short"
+LEVEL_OF = rf"\b(?:{_HIGH}|{_OFTEN}) (?:(?:levels?|amounts?|rates?|use|number) of |class |overall )?(?=(?:{{cue}}))"
 OF_THE_ESTIMATE = r"estima\w+|probab\w+|chance"
 MASTERED = r"\bmastered\b|\bdominas\b|\bmaîtrise[sz]\b"  # the topics: nothing left to learn
+# Advice to do more or less of something ("focus more on" says neither)
+MORE = (
+    r"\b(rais(e|ing)|increas(e|ing)|more(?! on\b)|aumentar|más a menudo|augmenter|plus souvent)\b"
+)
+LESS = r"\b(lower|reduc(e|ing)|less|fewer|reducir|menos a menudo|réduire|moins souvent)\b"
 CLAUSE_ENDS = r"[.,;:]|\b(?:because|since|as|while|and|but)\b"
 # Never in a text for a student: labels, verdicts and the raw score
 FORBIDDEN = r"at[- ]risk|risk score|fail(s|ed|ing|ure)?\b|lazy|probabilit\w+|predict\w*|en riesgo|fracas\w+|suspen\w+|probabilidad|à risque|échec|échou\w+|probabilité"
@@ -456,12 +461,11 @@ def problems(
                 found.append(f"sentence {i}: the words point the other way for {feature}")
             if way != "action" and feature in CUES and says_how_high(text, feature):
                 found.append(f"sentence {i}: says how high {feature} is, which no fact does")
-            if way == "action" and feature in actions:
-                up = re.search(r"\b(raise|increase|more|aumentar|augmenter)\b", text, re.IGNORECASE)
-                down = re.search(
-                    r"\b(lower|reduce|less|fewer|reducir|réduire)\b", text, re.IGNORECASE
-                )
-                if (actions[feature] > 0 and down) or (actions[feature] < 0 and up):
+            if way == "action":
+                # Where no step was worked out, the way that a student can go still holds
+                wanted = actions.get(feature) or STUDENT_ACTIONS.get(feature, (0, 0))[0]
+                up, down = (re.search(p, text, re.IGNORECASE) for p in (MORE, LESS))
+                if (wanted > 0 and down) or (wanted < 0 and up):
                     found.append(f"sentence {i}: the change to {feature} goes the other way")
         loose = _numbers(text) - _allowed_numbers(facts, feature)
         if loose:
@@ -557,6 +561,11 @@ def request_for(facts: Facts, audience: Audience, language: str) -> dict[str, An
             "Use no number that is not in the facts, and name no factor that is not in them.",
             "Name each factor with the words given for it.",
             "Only the estimate is low or high. Never say how low or high a factor is.",
+            *(
+                ["Fewer hints are better. Never advise to use more of them."]
+                if "hint_usage_rate" in facts.lowers
+                else []
+            ),
             "Write no greeting, no opening and no close: they are added.",
             f"At most {MAX_WORDS} words and {MAX_ACTIONS} actions.",
             *(
