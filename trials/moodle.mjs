@@ -49,6 +49,7 @@ const said = (form) =>
 /** Signs in to Moodle, clicks on the link in the course and looks at what opens. */
 async function visit(browser, person, moodle) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  context.setDefaultTimeout(120_000); // the first page of a new Moodle took more than 30 seconds
   let form = null;
   context.on("request", (r) => {
     if (r.method() === "POST" && r.url() === `${TOOL}/lti/launch`) form = r.postData();
@@ -58,13 +59,13 @@ async function visit(browser, person, moodle) {
   await page.fill("#username", person.name);
   await page.fill("#password", person.password);
   await page.click("#loginbtn");
-  await page.waitForURL((url) => !url.pathname.startsWith("/login"));
+  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "commit" });
   await page.goto(`${moodle.issuer}/course/view.php?id=${moodle.course}`);
   // In the page itself: the list of contents beside it leads elsewhere. Moodle opens a new window.
   await page.locator("#region-main").getByRole("link", { name: "XAI-ED" }).first().click();
 
   let app;
-  for (const until = Date.now() + 30_000; !app; await page.waitForTimeout(100)) {
+  for (const until = Date.now() + 120_000; !app; await page.waitForTimeout(100)) {
     app = context.pages().find((p) => p.url().startsWith(`${TOOL}/app/`));
     if (!app && Date.now() > until) {
       const at = context.pages().map((p) => p.url());
@@ -129,7 +130,8 @@ async function visits() {
     claims = { ...claims, ...seen.claims };
   }
   await browser.close();
-  const given = Object.keys(claims).filter((c) => /name|email|picture/.test(c));
+  const extras = claims["https://purl.imsglobal.org/spec/lti/claim/ext"]; // a login name would be here
+  const given = Object.keys({ ...claims, ...extras }).filter((c) => /name|email|picture/.test(c));
   check(given.length === 0, `Moodle passed on ${given.join(", ")}, though it was told not to.`);
   const report = [
     `# Moodle ${moodle.version}`,
