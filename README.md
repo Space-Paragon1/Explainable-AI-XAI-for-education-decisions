@@ -585,6 +585,7 @@ XAI-ED/
 │   ├── reference.py         Write docs/reference/ from the code (`make reference`)
 │   ├── release.py           One version number in every file, or no release
 │   └── try_package.py       The built package in an empty environment (`make package`)
+├── trials/                  XAI-ED in a real Moodle, opened by five people with a real browser
 ├── demo/                    The public demonstration: its image, its small class, its invented decisions
 ├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
 ├── docs/                    Also a website: `make docs`, settings in mkdocs.yml
@@ -615,7 +616,7 @@ XAI-ED/
 │   ├── oversight/, audit/, monitoring/  Written while in use: decisions, requests, class checks. Back them up
 │   ├── figures/             The leaderboard, explanation quality and checks, effect curves, and figures saved by the notebooks
 │   └── report.md            Summary of the run
-├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility), docs.yml and release.yml (by hand)
+├── .github/workflows/       ci.yml (every push), nightly.yml (full run, reproducibility), docs.yml, release.yml and trials.yml (by hand)
 ├── Makefile                 Cached pipeline and dev tasks (`make help`)
 ├── pyproject.toml           Package, dependencies, ruff/mypy/pytest settings
 ├── uv.lock                  Exact versions of every dependency
@@ -1566,7 +1567,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-1,105 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,106 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1615,7 +1616,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_people.py` | 17 | A session with an advisor has the students its tasks need, its own log and one key; the usability score and the stop rule; notes that the log contradicts are named; the language sheet holds every sentence a student can read; notes about people are never committed |
 | `test_events.py` | 9 | An activity log adds up to the features, from xAPI and from Caliper; what a log cannot say stays empty; nothing after the prediction week is used; silent students stay in the list; voided and unusable statements |
 | `test_study.py` | 26 | Each wrong case has right ones with the same estimate; the software's view and the truth only come when it is their turn; a preview never counts; conditions stay balanced; the analysis finds effects that are there, and false alarms are as rare as promised |
-| `test_lti.py` | 50 | A launch lets in the right person once; forged, changed, old, repeated and borrowed statements are turned away, and so is anybody who is not listed; visits end; with this link set up nothing is open |
+| `test_lti.py` | 51 | A launch lets in the right person once; forged, changed, old, repeated and borrowed statements are turned away, and so is anybody who is not listed; visits end; with this link set up nothing is open |
 | `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
 | `test_docs.py` | 49 | Every link and heading in the documentation exists; the reference pages say what the code says; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
 | `test_writer.py` | 33 | The language model's address must be safe and its key never shown; what is sent holds no name or ID; answers in odd shapes are read or refused; a slow, broken or silent server means the template |
@@ -1647,6 +1648,7 @@ the diff before committing.
 | [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts; the public demonstration, built and visited |
 | [`docs.yml`](.github/workflows/docs.yml) | By hand | Publishes the documentation as a website |
 | [`release.yml`](.github/workflows/release.yml) | By hand | Checks the version numbers, tries the package, then publishes the release, on PyPI too if you ask ([how](docs/releasing.md)) |
+| [`trials.yml`](.github/workflows/trials.yml) | By hand | XAI-ED opened from two real versions of Moodle, and texts written by three open language models; not run yet |
 
 Both install from `uv.lock` and fail if it is out of date with `pyproject.toml`.
 `make install` also sets up the pre-commit hooks (ruff, formatting, notebook output
@@ -1679,7 +1681,8 @@ What is missing mostly needs people, and is prepared: sessions with advisors
 Spanish and French texts ([what to check](docs/pilot/language-review.md)), and the study of whether
 explanations help advisors decide ([protocol](docs/study/protocol.md),
 [ethics application](docs/study/ethics-application.md), and `make study` runs it). The link from Canvas and
-Moodle is built but has only met a stand-in: it needs a real platform to be tested against. A language model can
-word the texts, but none has been tried, and [people have to judge](docs/pilot/text-ratings.md) what it writes. The
+Moodle is built but has only met a stand-in, and a language model can word the texts, but none has been tried. A
+[workflow](.github/workflows/trials.yml) that tries both for real is ready to be started. After that,
+[people have to judge](docs/pilot/text-ratings.md) the texts. The
 [first release, the website and the demonstration](docs/releasing.md) are ready to be published. See
 [ROADMAP.md](ROADMAP.md).

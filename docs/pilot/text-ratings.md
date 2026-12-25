@@ -16,8 +16,15 @@ xai-ed texts try --students 20
 ```
 
 This says how often the model's text was right at once, right after one correction, or replaced by the
-template, and why. **If the template was used for more than one text in five, change the model first.** Rating
-its texts would waste people's time.
+template, and why.
+
+**Without a model on your computer:** on GitHub, open *Actions*, *Trials* and *Run workflow*. Machines there try
+three open models on the same 20 simulated students, which takes an hour or more. The run's page says how each
+model did, and its files hold the texts. Unpack one into a folder and name it with `--folder` in the commands
+below.
+
+**If the template was used for more than one text in five, change the model first.** Rating its texts would
+waste people's time.
 
 ## 2. Make the sheets
 

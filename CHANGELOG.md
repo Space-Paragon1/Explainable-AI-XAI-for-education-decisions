@@ -25,6 +25,7 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
 - A language model can word the texts: one on your own computer or any server with the common chat format. Its
   text is checked for wrong and for missing facts, may be corrected once, and gives way to the template. No model
   has been tried yet.
+- A workflow, started by hand, that tries both for real: two versions of Moodle and three open language models.
 - `xai-ed texts`: try such a model on a class, make sheets for people who judge the texts, and add up what they say.
 - A demonstration mode in which visitors can look and nothing is saved (`make demo`), with the files to publish it.
 - A page that says what this is, in plain words, with one invented student. A demonstration opens with it.

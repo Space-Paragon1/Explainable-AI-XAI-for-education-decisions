@@ -4,6 +4,8 @@ only as far as it should. ``scripts/lti_platform.py`` plays the platform, over r
 """
 
 import json
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -293,6 +295,25 @@ def test_mistakes_in_the_file_are_named(platform, tmp_path, change, says):
         Registration.read(path)
     with pytest.raises(LaunchError, match="no file"):
         Registration.read(tmp_path / "none.json")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_the_trial_with_a_real_moodle_writes_a_file_that_can_be_read(tmp_path):
+    def trial(*args):
+        script = Path(__file__).parents[1] / "trials" / "moodle.mjs"
+        subprocess.run(["node", script, *args], check=True, timeout=60)
+
+    splits = tmp_path / "splits.json"
+    splits.write_text(json.dumps({"test_ids": ["S1", "S2"]}))
+    trial("people", tmp_path, splits)
+    people = json.loads((tmp_path / "people.json").read_text())
+    assert [p["number"] for p in people if p["ends"] == "student"] == ["S1"]
+    chosen = {"issuer": "http://localhost:8080", "client_id": "aB3", "deployment": "1"}
+    (tmp_path / "moodle.json").write_text(json.dumps(chosen))
+    trial("register", tmp_path)
+    [moodle] = Registration.read(tmp_path / "lti.json").platforms
+    listed = {p["number"] for p in people if p["ends"] == "advisor"}
+    assert moodle.client_id == "aB3" and set(moodle.staff) == listed
 
 
 def test_the_command_says_what_to_enter_and_whether_it_works(

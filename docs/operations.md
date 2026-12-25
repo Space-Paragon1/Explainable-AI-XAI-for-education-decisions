@@ -102,11 +102,15 @@ Students get their own page. Being a teacher in some course opens nothing. Staff
 students are listed in a file, with a role.
 
 **This has been tested against a stand-in, never against a real Canvas or Moodle.** Try it with invented
-students first.
+students first. For Moodle a trial is ready: the workflow
+[`trials.yml`](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/master/.github/workflows/trials.yml),
+started by hand, sets up two real versions, and five people open XAI-ED there with a real browser.
 
 1. Write the file. The three `canvas` addresses below are the ones for
    [Canvas run by Instructure](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_launch_overview).
-   Everything else, and all of it for Moodle or your own Canvas, comes from the platform's administrator:
+   Everything else, and all of it for your own Canvas, comes from the platform's administrator. For a Moodle at
+   `https://moodle.example.edu`, that address is the `issuer`, the `login_url` is `/mod/lti/auth.php` there and
+   the `keys_url` is `/mod/lti/certs.php`; the tool's details in Moodle show the client ID and the deployment ID:
 
 ```json
 {
@@ -137,7 +141,8 @@ xai-ed lti
 
 **Who is who.** A person is the number that the platform passes on from the student information system
 (`lis.person_sourcedid`). It must be the `student_id` of the class list; staff are listed by the same number. In
-Canvas, the tool's privacy level must let it through: `name_only` or `public`, not `anonymous`. XAI-ED stores no name. If
+Canvas, the tool's privacy level must let it through: `name_only` or `public`, not `anonymous`. In Moodle, it is the
+**ID number** in a person's profile, and the tool needs neither names nor e-mail addresses. XAI-ED stores no name. If
 your platform cannot send it, set `"number_from": "custom"` and add the parameter `student_id` to the tool, but
 only where teachers cannot change that parameter: they could enter another student's number. Staff are then
 listed by the platform's own name for their account, never by that parameter. If somebody is turned away, the
@@ -227,7 +232,8 @@ Before you switch it on for students, [have people judge its texts](pilot/text-r
 else, write a function of your own and set `XAI_ED_NARRATIVE_WRITER=module:function`; the checks are the same.
 
 **No language model has been tried with this yet, only a stand-in that answers like one. Native speakers have
-not reviewed the Spanish and French.**
+not reviewed the Spanish and French.** A trial of three open models is ready:
+[the guide for raters](pilot/text-ratings.md#1-try-the-model) says how to start it.
 
 ## A public demonstration
 

@@ -1,0 +1,178 @@
+name: Trials
+
+# What no test here can say: does a real Moodle open XAI-ED, and how well do real language models
+# word the texts? Started by hand (Actions, Trials, Run workflow): it downloads several gigabytes
+# and takes an hour or more. Nothing from it is published; the results are kept with the run.
+on:
+  workflow_dispatch:
+    inputs:
+      moodle:
+        description: Versions of Moodle, as branches of moodle/moodle ([] for none)
+        default: '["MOODLE_405_STABLE", "MOODLE_503_STABLE"]'
+      models:
+        description: Language models, as Ollama names them ([] for none)
+        default: '["ministral-3:8b", "qwen2.5:7b", "granite4:3b"]'
+      students:
+        description: How many simulated students each model writes about
+        default: "20"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash  # with pipefail
+
+env:
+  UV_LOCKED: "1"
+  MPLBACKEND: Agg
+
+jobs:
+  moodle:
+    name: Opened from ${{ matrix.version }}
+    if: inputs.moodle != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(inputs.moodle) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FOLDER: ${{ github.workspace }}/outputs/trial
+      SITE: http://localhost:8080  # another host than the tool's, as at a university
+      TOOL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: moodle/moodle
+          ref: ${{ matrix.version }}
+          path: moodle
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: uv sync --all-extras --group dev
+
+      - name: A small class, the web app and the people in the course
+        run: |
+          make web demo-class PYTHON=.venv/bin/python
+          mkdir -p "$FOLDER"
+          node trials/moodle.mjs people "$FOLDER" outputs/demo/outputs/splits.json
+
+      - name: An empty Moodle
+        run: |
+          # From 5.1 on, Moodle's source comes without the libraries it needs
+          if [ -d moodle/public ]; then
+            composer install --working-dir=moodle --no-dev --no-interaction --ignore-platform-reqs
+          fi
+          chmod a+w moodle  # Moodle writes its config.php there
+          docker network create trial
+          docker run -d --name db --network trial -e POSTGRES_USER=moodle -e POSTGRES_PASSWORD=moodle postgres:17
+          docker run -d --name moodle --network trial -p 8080:80 -v "$PWD/moodle:/var/www/html" \
+            -v "$PWD/trials:/trials:ro" moodlehq/moodle-php-apache:8.3
+          timeout 60 bash -c 'until docker exec db pg_isready --host 127.0.0.1; do sleep 1; done'
+          docker exec -u www-data moodle php /var/www/html/admin/cli/install.php \
+            --non-interactive --agree-license --wwwroot="$SITE" --dataroot=/var/www/moodledata \
+            --dbtype=pgsql --dbhost=db --dbname=moodle --dbuser=moodle --dbpass=moodle \
+            --fullname="A university" --shortname=university \
+            --adminpass="$(openssl rand -hex 16)" --adminemail=admin@example.com
+
+      - name: A course with XAI-ED in it
+        run: |
+          docker exec -i -u www-data moodle php /trials/moodle_setup.php "$TOOL" \
+            < "$FOLDER/people.json" | tee /dev/stderr | tail -n 1 > "$FOLDER/moodle.json"
+          node trials/moodle.mjs register "$FOLDER"
+
+      - name: XAI-ED
+        run: |
+          export XAI_ED_LTI_FILE="$FOLDER/lti.json"
+          export XAI_ED_DATA_DIR="$PWD/outputs/demo/data" XAI_ED_OUTPUTS_DIR="$PWD/outputs/demo/outputs"
+          .venv/bin/xai-ed lti
+          .venv/bin/python -m uvicorn app:app --port 8000 > "$RUNNER_TEMP/xai-ed.log" 2>&1 &
+          curl --fail --silent --retry 30 --retry-delay 2 --retry-all-errors "$TOOL/readyz"
+
+      - name: Five people open it with Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts playwright-core@1.66.1
+          export PLAYWRIGHT="$RUNNER_TEMP/browser/node_modules/playwright-core/index.mjs"
+          node trials/moodle.mjs visit "$FOLDER"
+
+      - if: always()
+        run: |
+          cat "$FOLDER/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "$RUNNER_TEMP/xai-ed.log" || true
+      - if: failure()
+        run: docker logs --tail 100 moodle
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.version }}
+          path: |
+            outputs/trial/report.md
+            outputs/trial/*.png
+
+  texts:
+    name: Texts by ${{ matrix.model }}
+    if: inputs.models != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(inputs.models) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      MODEL: ${{ matrix.model }}
+      STUDENTS: ${{ inputs.students }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --all-extras --group dev
+      - name: A small class
+        run: make demo-class PYTHON=.venv/bin/python
+
+      - name: The language model, on this machine
+        env:
+          VERSION: 0.40.26
+          SHA256: af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --output server.tar.zst \
+            "https://github.com/ollama/ollama/releases/download/v$VERSION/ollama-linux-amd64.tar.zst"
+          echo "$SHA256  server.tar.zst" | sha256sum --check
+          mkdir server
+          tar --extract --zstd --file server.tar.zst --directory server --exclude='*cuda*'
+          rm server.tar.zst
+          server/bin/ollama serve > server.log 2>&1 &
+          curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://localhost:11434/api/version
+          server/bin/ollama pull "$MODEL" > pull.log 2>&1 || { tail -c 500 pull.log; exit 1; }
+
+      - name: Have the texts written
+        env:
+          XAI_ED_WRITER_URL: http://localhost:11434/v1
+          XAI_ED_WRITER_MODEL: ${{ matrix.model }}
+          XAI_ED_WRITER_TIMEOUT: "600"  # there is no graphics card here
+          XAI_ED_WRITER_OPTIONS: '{"temperature": 0, "seed": 1}'
+        run: |
+          export XAI_ED_DATA_DIR="$PWD/outputs/demo/data" XAI_ED_OUTPUTS_DIR="$PWD/outputs/demo/outputs"
+          .venv/bin/xai-ed texts try --students "$STUDENTS"
+
+      - id: results
+        if: always()
+        run: |
+          echo "name=texts-${MODEL//[^a-zA-Z0-9.-]/-}" >> "$GITHUB_OUTPUT"
+          { echo "# $MODEL"; cat outputs/demo/outputs/texts/trial.md; } >> "$GITHUB_STEP_SUMMARY" || true
+      - if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/server.log"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.results.outputs.name }}
+          path: outputs/demo/outputs/texts
