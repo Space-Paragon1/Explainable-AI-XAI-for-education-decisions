@@ -46,26 +46,40 @@ function register() {
 const said = (form) =>
   JSON.parse(Buffer.from(new URLSearchParams(form).get("id_token").split(".")[1], "base64url"));
 
+/**
+ * Moodle rebuilds its password field a moment after the page has opened, and what was typed is lost.
+ * The first visit to a new Moodle is slow enough for that to happen, so this tries again.
+ */
+async function signIn(page, person, moodle) {
+  for (let left = 3; left > 0; left--) {
+    await page.goto(`${moodle.issuer}/login/index.php`);
+    await page.fill("#username", person.name);
+    await page.fill("#password", person.password);
+    await page.click("#loginbtn");
+    const inside = await page.waitForFunction(
+      () => (location.pathname.startsWith("/login") ? document.querySelector("#loginerrormessage") && "no" : "yes"),
+    );
+    if ((await inside.jsonValue()) === "yes") return;
+    console.log(`Moodle did not take the password of the ${person.name}.`);
+  }
+  throw new Error("Moodle refused the name and password three times.");
+}
+
 /** Signs in to Moodle, clicks on the link in the course and looks at what opens. */
 async function visit(browser, person, moodle) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
-  context.setDefaultTimeout(120_000); // the first page of a new Moodle took more than 30 seconds
   let form = null;
   context.on("request", (r) => {
     if (r.method() === "POST" && r.url() === `${TOOL}/lti/launch`) form = r.postData();
   });
   const page = await context.newPage();
-  await page.goto(`${moodle.issuer}/login/index.php`);
-  await page.fill("#username", person.name);
-  await page.fill("#password", person.password);
-  await page.click("#loginbtn");
-  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { waitUntil: "commit" });
+  await signIn(page, person, moodle);
   await page.goto(`${moodle.issuer}/course/view.php?id=${moodle.course}`);
   // In the page itself: the list of contents beside it leads elsewhere. Moodle opens a new window.
   await page.locator("#region-main").getByRole("link", { name: "XAI-ED" }).first().click();
 
   let app;
-  for (const until = Date.now() + 120_000; !app; await page.waitForTimeout(100)) {
+  for (const until = Date.now() + 30_000; !app; await page.waitForTimeout(100)) {
     app = context.pages().find((p) => p.url().startsWith(`${TOOL}/app/`));
     if (!app && Date.now() > until) {
       const at = context.pages().map((p) => p.url());
