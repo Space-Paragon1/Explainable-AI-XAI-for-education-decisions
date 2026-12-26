@@ -119,6 +119,7 @@ T: dict[str, dict[str, str]] = {
         "action_up": "Aim to raise {your} {x} from {a} to {b}.",
         "action_down": "Aim to lower {your} {x} from {a} to {b}.",
         "one_step": "One good next step is to focus on {your} {x}.",
+        "one_step_hints": "One good next step is to try each problem on your own first, then check a hint.",
         "support": "Your school can help too: ask about {x}.",
         "close": "This is an estimate, not a judgement about you. If it does not fit your situation, please say so.",
         "adv_open": "P(mastery) {p}, threshold {t}: {verdict}.",
@@ -139,6 +140,7 @@ T: dict[str, dict[str, str]] = {
         "action_up": "Intenta aumentar {your} {x} de {a} a {b}.",
         "action_down": "Intenta reducir {your} {x} de {a} a {b}.",
         "one_step": "Un buen siguiente paso es centrarte en {your} {x}.",
+        "one_step_hints": "Un buen siguiente paso es intentar primero cada problema por tu cuenta y después mirar una pista.",
         "support": "Tu centro también puede ayudar: pregunta por {x}.",
         "close": "Esto es una estimación, no un juicio sobre ti. Si no refleja tu situación, dilo, por favor.",
         "adv_open": "P(dominio) {p}, umbral {t}: {verdict}.",
@@ -159,6 +161,7 @@ T: dict[str, dict[str, str]] = {
         "action_up": "Essayez d'augmenter {your} {x} de {a} à {b}.",
         "action_down": "Essayez de réduire {your} {x} de {a} à {b}.",
         "one_step": "Une bonne prochaine étape : vous concentrer sur {your} {x}.",
+        "one_step_hints": "Une bonne prochaine étape : essayer d'abord chaque problème par vous-même, puis consulter les indices.",
         "support": "Votre établissement peut aussi aider : renseignez-vous sur {x}.",
         "close": "C'est une estimation, pas un jugement sur vous. Si elle ne reflète pas votre situation, dites-le.",
         "adv_open": "P(maîtrise) {p}, seuil {t} : {verdict}.",
@@ -351,7 +354,9 @@ def template(facts: Facts, audience: Audience, language: str = "en") -> list[dic
         out.append(_claim(_aim(f, a, b, language, up=b > a), f, "action"))
     if not facts.actions and facts.lowers:
         f = facts.lowers[0]
-        text = t["one_step"].format(your=YOUR[language][f in PLURAL], x=names[f])
+        # “Focus on your use of hints” could be read as “use more of them”
+        key = "one_step_hints" if f == "hint_usage_rate" else "one_step"
+        text = t[key].format(your=YOUR[language][f in PLURAL], x=names[f])
         out.append(_claim(text, f, "action"))
     if support:
         out.append(_claim(t["support"].format(x=joined)))

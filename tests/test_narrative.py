@@ -130,6 +130,17 @@ def test_the_writer_is_told_which_way_hints_go():
     assert "hints" not in rules(("attendance_rate",))
 
 
+@pytest.mark.parametrize(
+    "language, own_way", [("en", "on your own"), ("es", "por tu cuenta"), ("fr", "par vous-même")]
+)
+def test_the_step_on_hints_cannot_be_read_as_use_more(language, own_way):
+    facts = Facts(flagged=False, helps=(), lowers=("hint_usage_rate",), actions=(), support=())
+    claims = template(facts, "student", language)
+    step = next(c["text"] for c in claims if c["direction"] == "action")
+    assert own_way in step
+    assert problems(claims, facts, "student", language) == []
+
+
 def test_how_often_is_not_a_fact_either():
     facts = Facts(flagged=False, helps=(), lowers=("quiz_attempts",), actions=(), support=())
     for text, true in [

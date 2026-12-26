@@ -1567,7 +1567,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-1,129 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,132 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1609,7 +1609,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_recourse.py` | 13 | The plan found is the cheapest of all; knock-on effects follow the graph; plans keep to what students can change and what students do; support first; robust plans convince the refits; effort and burden by hand |
 | `test_oversight.py` | 7 | Overruling needs a reason; any change to a past line shows; objections stay open until answered; many writers at once lose nothing |
 | `test_access.py` | 5 | Only hashes are stored; a revoked key stops working; students see only themselves; the request limit |
-| `test_narrative.py` | 60 | Texts in three languages pass their own checks; every kind of planted mistake is caught, and so is every kind of omission; a refused text gets one second chance; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
+| `test_narrative.py` | 63 | Texts in three languages pass their own checks; every kind of planted mistake is caught, and so is every kind of omission; a refused text gets one second chance; students read no score, circumstance or label; a writer that fails or invents is replaced by the template |
 | `test_casework.py` | 31 | Order and capacity of the caseload; class lists with every mistake named; no formula in an export; monitoring stays quiet about chance and notices a change; PDFs |
 | `test_api_v1.py` | 30 | Every address with every role; batches, jobs, decisions and objections; request IDs, limits, audit; the old addresses still answer the same |
 | `test_screens.py` | 31 | What each screen may show to whom; a student's page has no score and always says that it is an estimate; the day's list holds still while an advisor works; trying a plan agrees with the plan; small groups withheld; the web app is served with its security policy; simulated students are always called that |
