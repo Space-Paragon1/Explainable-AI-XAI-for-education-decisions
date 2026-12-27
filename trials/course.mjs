@@ -103,16 +103,36 @@ async function signIn(page, person, site, { title, signIn: form }) {
   throw new Error(`${title} refused the name and password three times.`);
 }
 
-/** Signs in to the platform, clicks on the link in the course and looks at what opens. */
-async function visit(browser, person, { platform, site, course }) {
+/** Goes there in a browser of their own. If that stops, says where, and what was still on its way. */
+async function visit(browser, person, chosen) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  const waiting = new Set();
+  context.on("request", (r) => waiting.add(r));
+  for (const over of ["requestfinished", "requestfailed"]) context.on(over, (r) => waiting.delete(r));
+  try {
+    return await open(context, person, chosen);
+  } catch (e) {
+    const bare = (url) => url.split(/[?#]/)[0]; // what follows can hold a ticket
+    console.log(`The ${person.name} stopped. Open: ${context.pages().map((p) => bare(p.url())).join(" ")}`);
+    console.log(`Still on its way: ${[...waiting].map((r) => bare(r.url())).join(" ") || "nothing"}`);
+    const last = context.pages().at(-1);
+    await last?.screenshot({ path: join(folder, `${person.name}-stopped.png`), timeout: 5000 }).catch(() => {});
+    throw e;
+  } finally {
+    await context.close();
+  }
+}
+
+/** Signs in to the platform, clicks on the link in the course and looks at what opens. */
+async function open(context, person, { platform, site, course }) {
   let form = null;
   context.on("request", (r) => {
     if (r.method() === "POST" && r.url() === `${TOOL}/lti/launch`) form = r.postData();
   });
   const page = await context.newPage();
   await signIn(page, person, site, platforms[platform]);
-  await page.goto(site + platforms[platform].course + course);
+  // Not until everything on the page has loaded: Canvas's course page does not get there in 30 seconds
+  await page.goto(site + platforms[platform].course + course, { waitUntil: "commit" });
   // It opens in a new window
   await page.locator(platforms[platform].link).getByRole("link", { name: "XAI-ED" }).first().click();
 
@@ -150,7 +170,6 @@ async function visit(browser, person, { platform, site, course }) {
     });
     seen.again = again.headers().location.split("/problem/")[1] ?? "let in";
   }
-  await context.close();
   return seen;
 }
 

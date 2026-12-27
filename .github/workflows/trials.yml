@@ -207,8 +207,8 @@ jobs:
       - *report
       - if: failure()
         run: |
-          docker logs --tail 50 canvas
-          docker exec canvas tail -n 200 log/production.log
+          docker logs canvas 2>&1 | grep -E '"(GET|POST) /(login|courses|api/lti)' | cut -c1-200 | tail -n 60 || true
+          docker exec canvas grep -E 'Started|Completed|Error|FATAL' log/production.log | cut -c1-300 | tail -n 100
       - if: always()
         uses: actions/upload-artifact@v4
         with:
