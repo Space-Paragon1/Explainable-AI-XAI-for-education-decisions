@@ -803,9 +803,6 @@ The second half needs people. Open:
   [what to check](docs/pilot/language-review.md) and `make language-sheet`;
 - a language model whose texts people have judged (none is needed: templates are the default). Three were tried on
   25 Dec 2026, and one, for students only, is worth rating ([results](docs/pilot/text-ratings.md#what-three-models-did));
-- the link from Canvas and Moodle, built on 24 Dec 2026, works from two real versions of Moodle. For
-  Canvas, [the workflow](.github/workflows/trials.yml) that repeats this trial can now build one from its source;
-  that part has not been run yet;
 - an accessibility audit by somebody who uses a screen reader. Checked so far, on all 17 pages of the web app and
   the study: an automated scan (axe) for WCAG 2.2 AA in a real browser, light and dark, from 1,280 pixels down to 320;
   contrast of at least 8:1 where the scan could not tell; colours that colour-blind readers can tell apart; and
@@ -843,10 +840,11 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 
 **Integration and operations**
 - [x] xAPI event ingestion (`xai-ed events`); validated CSV import.
-- [ ] An LTI 1.3 tool for Canvas and Moodle; Caliper events.
-  *Partly done:* both are built. On 25 Dec 2026 five invented people opened XAI-ED from a real Moodle 4.5 and 5.3,
-  and each got what they should ([how to set it up](docs/operations.md#open-it-from-canvas-or-moodle)). The same trial
-  with a Canvas built from its source is written, but has not been run.
+- [x] An LTI 1.3 tool for Canvas and Moodle; Caliper events.
+  Five invented people opened XAI-ED from a real Moodle 4.5 and 5.3 (25 Dec 2026) and from a Canvas built from its
+  source (27 Dec 2026), and each got what they should
+  ([how to set it up](docs/operations.md#open-it-from-canvas-or-moodle)). All three were new installations; no
+  university has tried it with its own.
 - [x] Monitoring for data, calibration, fairness and explanation drift (Evidently or custom), with a retraining policy and model versioning.
   `xai-ed monitor`. On simulated classes it raises a false alarm at most 5% of the time and always
   notices a device-loan programme. A poorer cohort passes, rightly: the model still fits it.

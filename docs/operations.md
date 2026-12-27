@@ -101,8 +101,9 @@ With LTI 1.3, people open XAI-ED from their course page and need no key: the pla
 Students get their own page. Being a teacher in some course opens nothing. Staff who may see other people's
 students are listed in a file, with a role.
 
-**It works from a real Moodle, versions 4.5 and 5.3 (tried on 25 Dec 2026). It has never been tried with a real
-Canvas.** In each Moodle, five invented people opened XAI-ED from the course page with Chrome:
+**It works from a real Moodle, versions 4.5 and 5.3 (tried on 25 Dec 2026), and from a real Canvas, built from its
+source as of 20 May 2026 (tried on 27 Dec 2026).** In each of the three, five invented people opened XAI-ED from the
+course page with Chrome:
 
 | Who | What happened |
 |---|---|
@@ -112,11 +113,13 @@ Canvas.** In each Moodle, five invented people opened XAI-ED from the course pag
 | A student of another class | Turned away |
 | A student without an ID number | Turned away |
 
-Moodle passed on no name and no e-mail address, and a launch could not be used twice. Both were new installations
-with one course. Yours has its own settings, so try it with invented students first. The workflow
+A launch could not be used twice. Moodle passed on no name and no e-mail address. Canvas passed on the name but no
+e-mail address, and the name did not turn up in XAI-ED's log or files.
+
+All three were new installations with one course. The Canvas that Instructure runs for universities has not been
+tried. Yours has its own settings, so try it with invented students first. The workflow
 [`trials.yml`](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/master/.github/workflows/trials.yml),
-started by hand, repeats this trial. It can also build a Canvas from its source and do the same there; that part has
-not been run yet.
+started by hand, repeats this trial.
 
 1. Write the file. The three `canvas` addresses below are the ones for
    [Canvas run by Instructure](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_launch_overview).

@@ -20,14 +20,14 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
   invitation, a consent sheet and a draft of the ethics application.
 - The software for the study with advisors: `make study-new`, `make study`, and the analysis that the
   protocol fixes, with the number of people each hypothesis needs.
-- Opening XAI-ED from Canvas or Moodle (LTI 1.3), tried with a real Moodle 4.5 and 5.3, not with a real
-  Canvas. API version 4.2.
+- Opening XAI-ED from Canvas or Moodle (LTI 1.3), tried with a real Moodle 4.5 and 5.3 and
+  with a Canvas built from its source. API version 4.2.
 - Class lists from a Caliper log.
 - A language model can word the texts: one on your own computer or any server with the common chat format. Its
   text is checked for wrong and for missing facts, may be corrected once, and gives way to the template. Three
   open models were tried; one, for students only, is worth having people judge.
-- A workflow, started by hand, that repeats both trials: two versions of Moodle and three open language models.
-  It can also build a Canvas from its source and try that; this part has not been run yet.
+- A workflow, started by hand, that repeats these trials: two versions of Moodle, a Canvas built from its source
+  and three open language models.
 - Whether missing records treat groups alike, and whether that depends on how the gaps come about.
 - `xai-ed texts`: try such a model on a class, make sheets for people who judge the texts, and add up what they say.
 - A demonstration mode in which visitors can look and nothing is saved (`make demo`), with the files to publish it.

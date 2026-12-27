@@ -1684,7 +1684,7 @@ the diff before committing.
 | [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts; the public demonstration, built and visited |
 | [`docs.yml`](.github/workflows/docs.yml) | By hand | Publishes the documentation as a website |
 | [`release.yml`](.github/workflows/release.yml) | By hand | Checks the version numbers, tries the package, then publishes the release, on PyPI too if you ask ([how](docs/releasing.md)) |
-| [`trials.yml`](.github/workflows/trials.yml) | By hand | XAI-ED opened from two real versions of Moodle and from a Canvas built from its source (that part has not been run yet), and texts written by three open language models ([what came out](docs/pilot/text-ratings.md#what-three-models-did)) |
+| [`trials.yml`](.github/workflows/trials.yml) | By hand | XAI-ED opened from two real versions of Moodle and from a Canvas built from its source, and texts written by three open language models ([what came out](docs/pilot/text-ratings.md#what-three-models-did)) |
 
 Both install from `uv.lock` and fail if it is out of date with `pyproject.toml`.
 `make install` also sets up the pre-commit hooks (ruff, formatting, notebook output
@@ -1717,8 +1717,8 @@ What is missing mostly needs people, and is prepared: sessions with advisors
 Spanish and French texts ([what to check](docs/pilot/language-review.md)), and the study of whether
 explanations help advisors decide ([protocol](docs/study/protocol.md),
 [ethics application](docs/study/ethics-application.md), and `make study` runs it). The link from a course page
-[works from a real Moodle](docs/operations.md#open-it-from-canvas-or-moodle), but nobody has tried it from a real
-Canvas. A language model can word the texts. Three were tried, and [people have to judge](docs/pilot/text-ratings.md)
-the texts of the best one before students read any. The
+[works from a real Moodle and a real Canvas](docs/operations.md#open-it-from-canvas-or-moodle), both newly
+installed; no university has tried it with its own. A language model can word the texts. Three were tried, and
+[people have to judge](docs/pilot/text-ratings.md) the texts of the best one before students read any. The
 [first release, the website and the demonstration](docs/releasing.md) are ready to be published. See
 [ROADMAP.md](ROADMAP.md).

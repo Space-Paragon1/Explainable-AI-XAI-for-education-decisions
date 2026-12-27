@@ -20,5 +20,5 @@ checked. This code does neither: the method is fixed, and only the platform's ow
   link could otherwise become anybody on the list.
 - That way is not safe in Canvas, where a teacher can give a link parameters that win over the tool's. The guide
   says not to use it there.
-- Two real versions of Moodle name people as the stand-in (`scripts/lti_platform.py`) does. A real Canvas has not been
-  tried and may do it differently. Its source says that a name always comes along with the number.
+- Two real versions of Moodle and a Canvas built from its source name people as the stand-in
+  (`scripts/lti_platform.py`) does. In Canvas, a name always comes along with the number.
