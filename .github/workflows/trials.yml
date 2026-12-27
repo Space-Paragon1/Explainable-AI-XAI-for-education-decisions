@@ -1,14 +1,18 @@
 name: Trials
 
-# What no test here can say: does a real Moodle open XAI-ED, and how well do real language models
-# word the texts? Started by hand (Actions, Trials, Run workflow): it downloads several gigabytes
-# and takes an hour or more. Nothing from it is published; the results are kept with the run.
+# What no test here can say: do a real Moodle and a real Canvas open XAI-ED, and how well do real
+# language models word the texts? Started by hand (Actions, Trials, Run workflow): it downloads
+# several gigabytes and takes an hour or more. Nothing from it is published; the results are kept
+# with the run.
 on:
   workflow_dispatch:
     inputs:
       moodle:
         description: Versions of Moodle, as branches of moodle/moodle ([] for none)
         default: '["MOODLE_405_STABLE", "MOODLE_503_STABLE"]'
+      canvas:
+        description: Versions of Canvas, as branches of instructure/canvas-lms ([] for none)
+        default: '["stable/2026-05-20"]'
       models:
         description: Language models, as Ollama names them ([] for none)
         default: '["ministral-3:8b", "qwen2.5:7b", "granite4:3b"]'
@@ -37,7 +41,7 @@ jobs:
         version: ${{ fromJSON(inputs.moodle) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
+    env: &places
       FOLDER: ${{ github.workspace }}/outputs/trial
       SITE: http://localhost:8080  # another host than the tool's, as at a university
       TOOL: http://127.0.0.1:8000
@@ -49,20 +53,24 @@ jobs:
           ref: ${{ matrix.version }}
           path: moodle
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - &uv
+        uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
           enable-cache: true
-      - uses: actions/setup-node@v4
+      - &node
+        uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: uv sync --all-extras --group dev
+      - &sync
+        run: uv sync --all-extras --group dev
 
-      - name: A small class, the web app and the people in the course
+      - &class
+        name: A small class, the web app and the people in the course
         run: |
           make web demo-class PYTHON=.venv/bin/python
           mkdir -p "$FOLDER"
-          node trials/moodle.mjs people "$FOLDER" outputs/demo/outputs/splits.json
+          node trials/course.mjs people "$FOLDER" outputs/demo/outputs/splits.json
 
       - name: An empty Moodle
         run: |
@@ -85,10 +93,11 @@ jobs:
       - name: A course with XAI-ED in it
         run: |
           docker exec -i -u www-data moodle php /trials/moodle_setup.php "$TOOL" \
-            < "$FOLDER/people.json" | tee /dev/stderr | tail -n 1 > "$FOLDER/moodle.json"
-          node trials/moodle.mjs register "$FOLDER"
+            < "$FOLDER/people.json" | tee /dev/stderr | tail -n 1 > "$FOLDER/platform.json"
+          node trials/course.mjs register "$FOLDER"
 
-      - name: XAI-ED
+      - &xai-ed
+        name: XAI-ED
         run: |
           export XAI_ED_LTI_FILE="$FOLDER/lti.json"
           export XAI_ED_DATA_DIR="$PWD/outputs/demo/data" XAI_ED_OUTPUTS_DIR="$PWD/outputs/demo/outputs"
@@ -96,13 +105,21 @@ jobs:
           .venv/bin/python -m uvicorn app:app --port 8000 > "$RUNNER_TEMP/xai-ed.log" 2>&1 &
           curl --fail --silent --retry 30 --retry-delay 2 --retry-all-errors "$TOOL/readyz"
 
-      - name: Five people open it with Chrome
+      - &visits
+        name: Five people open it with Chrome
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts playwright-core@1.66.1
           export PLAYWRIGHT="$RUNNER_TEMP/browser/node_modules/playwright-core/index.mjs"
-          node trials/moodle.mjs visit "$FOLDER"
+          node trials/course.mjs visit "$FOLDER"
+      - &no-names
+        name: XAI-ED has written down nobody's name
+        run: |
+          grep --quiet Quillfeather "$FOLDER/people.json"
+          test -s "$RUNNER_TEMP/xai-ed.log"
+          ! grep --recursive --files-with-matches Quillfeather "$RUNNER_TEMP/xai-ed.log" outputs/demo
 
-      - if: always()
+      - &report
+        if: always()
         run: |
           cat "$FOLDER/report.md" >> "$GITHUB_STEP_SUMMARY" || true
           cat "$RUNNER_TEMP/xai-ed.log" || true
@@ -112,6 +129,90 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.version }}
+          path: |
+            outputs/trial/report.md
+            outputs/trial/*.png
+
+  canvas:
+    name: Opened from Canvas ${{ matrix.version }}
+    if: inputs.canvas != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(inputs.canvas) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env: *places
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: instructure/canvas-lms
+          ref: ${{ matrix.version }}
+          path: canvas
+          persist-credentials: false
+      - *uv
+      - *node
+      - *sync
+      - *class
+
+      - name: Canvas, built from its source
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc  # the build needs the room
+          # Only what a browser is sent: no second copy for developers, no handbooks
+          sed -i 's/^ENV COMPILE_ASSETS_NPM_INSTALL=0$/& COMPILE_ASSETS_API_DOCS=0 COMPILE_ASSETS_STYLEGUIDE=0 JS_BUILD_NO_FALLBACK=1 SKIP_SOURCEMAPS=1/' \
+            canvas/Dockerfile.production
+          docker build --file canvas/Dockerfile.production --tag canvas canvas
+          docker build --tag canvas-db canvas/docker-compose/postgres
+          df -h /
+
+      - name: An empty Canvas
+        run: |
+          mkdir settings
+          cp canvas/docker-compose/config/*.yml settings
+          node trials/canvas_setup.mjs settings settings "$SITE"
+          docker network create trial
+          docker run -d --name db --network trial -e POSTGRES_PASSWORD=canvas canvas-db
+          docker run -d --name redis --network trial redis:7
+          docker create --name canvas --network trial -p 8080:80 \
+            -e CANVAS_DATABASE_HOST=db -e POSTGRES_PASSWORD=canvas -e ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+            -e PASSENGER_STARTUP_TIMEOUT=600 -e PASSENGER_MAX_POOL_SIZE=2 \
+            canvas bash -c 'until [ -e /tmp/ready ]; do sleep 1; done; exec /usr/src/entrypoint'
+          docker cp settings/. canvas:/usr/src/app/config/
+          docker start canvas
+          timeout 60 bash -c 'until docker exec db pg_isready --host 127.0.0.1; do sleep 1; done'
+          docker exec -e CANVAS_LMS_ADMIN_EMAIL=admin@example.com -e CANVAS_LMS_ADMIN_PASSWORD="$(openssl rand -hex 16)" \
+            -e CANVAS_LMS_ACCOUNT_NAME="A university" -e CANVAS_LMS_STATS_COLLECTION=opt_out \
+            canvas bundle exec rake db:initial_setup > setup.log 2>&1 || { tail -n 100 setup.log; exit 1; }
+          docker exec canvas bundle exec rake brand_configs:generate_and_upload_all
+          docker exec canvas touch /tmp/ready
+          curl --fail --silent --show-error --output /dev/null --max-time 600 \
+            --retry 30 --retry-delay 2 --retry-all-errors "$SITE/login/canvas"
+
+      - name: A course with XAI-ED in it
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          CANVAS_TOKEN=$(docker exec canvas bin/rails runner \
+            'puts Account.default.account_users.first.user.access_tokens.create!(purpose: "trial").full_token' | tail -n 1)
+          echo "::add-mask::$CANVAS_TOKEN"
+          export CANVAS_TOKEN
+          node trials/canvas_setup.mjs course "$SITE" "$TOOL" < "$FOLDER/people.json" > "$FOLDER/platform.json"
+          cat "$FOLDER/platform.json"
+          node trials/course.mjs register "$FOLDER"
+
+      - *xai-ed
+      - *visits
+      - *no-names
+      - *report
+      - if: failure()
+        run: |
+          docker logs --tail 50 canvas
+          docker exec canvas tail -n 200 log/production.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas
           path: |
             outputs/trial/report.md
             outputs/trial/*.png
@@ -130,11 +231,8 @@ jobs:
       STUDENTS: ${{ inputs.students }}
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.12"
-          enable-cache: true
-      - run: uv sync --all-extras --group dev
+      - *uv
+      - *sync
       - name: A small class
         run: make demo-class PYTHON=.venv/bin/python
 

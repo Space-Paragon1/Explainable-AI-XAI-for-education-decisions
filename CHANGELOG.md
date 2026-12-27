@@ -27,6 +27,8 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
   text is checked for wrong and for missing facts, may be corrected once, and gives way to the template. Three
   open models were tried; one, for students only, is worth having people judge.
 - A workflow, started by hand, that repeats both trials: two versions of Moodle and three open language models.
+  It can also build a Canvas from its source and try that; this part has not been run yet.
+- Whether missing records treat groups alike, and whether that depends on how the gaps come about.
 - `xai-ed texts`: try such a model on a class, make sheets for people who judge the texts, and add up what they say.
 - A demonstration mode in which visitors can look and nothing is saved (`make demo`), with the files to publish it.
 - A page that says what this is, in plain words, with one invented student. A demonstration opens with it.

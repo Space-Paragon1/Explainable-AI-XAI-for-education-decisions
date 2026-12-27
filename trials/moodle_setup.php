@@ -1,5 +1,5 @@
 <?php
-// Fills an empty Moodle for trials/moodle.mjs: a course, its people, and XAI-ED as a tool in it.
+// Fills an empty Moodle for trials/course.mjs: a course, its people, and XAI-ED as a tool in it.
 //
 //     php moodle_setup.php http://127.0.0.1:8000 < people.json
 //
@@ -57,7 +57,7 @@ foreach ($people as $person) {
         'password' => $person['password'],
         'idnumber' => $person['number'],
         'firstname' => 'Trial',
-        'lastname' => $person['name'],
+        'lastname' => $person['surname'],
     ]);
     $make->enrol_user($user->id, $course->id, $person['teaches'] ? 'editingteacher' : 'student');
 }
@@ -67,7 +67,9 @@ $DB->set_field('tool_usertours_tours', 'enabled', 0);
 purge_all_caches();
 
 echo "\n", json_encode([
+    'platform' => 'moodle',
     'version' => $CFG->release,
+    'site' => $CFG->wwwroot,
     'issuer' => $CFG->wwwroot,
     'client_id' => lti_get_type($tool)->clientid,
     'deployment' => (string) $tool,

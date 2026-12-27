@@ -115,7 +115,8 @@ Canvas.** In each Moodle, five invented people opened XAI-ED from the course pag
 Moodle passed on no name and no e-mail address, and a launch could not be used twice. Both were new installations
 with one course. Yours has its own settings, so try it with invented students first. The workflow
 [`trials.yml`](https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions/blob/master/.github/workflows/trials.yml),
-started by hand, repeats this trial.
+started by hand, repeats this trial. It can also build a Canvas from its source and do the same there; that part has
+not been run yet.
 
 1. Write the file. The three `canvas` addresses below are the ones for
    [Canvas run by Instructure](https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.lti_launch_overview).
@@ -152,12 +153,17 @@ xai-ed lti
 
 **Who is who.** A person is the number that the platform passes on from the student information system
 (`lis.person_sourcedid`). It must be the `student_id` of the class list; staff are listed by the same number. In
-Canvas, the tool's privacy level must let it through: `name_only` or `public`, not `anonymous`. In Moodle, it is the
-**ID number** in a person's profile, and the tool needs neither names nor e-mail addresses. XAI-ED stores no name. If
-your platform cannot send it, set `"number_from": "custom"` and add the parameter `student_id` to the tool, but
-only where teachers cannot change that parameter: they could enter another student's number. Staff are then
-listed by the platform's own name for their account, never by that parameter. If somebody is turned away, the
-log says which name to enter.
+Canvas, the tool's privacy level must let it through. Choose `name_only`: `anonymous` holds the number back, and
+`public` also sends the e-mail address. **Canvas then always sends the person's name along with the number.** XAI-ED
+does not use, store or log it, but it does arrive, so your data protection officer should know. In Moodle, it is the
+**ID number** in a person's profile, and the tool needs neither names nor e-mail addresses.
+
+If your platform cannot send it, set `"number_from": "custom"` and add the parameter `student_id` to the tool, but
+only where teachers cannot change that parameter: they could enter another student's number. **Do not do this in
+Canvas.** There, somebody who may manage a course's assignments and tools can give a link
+[parameters of its own](https://developerdocs.instructure.com/services/canvas/resources/lti_resource_links), and
+these win over the tool's. Staff are then listed by the platform's own name for their account, never by that
+parameter. If somebody is turned away, the log says which name to enter.
 
 **With this file set, nobody gets in without a key or a launch.** A visit lasts eight hours. Visits are kept in the
 memory of one process, so run one, and everyone starts again from the course page after a restart. A launch

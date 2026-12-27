@@ -18,5 +18,7 @@ checked. This code does neither: the method is fixed, and only the platform's ow
 - Sending a grade back would need a key of our own. Then use a library.
 - If the number comes from a parameter of the link, staff are known by their account instead: whoever can edit a
   link could otherwise become anybody on the list.
+- That way is not safe in Canvas, where a teacher can give a link parameters that win over the tool's. The guide
+  says not to use it there.
 - Two real versions of Moodle name people as the stand-in (`scripts/lti_platform.py`) does. A real Canvas has not been
-  tried and may do it differently.
+  tried and may do it differently. Its source says that a name always comes along with the number.

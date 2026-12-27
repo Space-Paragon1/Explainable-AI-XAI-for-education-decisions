@@ -470,7 +470,9 @@ The missing-data stage (`make missing`) trains each model four ways on the same 
 tests them on the same students: with no gaps (a reference no institution has), filled and
 flagged (the default), filled only, and trained on the students with complete records only.
 `XAI_ED_MISSING_MODELS` limits it to some models and `--skip-missing` (or
-`XAI_ED_RUN_MISSING=false`) skips it.
+`XAI_ED_RUN_MISSING=false`) skips it. It also asks whether the gaps treat groups alike, with
+the models and the fresh courses of the fairness audit (`XAI_ED_EQUITY_MODELS`), and with gaps that
+depend on the missing value not at all, as in the table, and twice as strongly.
 
 ### Explanation stores
 
@@ -518,6 +520,7 @@ XAI-ED/
 │   ├── timeline.py          How early can we predict? Models refitted at every week
 │   ├── missingness.py       Records missing not at random, with the mechanism known
 │   ├── missing_data.py      What do missing records cost? Each model trained four ways
+│   ├── missing_equity.py    Do missing records treat groups alike, however they come about?
 │   ├── tuning.py            Is tuning worth it? Nested cross-validation with Optuna
 │   ├── datasets/            Dataset adapters: schema validation, OULAD, UCI, your own
 │   ├── benchmark.py         The models on public datasets, and one leaderboard for all
@@ -585,7 +588,7 @@ XAI-ED/
 │   ├── reference.py         Write docs/reference/ from the code (`make reference`)
 │   ├── release.py           One version number in every file, or no release
 │   └── try_package.py       The built package in an empty environment (`make package`)
-├── trials/                  XAI-ED in a real Moodle, opened by five people with a real browser
+├── trials/                  XAI-ED in a real Moodle or Canvas, opened by five people with a real browser
 ├── demo/                    The public demonstration: its image, its small class, its invented decisions
 ├── notebooks/               01 data · 02 models · 03 XAI · 04 case studies (outputs stripped)
 ├── docs/                    Also a website: `make docs`, settings in mkdocs.yml
@@ -865,6 +868,39 @@ significant only for the EBM (Holm p = 0.039). The exception is the scorecard: i
 kept none of the flags, so it is just "fill only". Its few round-numbered bins have no room
 for a gap. The price of the flags is paid in outreach: the other six models flag 64–72% of the
 students with a gap, against 57–71% when nothing is missing.
+
+**Do the gaps treat groups alike?** Yes, but they cost students who are on track. The two models
+of the fairness audit were trained on five fresh courses with gaps, and judged on 20,000 other
+students each time. This is how many students who are on track are flagged without need:
+
+| Students | Logistic Regression: nothing missing | A record missing | The same students, had it been there | XGBoost: nothing missing | A record missing | The same students, had it been there |
+|---|---|---|---|---|---|---|
+| All | 29% | 60% | 50% | 38% | 63% | 54% |
+| Low SES | 38% | 64% | 54% | 45% | 67% | 59% |
+| High SES | 24% | 56% | 45% | 33% | 59% | 49% |
+| First generation | 37% | 68% | 57% | 44% | 68% | 61% |
+| Continuing generation | 26% | 55% | 44% | 36% | 59% | 50% |
+
+Most of the distance between the first two columns is not the gap's doing: with every record
+there, these students would still be flagged more often. The gap itself adds 8–11 points, about
+the same in every group. The difference between low and high SES does not move beyond chance
+(−1.0 points [−5.5, +3.5] for logistic regression, −1.2 [−6.6, +4.3] for XGBoost). But low-SES
+students have a gap more often, so more of them pay. In return, logistic regression misses 8%
+instead of 10% of the at-risk students with a gap; XGBoost gains nothing. Of the eight
+differences checked (two models, two harms, SES and generation), one moved: with a gap,
+logistic regression misses continuing-generation students 5 points more often than
+first-generation ones, instead of 8. **A missing record is a reason to ask for the record
+before anything else**, which is what the texts do.
+
+**What if the gaps come about differently?** Real records never tell how strongly a gap depends
+on the value that is missing. So the same was tried with gaps that do not depend on it at all,
+and with gaps that depend on it twice as strongly, as many of them each time. "Fill + flag" is
+never clearly worse than another way. Training on complete records only does no clear extra
+harm when gaps do not depend on the missing value. Otherwise it does: the average of both error
+rates rises by 1.4 to 4.2 points against "fill + flag". The flag helps logistic regression (by
+0.5 points, or 1.6 when the dependence is twice as strong) and makes no clear difference to
+XGBoost. With twice the dependence, about 70% of the on-track students with a gap are flagged
+without need.
 
 `outputs/report.md` has the full tables, and the Model Comparison page lets you try other
 costs and capacities.
@@ -1567,7 +1603,7 @@ diffs show code changes only.
 
 ## Test Suite
 
-1,132 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
+1,143 tests across 52 modules, up to ten minutes with coverage (96%). CI fails below 85%.
 XGBoost, LightGBM and EBM cases are left out automatically when those libraries cannot load.
 
 | File | Tests | Coverage |
@@ -1602,7 +1638,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_evaluate.py` | 12 | Metric keys/ranges incl. at-risk metrics, perfect model, CV structure, matched McNemar, DeLong + McNemar comparison, calibration |
 | `test_dashboard.py` | 28 | Headless render of every page for each model and several students, with SHAP shown from the stored rows; the glass-box comparison, scorecard and refer bands on the Model Comparison page; a student the model cannot decide is referred on the overview and in the instructor report; a student's weeks and the models' timeline are shown; a student with a gap renders on every page, shown as "not recorded"; the tuning comparison; the fairness page says it measures the audit students; the leaderboard shows every dataset, or how to get one that is not here; explanation quality with hand-set and tuned models, the explanation checks on every dataset, and a note on how far to trust each explanation and each piece of advice |
 | `test_tuning.py` | 38 | The corrected t-test is the ordinary one without overlap and widens with it; repeated CV keeps its first repeat; nested CV and repeated CV give the same numbers with one worker or two; every search space holds valid hyperparameters, and exposing them changed no default; searches are seeded, the hand-set hyperparameters win ties, and no search sees the part it is scored on; promised and delivered gains add up; the stage, its options and its report; scrambling everything recorded about the audit students moves no metric, comparison or tuning result, only the fairness report |
-| `test_missing.py` | 31 | Only the four record-based features go missing, the survey's two together; seeded, inputs untouched; each record missing more often when its own value is worse, and gappy students more often at risk; skipped quizzes flatter the average, which is missing only when no quiz was taken; no missing data is the published dataset; complete data gives the same model bit for bit; flags only for features with gaps; every model predicts through gaps; SHAP keeps ten values and adds up; counterfactuals and LIME leave gaps alone; the texts ask for the record and never praise a gap; four strategies with reuse, tests and intervals; the stage skips and cleans up |
+| `test_missing.py` | 39 | Only the four record-based features go missing, the survey's two together; seeded, inputs untouched; each record missing more often when its own value is worse, and gappy students more often at risk; skipped quizzes flatter the average, which is missing only when no quiz was taken; no missing data is the published dataset; complete data gives the same model bit for bit; flags only for features with gaps; every model predicts through gaps; SHAP keeps ten values and adds up; counterfactuals and LIME leave gaps alone; the texts ask for the record and never praise a gap; four strategies with reuse, tests and intervals; a stronger dependence changes who has a gap, not how many; harms by group on the same students, with changes that add up; the stage skips and cleans up |
 | `test_datasets.py` | 33 | A valid table passes and every problem of a bad one is reported at once; demographics can never be features; your own adapter plugs in, and the example in `docs/datasets.md` runs; a download is kept only if its size and SHA-256 match, never overwrites and needs HTTPS; UCI grades appear only once they exist; changing everything recorded in OULAD after a week moves nothing the model sees at that week; OULAD features match a direct count; students who have left are not predicted; the command line |
 | `test_benchmark.py` | 12 | The latest cohort is held out with nobody on both sides, and one person's rows share a fold; an interval on every metric; finalists picked on training data and compared by DeLong's test; the same students followed from week to week; identical results with any number of workers; a dataset that is not here is listed, not evaluated; the leaderboard in the report and its figure |
 | `test_equity.py` | 13 | Harms and gaps by hand; the permutation test finds a planted gap and no other; reweighing removes the tie between group and outcome; the constrained classifier meets its limit; thresholds per group; proxies; sets checked within groups |
@@ -1616,7 +1652,7 @@ XGBoost, LightGBM and EBM cases are left out automatically when those libraries 
 | `test_people.py` | 17 | A session with an advisor has the students its tasks need, its own log and one key; the usability score and the stop rule; notes that the log contradicts are named; the language sheet holds every sentence a student can read; notes about people are never committed |
 | `test_events.py` | 9 | An activity log adds up to the features, from xAPI and from Caliper; what a log cannot say stays empty; nothing after the prediction week is used; silent students stay in the list; voided and unusable statements |
 | `test_study.py` | 26 | Each wrong case has right ones with the same estimate; the software's view and the truth only come when it is their turn; a preview never counts; conditions stay balanced; the analysis finds effects that are there, and false alarms are as rare as promised |
-| `test_lti.py` | 51 | A launch lets in the right person once; forged, changed, old, repeated and borrowed statements are turned away, and so is anybody who is not listed; visits end; with this link set up nothing is open |
+| `test_lti.py` | 54 | A launch lets in the right person once; forged, changed, old, repeated and borrowed statements are turned away, and so is anybody who is not listed; visits end; with this link set up nothing is open; the scripts of the trials with a real Moodle and Canvas write files that can be read |
 | `test_responsible_report.py` | 6 | Equity, advice and privacy in the report; harms on public data; a stage switched off leaves no old result |
 | `test_docs.py` | 49 | Every link and heading in the documentation exists; the reference pages say what the code says; the paper's numbers are those of the results; the power simulation finds nothing where there is nothing |
 | `test_writer.py` | 34 | The language model's address must be safe and its key never shown; what is sent holds no name or ID; answers in odd shapes are read or refused; a slow, broken or silent server means the template |
@@ -1648,7 +1684,7 @@ the diff before committing.
 | [`nightly.yml`](.github/workflows/nightly.yml) | Every night, or by hand | The full pipeline twice from scratch, compared byte for byte; the artifact checks with quality bars; the run report as the job summary and the metrics and manifests as artifacts; the public demonstration, built and visited |
 | [`docs.yml`](.github/workflows/docs.yml) | By hand | Publishes the documentation as a website |
 | [`release.yml`](.github/workflows/release.yml) | By hand | Checks the version numbers, tries the package, then publishes the release, on PyPI too if you ask ([how](docs/releasing.md)) |
-| [`trials.yml`](.github/workflows/trials.yml) | By hand | XAI-ED opened from two real versions of Moodle, and texts written by three open language models ([what came out](docs/pilot/text-ratings.md#what-three-models-did)) |
+| [`trials.yml`](.github/workflows/trials.yml) | By hand | XAI-ED opened from two real versions of Moodle and from a Canvas built from its source (that part has not been run yet), and texts written by three open language models ([what came out](docs/pilot/text-ratings.md#what-three-models-did)) |
 
 Both install from `uv.lock` and fail if it is out of date with `pyproject.toml`.
 `make install` also sets up the pre-commit hooks (ruff, formatting, notebook output

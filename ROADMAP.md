@@ -467,11 +467,10 @@ The sixth milestone, records missing not at random (the last 2a item), is done (
   +0.01–0.04, about the no-gap level, and 84–93% of at-risk students with a gap are flagged.
   Against no gaps the flags cost 0.003–0.012 ROC-AUC, none significant. The scorecard kept no
   flag and loses 0.028 (Holm p = 0.047): coarse bins leave no room for a gap.
-- Open: the flags make the models flag more of the students with a gap (62–75% against
+- The flags make the models flag more of the students with a gap (62–75% against
   58–67% with no gaps). That is the right call for a group that is more often at risk, but
-  Phase 4 should check it within groups, since gaps follow SES and first-generation status.
-  Only one mechanism is simulated; a sensitivity analysis over how strongly the gaps depend on
-  the missing values would show how far the conclusions stretch.
+  gaps follow SES and first-generation status. Checked within groups, and with gaps that depend
+  less and more on the missing values, on 26 Dec 2026: see the findings of Phase 4.
 
 The seventh milestone, nested cross-validation with tuning and a held-out audit set (the last
 2c item), is done (21 Dec 2026):
@@ -750,7 +749,12 @@ Findings:
 - **"I cannot tell" is not equally reliable for all.** The conformal sets promise 90% over everyone. On
   20,000 new students they hold for 84–89% of at-risk high-SES students and, scorecard aside, for 85–87% of
   on-track low-SES ones. Sets calibrated per group would repair this, at the price of using the group.
-- Open: whether the "was missing" flags treat groups alike; the two harms on data with gaps.
+- **Missing records treat groups alike, and cost students who are on track** (26 Dec 2026). A gap raises
+  needless flags by 8–11 points, in every group about the same; how far SES thirds and generations are apart
+  does not move beyond chance. But low-SES and first-generation students have more gaps, so more of
+  them pay. Six on-track students in ten with a gap are flagged without need. Training on complete records only
+  stays the worst way when gaps depend twice as strongly on the missing value; when they do not depend on it at
+  all, the ways are about equally good. Only synthetic gaps were tried.
 
 **Fairness measurement**
 - [x] Move to Fairlearn's `MetricFrame`. Frame harms explicitly: **missed support** (at-risk students not flagged) and **stigma** (on-track students flagged). Equalized odds on both, plus calibration within groups.
@@ -799,8 +803,9 @@ The second half needs people. Open:
   [what to check](docs/pilot/language-review.md) and `make language-sheet`;
 - a language model whose texts people have judged (none is needed: templates are the default). Three were tried on
   25 Dec 2026, and one, for students only, is worth rating ([results](docs/pilot/text-ratings.md#what-three-models-did));
-- the link from Canvas and Moodle, built on 24 Dec 2026, works from two real versions of Moodle. Canvas needs
-  somebody who has one. [A workflow](.github/workflows/trials.yml) repeats this trial and the one of the models;
+- the link from Canvas and Moodle, built on 24 Dec 2026, works from two real versions of Moodle. For
+  Canvas, [the workflow](.github/workflows/trials.yml) that repeats this trial can now build one from its source;
+  that part has not been run yet;
 - an accessibility audit by somebody who uses a screen reader. Checked so far, on all 17 pages of the web app and
   the study: an automated scan (axe) for WCAG 2.2 AA in a real browser, light and dark, from 1,280 pixels down to 320;
   contrast of at least 8:1 where the scan could not tell; colours that colour-blind readers can tell apart; and
@@ -840,8 +845,8 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 - [x] xAPI event ingestion (`xai-ed events`); validated CSV import.
 - [ ] An LTI 1.3 tool for Canvas and Moodle; Caliper events.
   *Partly done:* both are built. On 25 Dec 2026 five invented people opened XAI-ED from a real Moodle 4.5 and 5.3,
-  and each got what they should ([how to set it up](docs/operations.md#open-it-from-canvas-or-moodle)). Canvas needs
-  somebody who has one.
+  and each got what they should ([how to set it up](docs/operations.md#open-it-from-canvas-or-moodle)). The same trial
+  with a Canvas built from its source is written, but has not been run.
 - [x] Monitoring for data, calibration, fairness and explanation drift (Evidently or custom), with a retraining policy and model versioning.
   `xai-ed monitor`. On simulated classes it raises a false alarm at most 5% of the time and always
   notices a device-loan programme. A poorer cohort passes, rightly: the model still fits it.

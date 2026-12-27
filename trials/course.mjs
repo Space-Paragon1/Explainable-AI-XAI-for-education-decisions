@@ -1,12 +1,13 @@
-// Opens XAI-ED from a course in a real Moodle, with a real browser, as five different people.
+// Opens XAI-ED from a course in a real Moodle or Canvas, with a real browser, as five different people.
 //
-//     node moodle.mjs people FOLDER SPLITS   writes people.json: who is in the course
-//     node moodle.mjs register FOLDER        writes lti.json from what Moodle has chosen (moodle.json)
-//     node moodle.mjs visit FOLDER           goes there as everybody; writes report.md and pictures
+//     node course.mjs people FOLDER SPLITS   writes people.json: who is in the course
+//     node course.mjs register FOLDER        writes lti.json from what the platform has chosen (platform.json)
+//     node course.mjs visit FOLDER           goes there as everybody; writes report.md and pictures
 //
-// .github/workflows/trials.yml puts it together. Moodle and XAI-ED have to be on two different hosts,
-// as they are at a university: a browser treats cookies between two sites with more suspicion.
-// Needs playwright-core and an installed Chrome. For a Moodle made for this and thrown away.
+// .github/workflows/trials.yml puts it together; moodle_setup.php and canvas_setup.mjs make the course.
+// The platform and XAI-ED have to be on two different hosts, as they are at a university: a browser
+// treats cookies between two sites with more suspicion. Needs playwright-core and an installed Chrome.
+// For a platform made for this and thrown away.
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +16,40 @@ const TOOL = process.env.TOOL ?? "http://127.0.0.1:8000";
 const [what, folder, splits] = process.argv.slice(2);
 const read = (name) => JSON.parse(readFileSync(join(folder, name), "utf8"));
 const write = (name, value) => writeFileSync(join(folder, name), `${JSON.stringify(value, null, 2)}\n`);
+
+/** Where the two platforms differ. */
+const platforms = {
+  moodle: {
+    title: "Moodle",
+    login_url: "/mod/lti/auth.php",
+    keys_url: "/mod/lti/certs.php",
+    signIn: {
+      at: "/login/index.php",
+      name: "#username",
+      password: "#password",
+      button: "#loginbtn",
+      refused: "#loginerrormessage",
+    },
+    course: "/course/view.php?id=",
+    link: "#region-main", // in the page itself: the list of contents beside it leads elsewhere
+    names: [],
+  },
+  canvas: {
+    title: "Canvas",
+    login_url: "/api/lti/authorize_redirect",
+    keys_url: "/api/lti/security/jwks",
+    signIn: {
+      at: "/login/canvas",
+      name: "#pseudonym_session_unique_id",
+      password: "#pseudonym_session_password",
+      button: "#login_form [type=submit]",
+      refused: ".ic-flash-error",
+    },
+    course: "/courses/",
+    link: "#section-tabs",
+    names: ["name", "given_name", "family_name"], // Canvas sends these with the number, or neither
+  },
+};
 
 function people() {
   const [mine, other] = JSON.parse(readFileSync(splits, "utf8")).test_ids;
@@ -25,21 +60,23 @@ function people() {
     { name: "stranger", who: "A student of another class", number: "S-elsewhere", teaches: false, ends: "unknown_person" },
     { name: "nobody", who: "A student without a number", number: "", teaches: false, ends: "unknown_person" },
   ];
-  write("people.json", everybody.map((p) => ({ ...p, password: randomBytes(12).toString("hex") })));
+  // A surname that is found again if XAI-ED writes it down somewhere, which it must not
+  const surname = "Quillfeather";
+  write("people.json", everybody.map((p) => ({ ...p, surname, password: randomBytes(12).toString("hex") })));
 }
 
 function register() {
-  const { issuer, client_id, deployment } = read("moodle.json");
-  const moodle = {
-    name: "moodle",
+  const { platform, site, issuer, client_id, deployment } = read("platform.json");
+  const registered = {
+    name: platform,
     issuer,
     client_id,
     deployments: [deployment],
-    login_url: `${issuer}/mod/lti/auth.php`,
-    keys_url: `${issuer}/mod/lti/certs.php`,
+    login_url: site + platforms[platform].login_url,
+    keys_url: site + platforms[platform].keys_url,
     staff: { T1: "advisor" },
   };
-  write("lti.json", { url: TOOL, platforms: [moodle] });
+  write("lti.json", { url: TOOL, platforms: [registered] });
 }
 
 /** What the platform said about somebody, read from the form it sent. It is signed, not secret. */
@@ -50,33 +87,34 @@ const said = (form) =>
  * Moodle rebuilds its password field a moment after the page has opened, and what was typed is lost.
  * The first visit to a new Moodle is slow enough for that to happen, so this tries again.
  */
-async function signIn(page, person, moodle) {
+async function signIn(page, person, site, { title, signIn: form }) {
   for (let left = 3; left > 0; left--) {
-    await page.goto(`${moodle.issuer}/login/index.php`);
-    await page.fill("#username", person.name);
-    await page.fill("#password", person.password);
-    await page.click("#loginbtn");
+    await page.goto(site + form.at);
+    await page.fill(form.name, person.name);
+    await page.fill(form.password, person.password);
+    await page.click(form.button);
     const inside = await page.waitForFunction(
-      () => (location.pathname.startsWith("/login") ? document.querySelector("#loginerrormessage") && "no" : "yes"),
+      (refused) => (location.pathname.startsWith("/login") ? document.querySelector(refused) && "no" : "yes"),
+      form.refused,
     );
     if ((await inside.jsonValue()) === "yes") return;
-    console.log(`Moodle did not take the password of the ${person.name}.`);
+    console.log(`${title} did not take the password of the ${person.name}.`);
   }
-  throw new Error("Moodle refused the name and password three times.");
+  throw new Error(`${title} refused the name and password three times.`);
 }
 
-/** Signs in to Moodle, clicks on the link in the course and looks at what opens. */
-async function visit(browser, person, moodle) {
+/** Signs in to the platform, clicks on the link in the course and looks at what opens. */
+async function visit(browser, person, { platform, site, course }) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   let form = null;
   context.on("request", (r) => {
     if (r.method() === "POST" && r.url() === `${TOOL}/lti/launch`) form = r.postData();
   });
   const page = await context.newPage();
-  await signIn(page, person, moodle);
-  await page.goto(`${moodle.issuer}/course/view.php?id=${moodle.course}`);
-  // In the page itself: the list of contents beside it leads elsewhere. Moodle opens a new window.
-  await page.locator("#region-main").getByRole("link", { name: "XAI-ED" }).first().click();
+  await signIn(page, person, site, platforms[platform]);
+  await page.goto(site + platforms[platform].course + course);
+  // It opens in a new window
+  await page.locator(platforms[platform].link).getByRole("link", { name: "XAI-ED" }).first().click();
 
   let app;
   for (const until = Date.now() + 30_000; !app; await page.waitForTimeout(100)) {
@@ -118,7 +156,8 @@ async function visit(browser, person, moodle) {
 
 async function visits() {
   const { chromium } = await import(process.env.PLAYWRIGHT ?? "playwright-core").then((m) => m.default ?? m);
-  const moodle = read("moodle.json");
+  const chosen = read("platform.json");
+  const { title, names } = platforms[chosen.platform];
   const everybody = read("people.json");
   const browser = await chromium.launch({ channel: "chrome" });
   const rows = [];
@@ -128,7 +167,7 @@ async function visits() {
   for (const person of everybody) {
     let seen;
     try {
-      seen = await visit(browser, person, moodle);
+      seen = await visit(browser, person, chosen);
     } catch (e) {
       seen = { ends: `stopped: ${e.message.split("\n")[0]}`, claims: {} };
     }
@@ -146,9 +185,10 @@ async function visits() {
   await browser.close();
   const extras = claims["https://purl.imsglobal.org/spec/lti/claim/ext"]; // a login name would be here
   const given = Object.keys({ ...claims, ...extras }).filter((c) => /name|email|picture/.test(c));
-  check(given.length === 0, `Moodle passed on ${given.join(", ")}, though it was told not to.`);
+  const more = given.filter((c) => !names.includes(c));
+  check(more.length === 0, `${title} passed on ${more.join(", ")}, though it was told not to.`);
   const report = [
-    `# Moodle ${moodle.version}`,
+    `# ${title} ${chosen.version}`,
     "",
     "| Who opens XAI-ED from the course page | Should end as | Ended as |",
     "|---|---|---|",
@@ -156,7 +196,7 @@ async function visits() {
     "",
     ...(wrong.length ? ["**Not as it should be:**", "", ...wrong.map((w) => `- ${w}`)] : ["Everything as it should be."]),
     "",
-    `What Moodle says about a person: ${Object.keys(claims).map((c) => `\`${c.split("/claim/").pop()}\``).join(", ")}.`,
+    `What ${title} says about a person: ${Object.keys(claims).map((c) => `\`${c.split("/claim/").pop()}\``).join(", ")}.`,
     "",
   ].join("\n");
   writeFileSync(join(folder, "report.md"), report);

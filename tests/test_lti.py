@@ -4,10 +4,13 @@ only as far as it should. ``scripts/lti_platform.py`` plays the platform, over r
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -20,7 +23,7 @@ import lti_platform as fake
 import app as api
 from xai_ed import cli
 from xai_ed.access import Caller, KeyRing, Sessions
-from xai_ed.lti import CLAIM, LEARNER, LaunchError, Registration, Tool, fetch_keys
+from xai_ed.lti import CLAIM, LEARNER, LaunchError, Registration, Tool, _bytes, fetch_keys
 
 HERE = "https://xai-ed.test"
 LEARNS, TEACHES = LEARNER[0], fake.INSTRUCTOR
@@ -297,23 +300,94 @@ def test_mistakes_in_the_file_are_named(platform, tmp_path, change, says):
         Registration.read(tmp_path / "none.json")
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
-def test_the_trial_with_a_real_moodle_writes_a_file_that_can_be_read(tmp_path):
-    def trial(*args):
-        script = Path(__file__).parents[1] / "trials" / "moodle.mjs"
-        subprocess.run(["node", script, *args], check=True, timeout=60)
+def trial(script, *args, **more):
+    path = Path(__file__).parents[1] / "trials" / script
+    return subprocess.run(["node", path, *args], check=True, timeout=60, **more)
 
+
+@pytest.fixture()
+def people(tmp_path):
+    """The five who go to a real platform, as trials/course.mjs describes them."""
     splits = tmp_path / "splits.json"
     splits.write_text(json.dumps({"test_ids": ["S1", "S2"]}))
-    trial("people", tmp_path, splits)
-    people = json.loads((tmp_path / "people.json").read_text())
+    trial("course.mjs", "people", tmp_path, splits)
+    return json.loads((tmp_path / "people.json").read_text())
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+
+
+@needs_node
+@pytest.mark.parametrize("platform", ["moodle", "canvas"])
+def test_the_trial_with_a_real_platform_writes_a_file_that_can_be_read(people, tmp_path, platform):
     assert [p["number"] for p in people if p["ends"] == "student"] == ["S1"]
-    chosen = {"issuer": "http://localhost:8080", "client_id": "aB3", "deployment": "1"}
-    (tmp_path / "moodle.json").write_text(json.dumps(chosen))
-    trial("register", tmp_path)
-    [moodle] = Registration.read(tmp_path / "lti.json").platforms
+    chosen = {"platform": platform, "site": "http://localhost:8080", "issuer": "https://it"}
+    chosen |= {"client_id": "aB3", "deployment": "1"}
+    (tmp_path / "platform.json").write_text(json.dumps(chosen))
+    trial("course.mjs", "register", tmp_path)
+    [written] = Registration.read(tmp_path / "lti.json").platforms
     listed = {p["number"] for p in people if p["ends"] == "advisor"}
-    assert moodle.client_id == "aB3" and set(moodle.staff) == listed
+    assert written.client_id == "aB3" and set(written.staff) == listed
+    assert written.keys_url.startswith("http://localhost:8080/")
+
+
+@needs_node
+def test_the_trial_fills_a_canvas_through_its_interface(people, tmp_path):
+    asked = []
+
+    class Canvas(BaseHTTPRequestHandler):
+        def answer(self):
+            size = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(size)) if size else None
+            asked.append((self.path.removeprefix("/api/v1/"), body, self.headers["Authorization"]))
+            found = {"id": len(asked), "developer_key_id": 10000000000001, "deployment_id": "1:a"}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(found).encode())
+
+        do_GET = do_POST = answer
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Canvas) as canvas:
+        threading.Thread(target=canvas.serve_forever, daemon=True).start()
+        site = f"http://127.0.0.1:{canvas.server_port}"
+        env = os.environ | {"CANVAS_TOKEN": "key", "VERSION": "stable"}
+        given = json.dumps(people)
+        said = trial("canvas_setup.mjs", "course", site, HERE, env=env, input=given, text=True,
+                     stdout=subprocess.PIPE).stdout  # fmt: skip
+        canvas.shutdown()
+    chosen = json.loads(said)
+    assert (chosen["client_id"], chosen["deployment"]) == ("10000000000001", "1:a")
+    assert {key for _, _, key in asked} == {"Bearer key"}
+
+    [tool] = [body["configuration"] for path, body, _ in asked if path.endswith("registrations")]
+    platform = {"name": "canvas", "issuer": chosen["issuer"], "client_id": chosen["client_id"]}
+    platform |= {"deployments": ["1:a"], "login_url": "https://it", "keys_url": "https://it"}
+    ours = Registration(url=HERE, platforms=[platform]).addresses()
+    assert set(ours.values()) == {
+        tool["oidc_initiation_url"], tool["target_link_uri"], tool["public_jwk_url"]
+    }  # fmt: skip
+    # Without "name_only", Canvas withholds the number. The pages refuse to be shown in a frame.
+    assert tool["privacy_level"] == "name_only"
+    assert [p["windowTarget"] for p in tool["placements"]] == ["_blank"]
+    users = [body["pseudonym"] for path, body, _ in asked if path.endswith("users")]
+    assert [u.get("sis_user_id", "") for u in users] == [p["number"] for p in people]
+
+
+@needs_node
+def test_the_trial_gives_canvas_keys_that_are_long_enough(tmp_path):
+    trial("canvas_setup.mjs", "settings", tmp_path, "http://localhost:8080")
+    read = {
+        n: json.loads((tmp_path / f"{n}.yml").read_text()) for n in ("domain", "dynamic_settings")
+    }
+    assert read["domain"]["production"]["domain"] == "localhost:8080"
+    keys = read["dynamic_settings"]["production"]["store"]["canvas"]["lti-keys"]
+    keys = [json.loads(k) for k in keys.values()]
+    assert len({k["kid"] for k in keys}) == 3
+    for key in keys:  # what xai_ed.lti takes: shorter ones are refused
+        assert key["kty"] == "RSA" and len(_bytes(key["n"])) * 8 == 2048
 
 
 def test_the_command_says_what_to_enter_and_whether_it_works(
