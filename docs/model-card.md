@@ -91,6 +91,11 @@ equal error rates.
 students overall. Within groups it holds for 84–89% of at-risk high-SES students and, for every model but the
 scorecard, 85–87% of on-track low-SES students.
 
+**A missing record counts against a student who is on track.** On simulated courses, six in ten of them
+are flagged without need when their survey, placement check or a quiz is missing, and five in ten had it been
+there. The gap adds about the same in every group, but low-SES and first-generation students have gaps more
+often. Ask for the record before acting on the flag.
+
 The records also give groups away: from the ten inputs, low SES and first-generation status can
 be guessed with an ROC-AUC of 0.69. Leaving demographics out does not make a model blind to them.
 

@@ -18,6 +18,7 @@ from xai_ed.evaluate import roc_auc
 from xai_ed.explain import ShapExplainer
 from xai_ed.lime_explain import explain_with_lime, lime_weights_for_row, make_lime_explainer
 from xai_ed.missing_data import STRATEGIES, run_missing_data, simulate_both
+from xai_ed.missing_equity import CHANGES, DIFFERENCES, STRENGTHS, run_missing_equity
 from xai_ed.missingness import (
     MAY_BE_MISSING,
     PLACEMENT_FEATURES,
@@ -119,6 +120,26 @@ def test_probabilities_follow_the_mechanism(cohort):
     assert np.corrcoef(p["survey"], df["stress_index"])[0, 1] > 0.5
     assert np.corrcoef(p["placement"], df["prereq_mastery"])[0, 1] < -0.5
     assert np.corrcoef(p["quiz"], weekly[QUIZ_COLUMN])[0, 1] < -0.5
+
+
+@pytest.mark.parametrize("strength", [0.0, 2.0])
+def test_strength_changes_who_goes_missing_not_how_many(cohort, strength):
+    df, weekly, observed, _ = cohort
+    usual, other = (missing_probabilities(df, weekly, s) for s in (1.0, strength))
+    values = {
+        "survey": df["stress_index"],
+        "placement": -df["prereq_mastery"],
+        "quiz": -weekly[QUIZ_COLUMN],
+    }
+    for record, own in values.items():
+        assert other[record].mean() == pytest.approx(usual[record].mean(), abs=1e-6)
+        lost = [np.average(own, weights=p[record]) for p in (usual, other)]
+        assert (lost[1] > lost[0]) == (strength > 1), record  # worse values go missing
+    # still more often for the groups the mechanism names
+    assert np.corrcoef(other["survey"], df["ses_index"])[0, 1] < -0.1
+    assert np.corrcoef(other["placement"], df["first_gen"])[0, 1] > 0.1
+    same = apply_missingness(df, weekly, 42, 1.0)[0]
+    pd.testing.assert_frame_equal(same, observed)
 
 
 def test_skipped_quizzes_flatter_the_average(cohort):
@@ -352,6 +373,92 @@ def test_who_goes_missing_is_described(missing_result):
     assert set(who["any_missing_by_ses"]) == {"low", "middle", "high"}
     assert set(who["any_missing_by_first_gen"]) == {"0", "1"}
     assert who["at_risk_rate"]["missing"] > who["at_risk_rate"]["complete"]
+
+
+# ── Do gaps treat groups alike? ───────────────────────────────────────────────
+
+
+@pytest.fixture(scope="module")
+def gap_equity():
+    cfg = Settings(
+        data_seed=3,
+        equity_models=["logreg", "xgb"],
+        equity_courses=2,
+        equity_fresh=3000,
+        calibration_folds=3,
+        workers=1,
+    )
+    return cfg, run_missing_equity(cfg, ["logreg"], 500)
+
+
+def test_gaps_are_judged_by_group_on_the_same_students(gap_equity):
+    _, result = gap_equity
+    assert list(result["models"]) == ["logreg"]  # only models that were trained
+    harms = result["models"]["logreg"]["harms"]
+    assert list(harms) == ["complete", "indicators"]
+    for by_part in harms.values():
+        assert set(by_part) == set(result["parts"])
+        for by_group in by_part.values():
+            for axis, (first, second) in DIFFERENCES.items():
+                for harm, difference in by_group[axis].items():
+                    apart = by_group[first][harm]["mean"] - by_group[second][harm]["mean"]
+                    assert difference["mean"] == pytest.approx(apart)
+    json.dumps(result, allow_nan=False)
+
+
+def test_a_change_is_after_minus_before(gap_equity):
+    model = gap_equity[1]["models"]["logreg"]
+    after, before = (model["harms"][s] for s in CHANGES["gaps"])
+    for part, by_group in model["changes"]["gaps"].items():
+        for who, by_harm in by_group.items():
+            for harm, change in by_harm.items():
+                a, b = (h[part][who][harm]["mean"] for h in (after, before))
+                assert change["mean"] == pytest.approx(a - b)
+                assert change["interval"][0] <= change["mean"] <= change["interval"][1]
+    usual = {r["strategy"]: r for r in model["strengths"] if r["strength"] == 1.0}
+    for name, (new, old) in CHANGES.items():
+        for part in ("missing", "recorded"):
+            for harm, change in model["changes"][name][part]["All"].items():
+                a, b = (usual[s][f"{harm}_{part}"]["mean"] for s in (new, old))
+                assert change["mean"] == pytest.approx(a - b)
+
+
+def test_a_missing_record_costs_students_who_are_on_track(gap_equity):
+    """The finding the documents state, on a small run."""
+    harms = gap_equity[1]["models"]["logreg"]["harms"]["indicators"]
+    missing, recorded = (harms[p]["All"]["stigma"]["mean"] for p in ("missing", "recorded"))
+    assert missing > recorded + 0.1
+
+
+def test_every_strength_is_judged_against_the_same_complete_model(gap_equity):
+    result = gap_equity[1]
+    rows = result["models"]["logreg"]["strengths"]
+    assert [(r["strength"], r["strategy"]) for r in rows] == [
+        (s, k) for s in STRENGTHS for k in STRATEGIES
+    ]
+    complete = [r for r in rows if r["strategy"] == "complete"]
+    assert len({r["roc_auc"]["mean"] for r in complete}) == 1
+    apart = [s["at_risk_missing"] - s["at_risk_recorded"] for s in result["students"]]
+    assert apart == sorted(apart)  # the stronger the dependence, the more a gap says
+
+
+def test_the_report_tells_what_gaps_do_to_groups(gap_equity):
+    from xai_ed.pipeline import _points, _report_missing_equity
+
+    lines = _report_missing_equity(gap_equity[1])
+    text = "\n".join(lines)
+    assert "Low SES − High SES" in text and "| logreg | 2 |" in text
+    tables = [line for line in lines if line.startswith("|")]
+    assert {line.count("|") for line in tables} == {9}
+    assert _report_missing_equity(None) == []
+    assert _points(None) == "—" and _points({"mean": 0.123}) == "12.3"
+
+
+def test_gaps_need_courses_and_models_to_be_judged(gap_equity):
+    cfg, _ = gap_equity
+    assert run_missing_equity(cfg, ["gam"], 500) is None
+    none = cfg.model_copy(update={"equity_courses": 0})
+    assert run_missing_equity(none, ["logreg"], 500) is None
 
 
 def test_the_stage_skips_and_cleans_up(tmp_path):

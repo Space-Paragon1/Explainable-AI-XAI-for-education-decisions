@@ -43,6 +43,18 @@ flags. Harm is the average of both error rates. Points, averaged over five simul
 **No remedy is applied by default.** Which harm matters more is a decision for the institution, with
 its students, and not for a piece of software. Write the decision down.
 
+## When a record is missing
+
+Students skip surveys, checks and quizzes, and low-SES and first-generation students do so more often in our
+simulation. Of the students who are on track, 60% (logistic regression) and 63% (XGBoost) are flagged without
+need when a record is missing. Had it been there, it would be 50% and 54%. The gap adds about as much in
+every group.
+
+- **Ask for the missing record first.** The texts for students and advisors do so.
+- **Do not train on students with complete records only.** It is the worst way in every trial where a gap says
+  something about the missing value.
+- Look at why records are missing. A survey that only opens on a laptop leaves out students without one.
+
 ## Whom the advice asks for more
 
 Advice costs effort. Counting everyone in a group, low-SES students are asked for about twice as

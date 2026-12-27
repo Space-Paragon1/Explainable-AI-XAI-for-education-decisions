@@ -254,7 +254,8 @@ class Settings(BaseSettings):
 
     # Who is missed and who is flagged without need, and what would help? (see
     # xai_ed.equity_audit) Every model is audited; the mitigations are tried on equity_models,
-    # trained on equity_courses simulated courses and judged on equity_fresh new students.
+    # trained on equity_courses simulated courses and judged on equity_fresh new students. The
+    # missing-data stage judges the same models that way on records with gaps.
     run_equity: bool = True
     equity_models: list[ModelName] = ["logreg", "xgb"]
     equity_courses: int = Field(5, ge=0)

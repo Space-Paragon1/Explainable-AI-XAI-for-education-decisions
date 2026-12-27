@@ -104,6 +104,7 @@ from .lime_explain import lime_store_path, load_lime_store
 from .manifest import build_manifest, update_manifest_metrics, write_manifest
 from .methods import plot_effect_curves, run_methods
 from .missing_data import plot_missing_data, run_missing_data, simulate_both
+from .missing_equity import run_missing_equity
 from .missingness import simulate_records
 from .policy import (
     DECISION_CURVE_THRESHOLDS,
@@ -1367,6 +1368,75 @@ def _report_missing(result: dict[str, Any]) -> list[str]:
         "",
         "Plot: `figures/missing.png`.",
     ]
+    return lines + _report_missing_equity(result.get("equity"))
+
+
+def _points(estimate: dict[str, Any] | None, signed: bool = False) -> str:
+    """A share, or a change in one, in points: ``12.3 [11.0, 13.6]``."""
+    if estimate is None:
+        return "—"
+    form = "{:+.1f}" if signed else "{:.1f}"
+    text = form.format(100 * estimate["mean"])
+    if "interval" in estimate:
+        lower, upper = (form.format(100 * v) for v in estimate["interval"])
+        text += f" [{lower}, {upper}]"
+    return text
+
+
+def _report_missing_equity(result: dict[str, Any] | None) -> list[str]:
+    """Whether missing records treat groups alike, and how far that stretches."""
+    if not result:
+        return []
+    usual = next(s for s in result["students"] if s["strength"] == 1.0)
+    lines = [
+        "",
+        "### Do missing records treat groups alike?",
+        "",
+        f"The models of the fairness audit, trained on {result['courses']} fresh courses of "
+        f"{result['n_train']} students and judged on {result['n_fresh']} others, of whom "
+        f"{usual['share_missing']:.0%} have a gap. In percent, with "
+        f"{result['ci_level']:.0%} t intervals over the courses. Change: from every record "
+        "there to a gap filled and flagged. The flag's share: what the was-missing flags add to "
+        "the median fill alone.",
+        "",
+        "| Model | Students with a missing record | Flagged without need, were it there | Change "
+        "| The flag's share | Missed support, were it there | Change | The flag's share |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for name, m in result["models"].items():
+        before = m["harms"]["complete"]["missing"]
+        gaps, flags = (m["changes"][k]["missing"] for k in ("gaps", "flags"))
+        for who in before:
+            told = result["differences"].get(who)
+            cells = [
+                cell
+                for harm in ("stigma", "missed_support")
+                for cell in (
+                    _points(before[who][harm], signed=told is not None),
+                    _points(gaps[who][harm], signed=True),
+                    _points(flags[who][harm], signed=True),
+                )
+            ]
+            lines.append(f"| {name} | {told or who} | " + " | ".join(cells) + " |")
+    lines += [
+        "",
+        "Real records never tell how strongly a gap depends on the value that is missing. The same "
+        "with gaps that do not depend on it (0), as above (1) and twice as strongly (2), and as "
+        "many of them. Mean harm: the average of missed support and needless flags.",
+        "",
+        "| Model | Strength | Mean harm: every record | fill and flag | fill only | complete "
+        "records only | Flagged without need, record missing: every record | fill and flag |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for name, m in result["models"].items():
+        rows = {(r["strength"], r["strategy"]): r for r in m["strengths"]}
+        for s in dict.fromkeys(strength for strength, _ in rows):
+            harm = [
+                _points(rows[s, k]["mean_harm"])
+                for k in ("complete", "indicators", "impute", "drop")
+            ]
+            flagged = [_points(rows[s, k]["stigma_missing"]) for k in ("complete", "indicators")]
+            lines.append(f"| {name} | {s:g} | " + " | ".join(harm + flagged) + " |")
     return lines
 
 
@@ -1911,7 +1981,8 @@ def stage_missing(
 ) -> dict[str, Any] | None:
     """
     What do records missing not at random cost? Every model trained four ways
-    (``xai_ed.missing_data``) → metrics/missing.json and figures/missing.png. Skipped,
+    (``xai_ed.missing_data``), and whether the gaps treat groups alike
+    (``xai_ed.missing_equity``) → metrics/missing.json and figures/missing.png. Skipped,
     and any earlier result removed, when it is switched off, for the legacy simulator, or
     when the dataset on disk is not the one the settings generate.
     """
@@ -1944,6 +2015,8 @@ def stage_missing(
     result = run_missing_data(
         cfg, split.train_ids, split.test_ids, {n: t.pipeline for n, t in models.items()}
     )
+    if cfg.run_equity:
+        result["equity"] = run_missing_equity(cfg, list(models), len(split.train_ids))
     save_metrics(result, out_path)
     plot_missing_data(result, cfg.outputs_dir / "figures" / "missing.png")
     logger.info("missing_data_written", extra={"path": str(out_path)})

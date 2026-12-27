@@ -204,7 +204,7 @@ More ways to explain, each one tested (see xai_ed.methods): rules for the first 
 | `XAI_ED_METHODS_STUDENTS` | `200` |  |
 | `XAI_ED_METHODS_RELATED` | `30` |  |
 
-Who is missed and who is flagged without need, and what would help? (see xai_ed.equity_audit) Every model is audited; the mitigations are tried on equity_models, trained on equity_courses simulated courses and judged on equity_fresh new students.
+Who is missed and who is flagged without need, and what would help? (see xai_ed.equity_audit) Every model is audited; the mitigations are tried on equity_models, trained on equity_courses simulated courses and judged on equity_fresh new students. The missing-data stage judges the same models that way on records with gaps.
 
 | Variable | Default | |
 |---|---|---|

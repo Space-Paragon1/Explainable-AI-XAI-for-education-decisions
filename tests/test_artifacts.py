@@ -364,7 +364,9 @@ def test_missing_data_matches_the_trained_models(run):
     else:
         assert gaps == 0 < result["n_test_with_missing_record"]
     assert (run.settings.outputs_dir / "figures" / "missing.png").stat().st_size > 0
-    assert "## When data is missing" in (run.settings.outputs_dir / "report.md").read_text()
+    report = (run.settings.outputs_dir / "report.md").read_text()
+    assert "## When data is missing" in report
+    assert ("### Do missing records treat groups alike?" in report) == bool(result.get("equity"))
 
 
 def test_gaps_are_explained_not_invented(run):

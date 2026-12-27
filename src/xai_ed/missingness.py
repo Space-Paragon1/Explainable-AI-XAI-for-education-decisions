@@ -28,6 +28,11 @@ Each mechanism is a fixed function of the values (standardized with the baseline
 scales), so a more stressed cohort has more missing surveys. The draws use a random stream
 of their own: the complete records are unchanged, and ``apply_missingness`` returns copies,
 so the complete records stay available to measure what the missing ones cost.
+
+Nobody can tell from real records how strongly a gap depends on the value that is missing.
+``strength`` turns that up or down and leaves the share of missing records where it is, to see
+which conclusions depend on it: 0 for not at all (gaps still follow SES, first generation and
+study time), 1 for the mechanism above, 2 for twice as strongly.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 
 from .config import FEATURE_COLUMNS, ID_COLUMN, MISSING_RECORDS
 from .data_gen import DatasetScenario, generate_student_dataset
@@ -68,31 +74,52 @@ SURVEY = {"intercept": -2.2, "stress_index": (0.50, 0.22, 1.1), "ses_index": (0.
 PLACEMENT = {"intercept": -2.5, "prereq_mastery": (0.52, 0.22, -1.1), "first_gen": (0.0, 1.0, 0.5)}
 QUIZ = {"intercept": -2.4, QUIZ_COLUMN: (70.0, 15.0, -1.1), "study_time_min": (220.0, 120.0, -0.5)}
 
+OWN_VALUE = ("stress_index", "prereq_mastery", QUIZ_COLUMN)  # what the missing record would say
+
 _STREAM = len(NODES) + 2  # after the simulator's nodes and the weekly records
 
 
-def _logit(mechanism: dict, frame: pd.DataFrame) -> np.ndarray:
+def _logit(mechanism: dict, frame: pd.DataFrame, strength: float = 1.0) -> np.ndarray:
     z = np.full(len(frame), float(mechanism["intercept"]))
     for col, spec in mechanism.items():
         if col == "intercept":
             continue
         center, scale, slope = spec
+        if col in OWN_VALUE:
+            slope *= strength
         z += slope * (frame[col].to_numpy(float) - center) / scale
     return z
 
 
-def missing_probabilities(students: pd.DataFrame, weekly: pd.DataFrame) -> dict[str, np.ndarray]:
-    """P(record missing): ``survey`` and ``placement`` per student, ``quiz`` per weekly row."""
-    sigmoid = lambda z: 1.0 / (1.0 + np.exp(-z))  # noqa: E731
+def _sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+def _probability(mechanism: dict, frame: pd.DataFrame, strength: float) -> np.ndarray:
+    p = _sigmoid(_logit(mechanism, frame))
+    if strength == 1.0:
+        return p
+    # As many records missing as before, only for other students
+    z, share = _logit(mechanism, frame, strength), p.mean()
+    return _sigmoid(z + brentq(lambda shift: _sigmoid(z + shift).mean() - share, -30.0, 30.0))
+
+
+def missing_probabilities(
+    students: pd.DataFrame, weekly: pd.DataFrame, strength: float = 1.0
+) -> dict[str, np.ndarray]:
+    """
+    P(record missing): ``survey`` and ``placement`` per student, ``quiz`` per weekly row.
+    ``strength`` multiplies how much each depends on the value that goes missing.
+    """
     return {
-        "survey": sigmoid(_logit(SURVEY, students)),
-        "placement": sigmoid(_logit(PLACEMENT, students)),
-        "quiz": sigmoid(_logit(QUIZ, weekly)),
+        "survey": _probability(SURVEY, students, strength),
+        "placement": _probability(PLACEMENT, students, strength),
+        "quiz": _probability(QUIZ, weekly, strength),
     }
 
 
 def apply_missingness(
-    students: pd.DataFrame, weekly: pd.DataFrame, seed: int
+    students: pd.DataFrame, weekly: pd.DataFrame, seed: int, strength: float = 1.0
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     The records an institution would hold: copies of ``students`` (the simulator's
@@ -101,7 +128,7 @@ def apply_missingness(
     ``avg_quiz_score`` is the mean of the quizzes taken.
     """
     rng = np.random.default_rng(np.random.SeedSequence(seed).spawn(_STREAM + 1)[_STREAM])
-    p = missing_probabilities(students, weekly)
+    p = missing_probabilities(students, weekly, strength)
     # One uniform per record, drawn in a fixed order, so each mechanism has its own draws
     u_survey = rng.uniform(size=len(students))
     u_placement = rng.uniform(size=len(students))

@@ -124,7 +124,8 @@ $(OUTPUTS_DIR)/metrics/explanation_methods.json: $(STAMPS)/train $(PKG)/methods.
 $(OUTPUTS_DIR)/metrics/timeline.json: $(STAMPS)/train $(PKG)/timeline.py $(PKG)/weekly.py $(PKG)/inference.py
 	$(XAI) timeline
 
-$(OUTPUTS_DIR)/metrics/missing.json: $(STAMPS)/train $(PKG)/missing_data.py $(PKG)/missingness.py $(PKG)/inference.py
+$(OUTPUTS_DIR)/metrics/missing.json: $(STAMPS)/train $(PKG)/missing_data.py $(PKG)/missing_equity.py \
+		$(PKG)/missingness.py $(PKG)/equity.py $(PKG)/inference.py
 	$(XAI) missing
 
 $(OUTPUTS_DIR)/metrics/fairness.json: $(STAMPS)/train $(PKG)/fairness.py

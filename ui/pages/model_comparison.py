@@ -358,6 +358,40 @@ if missing.get("models"):
         f"{missing['n_test_with_missing_record']} with a missing record. Bias: mean predicted "
         "minus true P(mastery) (+ = too optimistic)."
     )
+    equity = missing.get("equity")
+    if equity:
+
+        def mean(estimate):
+            return estimate["mean"] if estimate else None
+
+        harm_rows = []
+        for n, m in equity["models"].items():
+            for who, before in m["harms"]["complete"]["missing"].items():
+                if who in equity["differences"]:
+                    continue
+                after = m["harms"]["indicators"]
+                harm_rows.append(
+                    {
+                        "Model": label(n),
+                        "Students": who,
+                        "Nothing missing": mean(after["recorded"][who]["stigma"]),
+                        "A record missing": mean(after["missing"][who]["stigma"]),
+                        "Had it been there": mean(before["stigma"]),
+                    }
+                )
+        st.dataframe(
+            pd.DataFrame(harm_rows).style.format(
+                dict.fromkeys(list(harm_rows[0])[2:], "{:.0%}"), na_rep="—"
+            ),
+            width="stretch",
+            hide_index=True,
+        )
+        st.caption(
+            "What a missing record costs students who are on track: how many are flagged without "
+            f"need, by group. The default (median + flag), trained on {equity['courses']} fresh "
+            f"courses and judged on {equity['n_fresh']:,} other students. Ask for the record before acting on a flag. "
+            "`report.md` has missed support, intervals and gaps of other strengths."
+        )
 
 # ── Operating points ──────────────────────────────────────────────────────────
 
