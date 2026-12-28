@@ -1,5 +1,6 @@
 # The documentation as a website: make docs (needs uv; downloads MkDocs Material when first run)
 site_name: XAI-ED
+site_url: https://space-paragon1.github.io/Explainable-AI-XAI-for-education-decisions/
 site_description: Explanations and advice that can be checked, for educational early warning
 repo_url: https://github.com/Space-Paragon1/Explainable-AI-XAI-for-education-decisions
 docs_dir: docs

@@ -861,7 +861,7 @@ Since 24 Dec 2026 a web app in `web/` gives each role its own area
 **Status: prepared, not carried out (24 Dec 2026).** What can be written is written: the
 [protocol](docs/study/protocol.md) with its sample size, the software that runs it and its analysis, a
 [paper draft](docs/paper/paper.md) whose numbers come from the results, and the files of an open project. What is left needs the maintainer or other people:
-ethics approval, participants, submission, publishing the site and a demo, and the 1.0.0 release with a DOI.
+ethics approval, participants, submission, publishing a demo, and the 1.0.0 release with a DOI. The site is online.
 
 **Human-subjects study**
 - [ ] Pre-register on OSF and get IRB/ethics approval.
@@ -883,9 +883,9 @@ ethics approval, participants, submission, publishing the site and a demo, and t
 - [ ] Semver releases, a PyPI package (`xai-ed`), Conventional Commits. Today's history is mostly "New" and "Modified".
   *Partly done:* the package is built and tried on its own, and a workflow publishes a version when started by
   hand ([how](docs/releasing.md)). Nothing has been released.
-- [ ] A docs site (MkDocs Material) with tutorials, API reference and architecture decision records.
-  *Partly done:* the site is complete and builds without warnings, and a workflow publishes it when started
-  by hand. It has not been published.
+- [x] A docs site (MkDocs Material) with tutorials, API reference and architecture decision records.
+  [Online](https://space-paragon1.github.io/Explainable-AI-XAI-for-education-decisions/) since 27 Dec 2026.
+  A workflow publishes it again when started by hand.
 - [ ] `CITATION.cff`, a Zenodo DOI per release, and `make paper` to regenerate every figure and table.
   *Partly done:* all but the DOI.
 - [ ] A hosted demo (Hugging Face Spaces or Streamlit Community Cloud) on synthetic data.

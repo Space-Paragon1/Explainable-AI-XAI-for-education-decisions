@@ -9,6 +9,8 @@
 
 *Recorded in the real web app, with simulated students. To try it yourself: `make demo`.*
 
+**Guides, methods and results: [the documentation website](https://space-paragon1.github.io/Explainable-AI-XAI-for-education-decisions/).**
+
 ---
 
 ## Overview
@@ -1720,5 +1722,5 @@ explanations help advisors decide ([protocol](docs/study/protocol.md),
 [works from a real Moodle and a real Canvas](docs/operations.md#open-it-from-canvas-or-moodle), both newly
 installed; no university has tried it with its own. A language model can word the texts. Three were tried, and
 [people have to judge](docs/pilot/text-ratings.md) the texts of the best one before students read any. The
-[first release, the website and the demonstration](docs/releasing.md) are ready to be published. See
+[first release and the demonstration](docs/releasing.md) are ready to be published. See
 [ROADMAP.md](ROADMAP.md).

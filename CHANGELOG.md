@@ -37,7 +37,8 @@ Versions follow [semantic versioning](https://semver.org). The API has its own v
   from the code (`make reference`).
 - A Python package that is tried in an empty environment (`make package`), and a workflow, started by hand, that
   publishes a version.
-- A workflow, started by hand, that publishes the documentation as a website.
+- The documentation as [a website](https://space-paragon1.github.io/Explainable-AI-XAI-for-education-decisions/),
+  published by a workflow that is started by hand.
 - Model Card, Datasheet, responsible-use and operations guides, decision records, study protocol.
 
 **Changed**

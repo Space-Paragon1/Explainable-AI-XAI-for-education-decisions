@@ -10,7 +10,7 @@ once.
 | [Zenodo](https://zenodo.org) | Sign in with GitHub and switch this repository on | Gives every GitHub release a DOI. It has to be on **before** the release |
 | [PyPI](https://pypi.org/manage/account/publishing/) | Add a pending publisher: project `xai-ed`, this repository, workflow `release.yml`, environment `pypi` | Lets the workflow publish without a password |
 | GitHub, Settings → Environments | Create `pypi`, with yourself as required reviewer | A second look before anything goes out: a version on PyPI can never be replaced |
-| GitHub, Settings → Pages | Source: GitHub Actions | For the documentation site |
+| GitHub, Settings → Pages | Source: GitHub Actions | For the documentation site. Done on 27 Dec 2026 |
 
 ## Each time
 
@@ -33,7 +33,8 @@ once.
    in an empty environment, and then publishes the GitHub release, and the package if you ticked PyPI.
 6. **Afterwards**, add the DOI from Zenodo to `CITATION.cff` (`doi:`) and to the README.
 
-The documentation site is separate: Actions → Publish documentation → Run workflow.
+The [documentation site](https://space-paragon1.github.io/Explainable-AI-XAI-for-education-decisions/) is
+separate and does not follow the repository by itself: Actions → Publish documentation → Run workflow.
 
 ## The public demonstration
 
@@ -53,7 +54,9 @@ Then open <http://localhost:7860>. The first start takes five to ten minutes; la
 
 To publish it:
 
-1. On Hugging Face, create a Space: SDK *Docker*, template *Blank*.
+1. On Hugging Face, create a Space: SDK *Docker*, template *Blank*. This
+   [needs a paid plan](https://huggingface.co/docs/hub/spaces-overview) (seen on 27 Dec 2026), though the basic
+   computer it runs on costs nothing more.
 2. Upload `demo/Dockerfile` and `demo/README.md` to it. Nothing else: the Space fetches the code from GitHub.
 3. Wait for the build, which trains the models.
 
